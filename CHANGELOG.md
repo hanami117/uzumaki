@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-11-29
+
+AirPlay stereo pairs, and the HomePods of an Apple TV's home theater, now play on every HomePod instead of only one, also together with another speaker such as a Bedroom HomePod. You need an Apple Music subscription to stream; local files play without one.
+
 ### Fixed
 - **AirPlay: a stereo pair of HomePods plays on both HomePods.** Uzumaki sent the music to one HomePod of the pair
   only, so only that one played. A HomePod doesn't pass the music on to the other one of its pair, nor does an Apple
