@@ -5,6 +5,16 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Fixed
+- **AirPlay: a stereo pair of HomePods plays on both HomePods.** Uzumaki sent the music to one HomePod of the pair
+  only, so only that one played. A HomePod doesn't pass the music on to the other one of its pair, nor does an Apple
+  TV to its HomePods: each must get it from the sender. Now a stereo pair, or the HomePods of an Apple TV's home
+  theater, is one row in the AirPlay picker (named after the room, as before) and plays on each of its HomePods, in
+  step on one clock. The Apple TV of a home theater gets no stream (it wouldn't play it)
+  and no longer has a row of its own while its HomePods are there. Volume and taking the speaker out of a group act on
+  the whole set. If one HomePod of a set drops out, the set stops as a whole (half a pair plays only one side) with
+  one message. `uzu airplay <name>` also finds a set by the name of any of its HomePods.
+
 ## [0.4.5] - 2026-11-26
 
 The macOS menu bar menu gets a volume slider and Shuffle, Repeat and AutoPlay, and the Linux and Windows tray menus now
