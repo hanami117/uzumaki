@@ -18,8 +18,15 @@ fn main() {
                     devices.iter().for_each(|d| println!("{}", uzumaki_airplay::discover::describe(d)));
                     let rows = uzumaki_airplay::discover::outputs(&devices, &uzumaki_airplay::discover::own_addresses());
                     println!("\nIn the picker:");
-                    for (o, _) in rows {
-                        println!("  {} ({}{}{})", o.name, o.kind.label(), if o.pair { ", stereo pair" } else { "" }, if o.password { ", password" } else { "" });
+                    for (o, d) in rows {
+                        // A set plays on each of its speakers (see discover::outputs).
+                        let with = if d.with.is_empty() {
+                            String::new()
+                        } else {
+                            let names: Vec<String> = std::iter::once(&d).chain(&d.with).map(|m| format!("\"{}\" {}", m.name, m.ip)).collect();
+                            format!(", plays on {}", names.join(" + "))
+                        };
+                        println!("  {} ({}{}{}{with})", o.name, o.kind.label(), if o.pair { ", stereo pair" } else { "" }, if o.password { ", password" } else { "" });
                     }
                 }
                 Err(e) => {

@@ -23,7 +23,7 @@ struct Rig {
 fn device(name: &str, model: &str, extra: &[(&str, &str)]) -> Device {
     let mut txt = vec![("features".to_string(), "0x200,0x0".to_string()), ("model".to_string(), model.to_string()), ("deviceid".to_string(), format!("id-{}", name.to_lowercase()))];
     txt.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    Device { name: name.into(), ip: "127.0.0.1".parse().unwrap(), hostname: "localhost.".into(), airplay: Some(Service { instance: name.into(), port: 7000, txt }), raop: None }
+    Device { name: name.into(), ip: "127.0.0.1".parse().unwrap(), hostname: "localhost.".into(), airplay: Some(Service { instance: name.into(), port: 7000, txt }), raop: None, with: Vec::new() }
 }
 
 /// A controller whose helper is the stand-in in `mode`, with these devices instead of mDNS.
@@ -856,5 +856,80 @@ fn how_far_behind_the_speaker_is_follows_its_start_its_padding_and_a_flush() {
     r.ctl.disconnect();
     r.wait("off", |e| *e == Event::State(Cast::Off));
     assert_eq!(r.ctl.behind(), None, "back on this computer");
+    r.end();
+}
+
+/// The home theater of an Apple TV with a stereo pair of HomePods as its speakers (the shape seen
+/// live; made-up ids): three records, one set.
+fn home_theater() -> Vec<Device> {
+    let set: &[(&str, &str)] = &[("psgid", "SET-1"), ("psgtp", "1"), ("psgsz", "3"), ("tsid", "PAIR-1")];
+    let homepod = |name: &str, place: &str| device(name, "AudioAccessory6,1", &[set, &[("pgmid", place), ("igl", "0")]].concat());
+    vec![homepod("Living Room (3)", "2"), device("Living Room (2)", "AppleTV14,1", &[set, &[("pgmid", "0"), ("igl", "1")]].concat()), homepod("Living Room", "1")]
+}
+
+#[test]
+fn a_stereo_pair_plays_on_both_homepods_in_step_and_shows_as_one_speaker() {
+    // The second HomePod answers later than the first: the set still starts whole, at one instant.
+    let mut r = rig_with("set", "Living Room (3):connect_after=1.2", home_theater(), true);
+    r.ctl.browse(true);
+    let Event::Devices(list) = r.wait("the device list", |e| matches!(e, Event::Devices(l) if !l.is_empty())) else { unreachable!() };
+    r.ctl.browse(false);
+    assert_eq!(list.iter().map(|o| (o.name.as_str(), o.pair)).collect::<Vec<_>>(), vec![("Living Room", true)], "one row, the Apple TV folded in");
+    assert!(r.ctl.connect(&list[0].id, opts()));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    r.wait("the capture request", |e| *e == Event::Capture(true));
+    let feeder = ramp(r.socket(), stop.clone());
+    r.playing(&["Living Room"]);
+    wait_for("both HomePods' audio", || r.frames_of("Living Room").len() > 8192 && r.frames_of("Living Room (3)").len() > 8192);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    feeder.join().unwrap();
+
+    let (a, b) = (r.journal_of("Living Room"), r.journal_of("Living Room (3)"));
+    assert!(a.contains("--ptp-shared") && b.contains("--ptp-shared"), "one clock for both: {a}\n{b}");
+    assert!(r.journal_of("Living Room (2)").is_empty(), "nothing to the Apple TV: it never passes a stream on");
+    assert_eq!(r.journal().matches("ptp-daemon --ptp-daemon").count(), 1);
+    // They started together, at one instant, from the same first frame, with the same audio.
+    let (sa, sb) = (started_lines(&a), started_lines(&b));
+    assert_eq!((sa.len(), sb.len()), (1, 1), "{a}\n{b}");
+    assert!(sa[0].0 > 0 && sa[0].0 == sb[0].0, "one start instant: {sa:?} {sb:?}");
+    let (fa, fb) = (r.frames_of("Living Room"), r.frames_of("Living Room (3)"));
+    let n = fa.len().min(fb.len());
+    assert!(fa[..n] == fb[..n], "the same stereo audio, frame for frame (each HomePod plays its side)");
+    assert_eq!(r.ctl.speakers(), vec![Speaker { id: "id-living room".into(), name: "Living Room".into(), playing: true }]);
+
+    // The row's volume is the set's: both HomePods.
+    r.ctl.set_speaker_volume("id-living room", 64);
+    wait_for("both volumes", || r.journal_of("Living Room").contains("cmd VOLUME=64") && r.journal_of("Living Room (3)").contains("cmd VOLUME=64"));
+    // Taking the row out ends both.
+    r.ctl.remove("id-living room");
+    r.wait("off", |e| *e == Event::State(Cast::Off));
+    assert!(r.journal_of("Living Room").contains("cmd ACTION=STOP") && r.journal_of("Living Room (3)").contains("cmd ACTION=STOP"));
+    assert!(!r.seen.iter().any(|e| matches!(e, Event::Failed { .. })), "{:?}", r.seen);
+    assert!(r.seen.iter().all(|e| !matches!(e, Event::Speakers(l) if l.iter().any(|s| s.name != "Living Room"))), "only the row is ever shown: {:?}", r.seen);
+    r.end();
+}
+
+#[test]
+fn a_set_picked_by_name_or_by_one_of_its_speakers_plays_on_all_of_them() {
+    for name in ["living room", "Living Room (3)"] {
+        let mut r = rig("set-named", "", home_theater());
+        r.ctl.connect_named(name, opts());
+        r.playing(&["Living Room"]);
+        wait_for("both HomePods started", || started_lines(&r.journal_of("Living Room")).len() == 1 && started_lines(&r.journal_of("Living Room (3)")).len() == 1);
+        assert!(r.journal_of("Living Room (2)").is_empty());
+        r.end();
+    }
+}
+
+#[test]
+fn a_set_ends_whole_when_one_of_its_homepods_is_lost() {
+    let mut r = rig("set-lost", "Living Room (3):die_after=1.5", home_theater());
+    r.ctl.connect_named("Living Room", opts());
+    r.playing(&["Living Room"]);
+    let Event::Failed { name, why, still } = r.wait("the set's failure", |e| matches!(e, Event::Failed { .. })) else { unreachable!() };
+    assert_eq!((name.as_str(), why, still), ("Living Room", Why::Lost, vec![]), "named after the row, half a pair is not played on");
+    r.wait("off", |e| *e == Event::State(Cast::Off));
+    assert!(r.journal_of("Living Room").contains("cmd ACTION=STOP"), "the other HomePod is told to stop: {}", r.journal_of("Living Room"));
+    assert_eq!(r.seen.iter().filter(|e| matches!(e, Event::Failed { .. })).count(), 1, "one message: {:?}", r.seen);
     r.end();
 }

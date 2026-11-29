@@ -842,6 +842,7 @@ mod tests {
             hostname: "localhost.".into(),
             airplay: Some(Service { instance: "Bedroom".into(), port: 7000, txt: vec![("features".into(), "0x200,0x0".into())] }),
             raop: None,
+            with: Vec::new(),
         };
         let playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let on = playing.clone();

@@ -17,6 +17,7 @@ What it does is chosen by FAKE_AIRPLAY (comma-separated words), so tests can pla
     busy=N          refuse the first N sessions of this journal, then play (the speaker lets the other sender go)
     http=N          the HTTP status of a busy refusal (default 0: the connection itself was refused)
     hang            never connect (the app's timeout must end it)
+    connect_after=N connect N seconds late (a speaker slower to answer than the others)
     stalled         connect, then report a clock nobody answers
     die_after=N     end without a word N seconds after the start (connection lost)
     clock           report a clock that is ready shortly after connecting
@@ -135,6 +136,10 @@ if "need_password" in mode:
         fail("auth_failed", 401, "wrong password")
 if "need_pin" in mode and arg("--auth") is None:
     fail("auth_required", 403, "pair-setup refused by device")
+
+for m in mode:
+    if m.startswith("connect_after="):
+        time.sleep(float(m.split("=")[1]))
 
 pipe = arg("--cmdpipe")
 status("latency warm_lead_ms=600 render_lead_ms=250", sys.stdout)

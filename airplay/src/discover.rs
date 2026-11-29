@@ -5,8 +5,15 @@
 //! Two ways in: [`discover`] browses once for a fixed time (the command line tool, reconnecting by
 //! name), and [`Browser`] keeps browsing and reports every change, for the picker while it is open.
 //! [`outputs`] turns the raw devices into the picker's rows: audio devices only, this computer
-//! hidden, a stereo pair shown once. [`Settle`] keeps a possible pair member out of the list until
-//! its pair is known, so the picker never shows two HomePods that then merge into one row.
+//! hidden, a set of devices that plays as one speaker shown once (a stereo pair of HomePods, the
+//! HomePods of an Apple TV's home theater). [`Settle`] keeps a possible set member out of the list
+//! until its set is known, so the picker never shows two HomePods that then merge into one row.
+//!
+//! A set plays on every one of its HomePods, each fed the whole stereo stream (each plays its own
+//! side): no member passes the audio on to the others for a sender like ours, and an Apple TV never
+//! passes it on to the HomePods it uses as speakers (measured by Music Assistant, whose AirPlay
+//! provider plays sets this way). So a set's row carries its other HomePods ([`Device::with`]),
+//! and the session runs one helper for each.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -40,6 +47,9 @@ pub struct Device {
     pub hostname: String,
     pub airplay: Option<Service>,
     pub raop: Option<Service>,
+    /// The other speakers of its set, for a picker row that is a set (see [`outputs`]): they play
+    /// along with it, each fed the same audio. Empty for a single speaker and for raw devices.
+    pub with: Vec<Device>,
 }
 
 impl Device {
@@ -84,7 +94,9 @@ pub fn discover(timeout: Duration, target: Option<&str>) -> Result<Vec<Device>, 
             && let Some(d) = found.get(&t.trim().to_lowercase())
         {
             let seen = *target_seen.get_or_insert_with(Instant::now);
-            if (d.airplay.is_some() && d.raop.is_some()) || seen.elapsed() > Duration::from_millis(1500) {
+            // A member of a set waits for the rest of its set too: they all play.
+            let whole = d.set().is_none_or(|_| set_known(d, &found));
+            if (d.airplay.is_some() && d.raop.is_some() && whole) || seen.elapsed() > Duration::from_millis(1500) {
                 break;
             }
         }
@@ -114,6 +126,7 @@ fn absorb(found: &mut BTreeMap<String, Device>, event: mdns_sd::ServiceEvent, ty
                 hostname: info.get_hostname().to_string(),
                 airplay: None,
                 raop: None,
+                with: Vec::new(),
             });
             let before = d.clone();
             if ty == AIRPLAY {
@@ -205,18 +218,19 @@ impl Drop for Browser {
     }
 }
 
-/// How long a possible stereo pair member waits for its pair to be known before it shows alone.
+/// How long a possible set member waits for its set to be known before it shows alone.
 pub const MEMBER_SETTLE: Duration = Duration::from_millis(400);
 
 /// Which devices the picker may show yet. mDNS records come in pieces: a HomePod's `_raop` record
-/// (no pair information) or one member's `_airplay` record can land before the rest, and showing
+/// (no set information) or one member's `_airplay` record can land before the rest, and showing
 /// them would show "Living Room" and "Living Room (2)" that a moment later merge into one row.
-/// So a HomePod waits until its `_airplay` TXT is known and, when it is in a pair (`tsid`), until
-/// the pair is: its partner is resolved too, or the pair's leader (`igl=1`) is (the leader's row
-/// is the pair's, and the other member is folded into it when it comes). After
-/// [`MEMBER_SETTLE`] from its first record a device shows anyway (a pair whose other half is
-/// off, a speaker with one record). Other devices show at once. Nothing is asked of the network:
-/// this only delays what is reported.
+/// So a HomePod waits until its `_airplay` TXT is known and, when it is in a set, until the set is
+/// (see [`set_known`]): every member of a home theater, or both HomePods of a stereo pair or the
+/// pair's leader (`igl=1`; the leader's row is the pair's, and the other member is folded into it
+/// when it comes). The Apple TV of a home theater waits for its set too. After [`MEMBER_SETTLE`]
+/// from its first record a device shows anyway (a set whose other half is off, a speaker with one
+/// record). Other devices show at once. Nothing is asked of the network: this only delays what is
+/// reported.
 #[derive(Default)]
 pub struct Settle {
     first_seen: HashMap<String, Instant>,
@@ -231,18 +245,12 @@ impl Settle {
         let mut next: Option<Instant> = None;
         for (key, d) in found {
             let first = *self.first_seen.entry(key.clone()).or_insert(now);
-            let ready = if !matches!(d.kind(), Kind::HomePod | Kind::HomePodMini) {
-                true
-            } else if !resolved(d) {
-                false
+            let ready = if d.set().is_some() {
+                set_known(d, found)
+            } else if matches!(d.kind(), Kind::HomePod | Kind::HomePodMini) {
+                resolved(d)
             } else {
-                match d.pair_id() {
-                    None => true,
-                    Some(pair) => {
-                        let mates: Vec<&Device> = found.values().filter(|o| resolved(o) && o.pair_id() == Some(pair)).collect();
-                        mates.len() >= 2 || mates.iter().any(|o| o.leads())
-                    }
-                }
+                true
             };
             let due = first + MEMBER_SETTLE;
             if ready || now >= due {
@@ -252,6 +260,34 @@ impl Settle {
             }
         }
         (out, next)
+    }
+}
+
+/// Whether the set of `d` is known well enough to show its row: every member of a home theater
+/// has its `_airplay` record (they carry the set's size), or for a stereo pair both HomePods do or
+/// its leader does. A device in no set: whether its record is there.
+fn set_known(d: &Device, found: &BTreeMap<String, Device>) -> bool {
+    if d.airplay.is_none() {
+        return false;
+    }
+    let Some(set) = d.set() else { return true };
+    let mates: Vec<&Device> = found.values().filter(|o| o.airplay.is_some() && o.set().as_ref() == Some(&set)).collect();
+    mates.len() >= set.size || (set.pair() && mates.iter().any(|o| o.leads()))
+}
+
+/// A set of devices that plays as one speaker, from the keys that stay the same whoever plays to
+/// them (`gid`, `pgid` and `igl` change with every session).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Set {
+    /// `ht:<psgid>` for the home theater of an Apple TV, `ts:<tsid>` for a stereo pair.
+    pub id: String,
+    /// Its members, the Apple TV of a home theater included.
+    pub size: usize,
+}
+
+impl Set {
+    fn pair(&self) -> bool {
+        self.id.starts_with("ts:")
     }
 }
 
@@ -362,6 +398,38 @@ impl Device {
     fn pair_id(&self) -> Option<&str> {
         matches!(self.kind(), Kind::HomePod | Kind::HomePodMini).then(|| self.txt("tsid")).flatten().filter(|v| !v.is_empty())
     }
+
+    /// The set it plays in, if any: the home theater of an Apple TV (`psgtp=1`, the set's id
+    /// `psgid`, its size `psgsz`, the Apple TV `pgmid=0` and its HomePods 1, 2), else a stereo pair
+    /// (`tsid`). A HomePod in both (a stereo pair as an Apple TV's speakers) is in the home theater.
+    /// Seen live: an Apple TV with a stereo pair, `psgsz=3` on all three, the HomePods `tsid` too.
+    pub fn set(&self) -> Option<Set> {
+        if self.txt("psgtp") == Some("1")
+            && let Some(id) = self.txt("psgid").filter(|v| !v.is_empty())
+        {
+            let size = self.txt("psgsz").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(2);
+            return Some(Set { id: format!("ht:{}", id.to_uppercase()), size });
+        }
+        self.pair_id().map(|p| Set { id: format!("ts:{}", p.to_uppercase()), size: 2 })
+    }
+
+    /// Its place in a home theater (`pgmid`: 0 for the Apple TV, 1 and up for its HomePods).
+    fn place(&self) -> Option<u32> {
+        self.txt("pgmid").and_then(|v| v.parse().ok())
+    }
+
+    /// It plays the audio of its set: a HomePod of it. The Apple TV of a home theater does not (it
+    /// never passes a stream on to its HomePods): it is left out, as Music Assistant's "Play on
+    /// HomePods only" does; that also takes no pairing.
+    fn speaks(&self) -> bool {
+        matches!(self.kind(), Kind::HomePod | Kind::HomePodMini) || (self.place().is_some_and(|p| p > 0) && self.kind() != Kind::AppleTv)
+    }
+
+    /// The name it goes by: its own, or for a set's row the name of one of the set's speakers.
+    pub fn answers_to(&self, name: &str) -> bool {
+        let name = name.trim();
+        self.name.eq_ignore_ascii_case(name) || self.with.iter().any(|d| d.name.eq_ignore_ascii_case(name))
+    }
 }
 
 /// "Living Room (3)" → "Living Room": the suffix the system adds to a second device of one name.
@@ -372,11 +440,14 @@ fn plain_name(name: &str) -> &str {
     }
 }
 
-/// The picker's rows from the devices seen: those that take audio, without this computer
-/// (`own` are its addresses), a stereo pair once (the member that leads it, or the plainest name),
-/// sorted by name.
+/// The picker's rows from the devices seen: those that take audio, without this computer (`own`
+/// are its addresses), sorted by name. A set (see [`Device::set`]) is one row: its first speaker
+/// (the HomePod with the lowest `pgmid` of a home theater, the leader `igl=1` of a stereo pair,
+/// else the plainest name) under the plain room name, with its other speakers in [`Device::with`].
+/// The Apple TV of a home theater has no row of its own while a HomePod of its set is seen.
 pub fn outputs(devices: &[Device], own: &[IpAddr]) -> Vec<(Output, Device)> {
     let mut rows: Vec<(Output, Device)> = Vec::new();
+    let mut sets: BTreeMap<String, Vec<&Device>> = BTreeMap::new();
     for d in devices {
         if own.contains(&d.ip) {
             continue;
@@ -385,27 +456,37 @@ pub fn outputs(devices: &[Device], own: &[IpAddr]) -> Vec<(Output, Device)> {
         if d.features().is_some_and(|f| f & (1 << 9) == 0) {
             continue;
         }
-        let out = Output { id: d.id(), name: d.name.clone(), kind: d.kind(), pair: false, password: d.wants_password() };
-        if let Some(pair) = d.pair_id()
-            && let Some((first, first_dev)) = rows.iter_mut().find(|(_, o)| o.pair_id() == Some(pair))
-        {
-            first.pair = true;
-            // The row is the pair's leader (`igl=1`), else the member with the plain name.
-            let leads = Device::leads;
-            if (leads(d) && !leads(first_dev)) || (leads(d) == leads(first_dev) && d.name.len() < first_dev.name.len()) {
-                *first = Output { pair: true, ..out };
-                *first_dev = d.clone();
-            }
-            first.name = plain_name(&first.name).to_string();
+        match d.set() {
+            Some(set) => sets.entry(set.id).or_default().push(d),
+            None => rows.push((single(d), Device { with: Vec::new(), ..d.clone() })),
+        }
+    }
+    for members in sets.into_values() {
+        let mut speakers: Vec<&Device> = members.iter().copied().filter(|d| d.speaks()).collect();
+        if speakers.is_empty() {
+            // Only the Apple TV of a home theater is seen: it is all there is to pick.
+            rows.extend(members.into_iter().map(|d| (single(d), Device { with: Vec::new(), ..d.clone() })));
             continue;
         }
-        // A pair's leader seen before the other member already is the pair's row (same id, name and
-        // icon once the other member comes): the row doesn't change then.
-        let out = if d.pair_id().is_some() && d.leads() { Output { pair: true, name: plain_name(&d.name).to_string(), ..out } } else { out };
-        rows.push((out, d.clone()));
+        // The first: the lowest place (a home theater), the leader (a stereo pair), the plainest name.
+        speakers.sort_by(|a, b| {
+            (a.place().unwrap_or(u32::MAX), !a.leads(), a.name.len(), a.id()).cmp(&(b.place().unwrap_or(u32::MAX), !b.leads(), b.name.len(), b.id()))
+        });
+        let first = speakers[0];
+        // A stereo pair's leader seen before the other member already is the pair's row (the same
+        // id, name and icon once the other one comes).
+        let pair = speakers.len() > 1 || first.pair_id().is_some();
+        let out = Output { name: plain_name(&first.name).to_string(), pair, ..single(first) };
+        let with = speakers[1..].iter().map(|d| Device { with: Vec::new(), ..(*d).clone() }).collect();
+        rows.push((out, Device { with, ..first.clone() }));
     }
     rows.sort_by(|a, b| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()).then(a.0.id.cmp(&b.0.id)));
     rows
+}
+
+/// The row of a device in no set.
+fn single(d: &Device) -> Output {
+    Output { id: d.id(), name: d.name.clone(), kind: d.kind(), pair: false, password: d.wants_password() }
 }
 
 /// This computer's addresses, to leave it out of the picker (a Mac is an AirPlay receiver too).
@@ -480,6 +561,7 @@ pub(crate) fn homepod() -> Device {
             ("osvers", "27.2"),
         ])),
         raop: Some(service("AABBCCDDEEFF@Bedroom", 7000, &[("am", "AudioAccessory5,1"), ("cn", "0,1,2,3"), ("et", "0,3,5"), ("ft", "0x4A7FDFD5,0x3C155FDE")])),
+        with: Vec::new(),
     }
 }
 
@@ -513,7 +595,7 @@ mod tests {
     }
 
     fn dev(name: &str, ip: &str, txt: &[(&str, &str)]) -> Device {
-        Device { name: name.into(), ip: ip.parse().unwrap(), hostname: format!("{name}.local."), airplay: Some(service(name, 7000, txt)), raop: None }
+        Device { name: name.into(), ip: ip.parse().unwrap(), hostname: format!("{name}.local."), airplay: Some(service(name, 7000, txt)), raop: None, with: Vec::new() }
     }
 
     #[test]
@@ -545,6 +627,90 @@ mod tests {
         assert_eq!(rows[2].0.id, "bb:bb");
         assert_eq!(rows[2].1.ip.to_string(), "192.168.1.10");
         assert!(rows[1].0.password);
+    }
+
+    /// The home theater seen live (made-up ids): an Apple TV whose speakers are a stereo pair of
+    /// HomePods. All three advertise; the set's keys (`psgid`, `psgtp`, `psgsz`, `pgmid`) stay the
+    /// same whoever plays, the HomePods also carry the pair's `tsid`.
+    fn home_theater() -> Vec<Device> {
+        let set = [("psgid", "11111111-AAAA-5555-9999-000000000001"), ("psgtp", "1"), ("psgsz", "3"), ("gpn", "Home Theater")];
+        let homepod = |name: &str, ip: &str, id: &str, place: &str, flags: &str| {
+            let mut txt = vec![("features", "0x4A7FCA00,0x3C354BD0"), ("model", "AudioAccessory6,1"), ("deviceid", id), ("igl", "0"), ("pgmid", place), ("flags", flags)];
+            txt.extend(set);
+            txt.extend([("tsid", "22222222-BBBB-5555-9999-000000000002"), ("tsm", "2")]);
+            dev(name, ip, &txt)
+        };
+        let mut tv = vec![("features", "0x4A7FDFD5,0x3C175FDE"), ("model", "AppleTV14,1"), ("deviceid", "CC:CC"), ("igl", "1"), ("pgmid", "0")];
+        tv.extend(set);
+        vec![
+            homepod("Living Room (3)", "192.168.1.12", "BB:BB", "2", "0xb8c04"),
+            dev("Living Room (2)", "192.168.1.20", &tv),
+            homepod("Living Room", "192.168.1.11", "AA:AA", "1", "0xbac04"),
+        ]
+    }
+
+    #[test]
+    fn a_home_theater_is_one_row_that_plays_on_both_homepods_and_not_on_the_apple_tv() {
+        let devices = home_theater();
+        let set = devices[0].set().unwrap();
+        assert_eq!((set.id.as_str(), set.size), ("ht:11111111-AAAA-5555-9999-000000000001", 3), "the home theater, not the pair");
+        assert_eq!(devices[1].set(), Some(set), "the Apple TV is in it too");
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            let seen: Vec<Device> = order.iter().map(|&i| devices[i].clone()).collect();
+            let rows = outputs(&seen, &[]);
+            assert_eq!(rows.len(), 1, "one row for the set, the Apple TV folded in: {rows:?}");
+            let (out, d) = &rows[0];
+            assert_eq!((out.name.as_str(), out.id.as_str(), out.kind, out.pair), ("Living Room", "aa:aa", Kind::HomePod, true));
+            assert_eq!(d.ip.to_string(), "192.168.1.11", "the first HomePod (pgmid=1) carries the row");
+            let with: Vec<(&str, String)> = d.with.iter().map(|m| (m.name.as_str(), m.ip.to_string())).collect();
+            assert_eq!(with, vec![("Living Room (3)", "192.168.1.12".to_string())], "the other HomePod plays along");
+            assert!(d.answers_to("living room (3)") && d.answers_to("Living Room") && !d.answers_to("Living Room (2)"));
+        }
+        // Only the Apple TV seen (its HomePods off): it is all there is to pick.
+        let rows = outputs(&devices[1..2], &[]);
+        assert_eq!(rows.iter().map(|(o, d)| (o.name.as_str(), o.kind, d.with.len())).collect::<Vec<_>>(), vec![("Living Room (2)", Kind::AppleTv, 0)]);
+        // One HomePod of the set seen: it plays alone, under the same row.
+        let rows = outputs(&[devices[2].clone(), devices[1].clone()], &[]);
+        assert_eq!((rows.len(), rows[0].0.id.as_str(), rows[0].1.with.len()), (1, "aa:aa", 0));
+    }
+
+    #[test]
+    fn a_stereo_pair_row_carries_the_other_homepod() {
+        let audio = ("features", "0x200,0x0");
+        let devices = vec![
+            dev("Den", "192.168.1.10", &[audio, ("model", "AudioAccessory6,1"), ("tsid", "P"), ("deviceid", "AA")]),
+            dev("Den (2)", "192.168.1.11", &[audio, ("model", "AudioAccessory6,1"), ("tsid", "P"), ("deviceid", "BB"), ("igl", "1")]),
+            dev("Bedroom", "192.168.1.50", &[audio, ("model", "AudioAccessory5,1"), ("deviceid", "CC")]),
+        ];
+        let rows = outputs(&devices, &[]);
+        let shape: Vec<(&str, &str, Vec<&str>)> = rows.iter().map(|(o, d)| (o.name.as_str(), d.name.as_str(), d.with.iter().map(|m| m.name.as_str()).collect())).collect();
+        assert_eq!(shape, vec![("Bedroom", "Bedroom", vec![]), ("Den", "Den (2)", vec!["Den"])], "the leader carries the pair, the other HomePod plays along");
+        // A row's speakers are never sets of their own (no nesting).
+        assert!(rows[1].1.with.iter().all(|m| m.with.is_empty()));
+    }
+
+    #[test]
+    fn a_home_theater_waits_for_all_its_members_before_it_shows() {
+        let devices = home_theater();
+        let mut found = BTreeMap::new();
+        for d in &devices[1..] {
+            found.insert(d.name.to_lowercase(), d.clone()); // the Apple TV and the first HomePod
+        }
+        let mut settle = Settle::default();
+        let t0 = Instant::now();
+        let (now, next) = settle.visible(&found, t0);
+        assert!(now.is_empty(), "two of three: held (the Apple TV too), else the row would change: {now:?}");
+        assert_eq!(next, Some(t0 + MEMBER_SETTLE));
+        found.insert(devices[0].name.to_lowercase(), devices[0].clone());
+        let (now, _) = settle.visible(&found, t0 + Duration::from_millis(50));
+        let rows = outputs(&now, &[]);
+        assert_eq!((rows.len(), rows[0].1.with.len()), (1, 1), "all three: the set's row with both HomePods");
+        // The third never comes: the set shows with what there is.
+        found.remove(&devices[0].name.to_lowercase());
+        let mut settle = Settle::default();
+        assert!(settle.visible(&found, t0).0.is_empty());
+        let rows = outputs(&settle.visible(&found, t0 + MEMBER_SETTLE).0, &[]);
+        assert_eq!(rows.iter().map(|(o, _)| o.name.as_str()).collect::<Vec<_>>(), ["Living Room"]);
     }
 
     #[test]

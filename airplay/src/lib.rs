@@ -30,6 +30,10 @@
 //!   none is left the audio is back on this computer: the local outputs are quiet only while
 //!   [`LocalFeed::mute_local`] is true and while the bridge's socket is connected.
 //!
+//! A set of devices that plays as one speaker (a stereo pair of HomePods, the HomePods of an Apple
+//! TV's home theater) is one row of the picker, and a session to it is a group of its own: one
+//! helper per HomePod (`Device::with`), shown as one speaker (see `Group::add_legs`).
+//!
 //! Multi-room, the way Music Assistant drives cliairplay: every helper follows one clock (a
 //! `cliairplay --ptp-daemon` this crate starts with the first speaker, helpers run with
 //! `--ptp-shared`). The audio is counted in frames from the moment the speakers last started
@@ -156,7 +160,7 @@ impl Config {
                 let port = var("UZUMAKI_AIRPLAY_PORT").and_then(|p| p.trim().parse().ok()).unwrap_or(7000);
                 let name = var("UZUMAKI_AIRPLAY_TARGET").unwrap_or_else(|| "Test Speaker".into());
                 let txt = vec![("features".to_string(), "0x200,0x0".to_string()), ("model".to_string(), "AudioAccessory5,1".to_string())];
-                Device { name: name.clone(), ip, hostname: ip.to_string(), airplay: Some(Service { instance: name, port, txt }), raop: None }
+                Device { name: name.clone(), ip, hostname: ip.to_string(), airplay: Some(Service { instance: name, port, txt }), raop: None, with: Vec::new() }
             })
             .into_iter()
             .collect();
@@ -1013,6 +1017,9 @@ const CLOCK_WAIT: Duration = Duration::from_secs(5);
 const CLOCK_SILENT: Duration = Duration::from_millis(500);
 /// The speakers starting together wait this long at most for each other's first audio.
 const GATHER: Duration = Duration::from_millis(1000);
+/// A set (a stereo pair, say) starts whole: this long at most for its speakers still connecting,
+/// so it doesn't start on one side with the other joining a moment later.
+const SET_GATHER: Duration = Duration::from_millis(3000);
 /// A flush waits this long at most for every speaker's ack.
 const FLUSH_WAIT: Duration = Duration::from_millis(1500);
 /// The lead of a common start: every speaker's helper must be able to make it.
@@ -1084,6 +1091,9 @@ struct Member {
     stopping: bool,
     kill_at: Option<Instant>,
     volume: u8,
+    /// Another speaker of a set (the second HomePod of a stereo pair, say): it plays under the
+    /// set's id along with the set's first speaker, which is the one shown (see `Group::add_legs`).
+    leg: bool,
 }
 
 impl Member {
@@ -1126,6 +1136,7 @@ impl Member {
             failed: None,
             stopping: false,
             kill_at: None,
+            leg: false,
         }
     }
 
@@ -1346,7 +1357,8 @@ impl<'a> Group<'a> {
             }
             Ev::Cmd(Cmd::Add(target, opts)) => self.add(target, opts),
             Ev::Cmd(Cmd::Remove(id)) => {
-                if let Some(i) = self.members.iter().position(|m| m.id == id && !m.stopping) {
+                // A set: all of its speakers.
+                while let Some(i) = self.members.iter().position(|m| m.id == id && !m.stopping) {
                     self.stop_member(i);
                 }
             }
@@ -1364,7 +1376,7 @@ impl<'a> Group<'a> {
                 if self.members[i].stopping {
                     return self.remove_at(i);
                 }
-                match found.and_then(|d| discover::outputs(std::slice::from_ref(&d.1), &[]).pop()) {
+                match found {
                     Some(t) => {
                         log(format!("found {}", discover::describe(&t.1)));
                         // Already in the group under its id (added twice by name): once is enough.
@@ -1374,8 +1386,10 @@ impl<'a> Group<'a> {
                         let m = &mut self.members[i];
                         m.id = t.0.id.clone();
                         m.name = t.0.name.clone();
-                        m.target = Some(Box::new(t));
+                        let opts = m.opts.clone();
+                        m.target = Some(t.clone());
                         self.spawn(i);
+                        self.add_legs(key, &t, &opts);
                     }
                     None => {
                         self.members[i].failed = Some(Why::NotFound);
@@ -1418,9 +1432,10 @@ impl<'a> Group<'a> {
                     return; // already there (or on its way)
                 }
                 let (id, name) = (t.0.id.clone(), t.0.name.clone());
-                self.members.push(Member::new(key, id, name, Some(t), opts));
+                self.members.push(Member::new(key, id, name, Some(t.clone()), opts.clone()));
                 let i = self.members.len() - 1;
                 self.spawn(i);
+                self.add_legs(key, &t, &opts);
             }
             Target::Named(n) => {
                 if self.members.iter().any(|m| m.name.eq_ignore_ascii_case(&n) && !m.stopping) {
@@ -1429,20 +1444,24 @@ impl<'a> Group<'a> {
                 self.members.push(Member::new(key, n.to_lowercase(), n.clone(), None, opts));
                 let fake = self.cfg().fake.clone();
                 let (tx, timeout) = (self.tx.clone(), self.cfg().discover_timeout);
+                // The picker's row of that name (a set's row also by the name of any of its
+                // speakers), with the set's other speakers.
                 let found = move || -> Option<Box<(Output, Device)>> {
-                    let device = if fake.is_empty() {
+                    let (devices, own) = if fake.is_empty() {
                         log(format!("looking for \"{n}\" on the network (mDNS, up to {} s)", timeout.as_secs()));
                         match discover::discover(timeout, Some(&n)) {
-                            Ok(devices) => discover::outputs(&devices, &discover::own_addresses()).into_iter().map(|(_, d)| d).find(|d| d.name.eq_ignore_ascii_case(&n)),
+                            Ok(devices) => (devices, discover::own_addresses()),
                             Err(e) => {
                                 log(format!("discovery failed: {e}"));
-                                None
+                                return None;
                             }
                         }
                     } else {
-                        fake.iter().find(|d| d.name.eq_ignore_ascii_case(&n)).cloned()
+                        (fake, Vec::new())
                     };
-                    device.and_then(|d| discover::outputs(std::slice::from_ref(&d), &[]).pop()).map(Box::new)
+                    let rows = discover::outputs(&devices, &own);
+                    let named = |r: &&(Output, Device)| r.0.name.eq_ignore_ascii_case(n.trim());
+                    rows.iter().find(named).or_else(|| rows.iter().find(|r| r.1.answers_to(&n))).cloned().map(Box::new)
                 };
                 if self.cfg().fake.is_empty() {
                     std::thread::spawn(move || {
@@ -1451,6 +1470,39 @@ impl<'a> Group<'a> {
                 } else {
                     let _ = self.tx.send(Ev::Found(key, found()));
                 }
+            }
+        }
+    }
+
+    /// The other speakers of the set whose first speaker was just added as member `key` (a stereo
+    /// pair's second HomePod, the HomePods of a home theater: `Device::with`): one helper each,
+    /// fed the same audio, on the same clock, started with the others. They go under the set's id,
+    /// so the app's commands for its row (volume, take it out) reach them all; only the first is
+    /// shown. Nothing to do for a single speaker.
+    fn add_legs(&mut self, key: u64, t: &(Output, Device), opts: &Connect) {
+        if t.1.with.is_empty() || !self.members.iter().any(|m| m.key == key && m.failed.is_none() && !m.stopping) {
+            return;
+        }
+        let names: Vec<String> = std::iter::once(&t.1).chain(&t.1.with).map(|d| d.name.clone()).collect();
+        log(format!("\"{}\" is a set of {} speakers: playing on {}", t.0.name, names.len(), names_text(&names)));
+        for d in &t.1.with {
+            let key = self.inner.next.fetch_add(1, Ordering::SeqCst);
+            let out = Output { id: t.0.id.clone(), name: d.name.clone(), kind: d.kind(), pair: false, password: d.wants_password() };
+            let mut m = Member::new(key, t.0.id.clone(), d.name.clone(), Some(Box::new((out, d.clone()))), opts.clone());
+            m.leg = true;
+            self.members.push(m);
+            let i = self.members.len() - 1;
+            self.spawn(i);
+        }
+    }
+
+    /// Ends the other speakers of the set of member `key` (the caller tells the user, once).
+    fn end_set_of(&mut self, key: u64) {
+        let Some(id) = self.members.iter().find(|m| m.key == key).map(|m| m.id.clone()) else { return };
+        let others: Vec<u64> = self.members.iter().filter(|m| m.id == id && m.key != key && !m.stopping).map(|m| m.key).collect();
+        for k in others {
+            if let Some(j) = self.members.iter().position(|m| m.key == k) {
+                self.stop_member(j);
             }
         }
     }
@@ -1536,8 +1588,8 @@ impl<'a> Group<'a> {
         };
         // A fresh run: everything of the last one is forgotten.
         let opts = m.opts.clone();
-        let (key, id, name, tries, volume) = (m.key, m.id.clone(), m.name.clone(), m.tries, m.volume);
-        *m = Member { attempt, tries, fifo, began: Instant::now(), volume, ..Member::new(key, id, name, Some(target), opts) };
+        let (key, id, name, tries, volume, leg) = (m.key, m.id.clone(), m.name.clone(), m.tries, m.volume, m.leg);
+        *m = Member { attempt, tries, fifo, began: Instant::now(), volume, leg, ..Member::new(key, id, name, Some(target), opts) };
         shared.pids.lock().unwrap().push(child.id());
         shared.save_pids(&cfg);
         if let Some(stdin) = child.stdin.take() {
@@ -1857,7 +1909,11 @@ impl<'a> Group<'a> {
             }
             // Before the group plays: everyone starts together. After: a newcomer joins once its
             // clock is ready (else its helper would have to cut more of its audio).
-            if (self.anchor.is_none() && !any_start) || m.clock_ok() {
+            let fresh = self.anchor.is_none() && !any_start;
+            if fresh && self.set_coming(i) {
+                continue;
+            }
+            if fresh || m.clock_ok() {
                 self.feed(i);
             }
         }
@@ -1917,6 +1973,15 @@ impl<'a> Group<'a> {
         }
     }
 
+    /// Member `i` is connected and a speaker of its set is still connecting (for `SET_GATHER` at
+    /// most): a set that starts is fed from one frame on, all of its speakers together, so they
+    /// start at one instant on the same audio, instead of one side first and the other joining.
+    fn set_coming(&self, i: usize) -> bool {
+        let m = &self.members[i];
+        m.connected.is_some_and(|t| t.elapsed() < SET_GATHER)
+            && self.members.iter().any(|o| o.key != m.key && o.id == m.id && o.connected.is_none() && !o.stopping && o.failed.is_none())
+    }
+
     /// "Playing on <speaker>" only while the speakers get what the user hears.
     fn source_check(&mut self) {
         let connected = self.active().any(|m| m.connected.is_some());
@@ -1946,7 +2011,7 @@ impl<'a> Group<'a> {
         if self.failure.is_some() {
             return;
         }
-        let names: Vec<String> = self.active().map(|m| m.name.clone()).collect();
+        let names: Vec<String> = self.active().filter(|m| !m.leg).map(|m| m.name.clone()).collect();
         self.failure = Some((why, names_text(&names)));
         self.shared().casting.store(false, Ordering::SeqCst);
         for m in &mut self.members {
@@ -1961,7 +2026,8 @@ impl<'a> Group<'a> {
     /// The speakers and the summary, sent when they change.
     fn show(&mut self) {
         let ready = self.shared().source_ready();
-        let speakers: Vec<Speaker> = self.active().map(|m| Speaker { id: m.id.clone(), name: m.name.clone(), playing: m.started && ready }).collect();
+        // A set shows as its first speaker.
+        let speakers: Vec<Speaker> = self.active().filter(|m| !m.leg).map(|m| Speaker { id: m.id.clone(), name: m.name.clone(), playing: m.started && ready }).collect();
         let cast = match speakers.iter().find(|s| s.playing) {
             Some(s) => Cast::On { id: s.id.clone(), name: s.name.clone(), latency_ms: self.latency },
             None => match speakers.first() {
@@ -2085,6 +2151,11 @@ impl<'a> Group<'a> {
     /// for a password or a PIN, or out of the group with a word to the user.
     fn finish(&mut self, i: usize, end: Option<End>) {
         let end = end.unwrap_or_else(|| End::Failed(self.members[i].failed.unwrap_or(Why::Unreachable)));
+        // A set's other speaker asks nothing of the user (its first speaker does).
+        let end = match end {
+            End::Auth { .. } | End::StalePairing if self.members[i].leg => End::Failed(Why::Refused),
+            end => end,
+        };
         let m = &mut self.members[i];
         let target = m.target.clone();
         match end {
@@ -2114,7 +2185,10 @@ impl<'a> Group<'a> {
                 self.fail_member(i, if busy { Why::Busy } else { Why::Unreachable });
             }
             End::Auth { need, wrong } => {
-                let (id, name) = (m.id.clone(), m.name.clone());
+                let (id, name, key) = (m.id.clone(), m.name.clone(), m.key);
+                // The set starts again whole once answered.
+                self.end_set_of(key);
+                let Some(i) = self.members.iter().position(|m| m.key == key) else { return };
                 self.remove_at(i);
                 let Some(target) = target else { return };
                 if need == Need::Password {
@@ -2125,7 +2199,9 @@ impl<'a> Group<'a> {
                 }
             }
             End::StalePairing => {
-                let id = m.id.clone();
+                let (id, key) = (m.id.clone(), m.key);
+                self.end_set_of(key);
+                let Some(i) = self.members.iter().position(|m| m.key == key) else { return };
                 self.remove_at(i);
                 self.inner.emit(Event::Forget { id });
                 if let Some(target) = target {
@@ -2135,13 +2211,23 @@ impl<'a> Group<'a> {
         }
     }
 
+    /// Member `i` is out for good. A set ends with any of its speakers: half a stereo pair plays
+    /// one side only (Music Assistant does the same). The message names the set's row.
     fn fail_member(&mut self, i: usize, why: Why) {
-        let name = self.members[i].name.clone();
-        self.members.remove(i);
+        let (key, leg, id) = (self.members[i].key, self.members[i].leg, self.members[i].id.clone());
+        let first = leg.then(|| self.members.iter().find(|m| m.id == id && !m.leg).map(|m| m.name.clone())).flatten();
+        let name = first.unwrap_or_else(|| self.members[i].name.clone());
+        if leg {
+            log(format!("\"{}\" (of \"{name}\") is out: {why:?}", self.members[i].name));
+        }
+        self.end_set_of(key);
+        if let Some(i) = self.members.iter().position(|m| m.key == key) {
+            self.members.remove(i);
+        }
         if self.failure.is_some() {
             return self.show(); // the group's own message comes at its end
         }
-        let still: Vec<String> = self.active().map(|m| m.name.clone()).collect();
+        let still: Vec<String> = self.active().filter(|m| !m.leg).map(|m| m.name.clone()).collect();
         log(format!("\"{name}\": {}", why.message(&name)));
         if still.is_empty() {
             self.shared().casting.store(false, Ordering::SeqCst);
