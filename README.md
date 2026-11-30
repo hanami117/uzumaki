@@ -66,6 +66,10 @@ The screenshots use made-up albums and artists.
 - **Speakers:** AirPlay on macOS and Linux (HomePods and other AirPlay speakers, one or several in sync), and
   **Chromecast** on macOS and Linux: Google TVs and Cast speakers on your network, a couple of seconds behind for
   Apple Music; local files are played by the TV itself (Settings → Speakers → Chromecast; off by default, not on Windows). See [AirPlay on Linux](#airplay-on-linux).
+- **Stats and your yearly recap:** how long you really listened (time actually played, not paused or skipped),
+  your streak, top songs, artists and albums for a week, a month, a year or all time, when in the day you listen,
+  and month by month. From December 1, "Your 2026" walks through your year and saves it as a picture. Kept on
+  this computer only.
 - **Keyboard first:** you can change every shortcut in Settings → Keyboard.
 - **`uzu`:** a command line and terminal player for the running app (see below).
 - **Hooks:** your own scripts run on every song change or play/pause.
@@ -261,6 +265,7 @@ uzu playlist add-local <n|name> <file>   # a local file into a playlist (on this
 uzu albums [filter]      # `uzu play -a <n|name>` plays an album
 uzu search <words>       # then `uzu pick <n>`, `uzu insert <n>` (play next), `uzu add <n>`
 uzu queue                # Up Next; `uzu jump <n>`, `uzu move <from> <to>`, `uzu del <n>`
+uzu stats [week|month|year|all]  # your listening: time, plays, top songs, artists, albums
 uzu start | show | quit  # start hidden, show the window, quit
 ```
 
@@ -330,6 +335,11 @@ For the details, see [docs/bridge-protocol.md](docs/bridge-protocol.md).
   folders (`Artist - Title.flac`, `Artist/Album/04 Title.flac`), so that text is what is sent. Answers, "not found" included, are kept in Uzumaki's cache, so each song is asked once
   ("not found" again after ten days). Nothing is written into your music folders unless you turn on "Save .lrc
   files next to the songs". Turn it off in Settings → Local Files; then nothing is sent.
+
+- **Listening history** (on by default): for Stats and the yearly recap, Uzumaki writes down each song you play
+  (its title, artist, album, cover link and ids), when, and for how long it actually played, in
+  `~/.local/share/uzumaki/listening/` (`%APPDATA%\Uzumaki\Data\listening` on Windows), one plain-text file a
+  month. It never leaves your computer. Settings → Advanced → Listening history pauses it or clears it.
 
 ## Build from source and contribute
 

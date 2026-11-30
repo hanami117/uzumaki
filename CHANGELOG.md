@@ -5,6 +5,22 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Stats: how much you really listened.** A new Stats page (in the sidebar under Library, in local only mode too)
+  counts the time songs actually play: pauses, skipped parts and seeks don't count, music on AirPlay and
+  Chromecast speakers does. It shows this month's time ("13 h 19 min in November"), your daily streak and record,
+  your plays, your top songs, artists and albums for the last 7 days, this month, this year or all time, a
+  listening clock (when in the day you listen) and month by month. A song counts as a play after 30 seconds, or
+  half of a shorter song. Counting starts with this version (the old History kept no times).
+- **Your yearly recap.** From December 1, "Your 2026" (and every past year with plays) opens from the Stats page:
+  slides with your total time, top artist, top five songs, top album, listening clock and longest streak, each on
+  its cover's colour. ← and → move, Esc closes. **Save as image** writes a 1080 × 1350 picture of your year to
+  your Pictures folder.
+- **`uzu stats [week|month|year|all]`** prints the same numbers in the terminal (also `uzu stats 2025`); it reads
+  the history directly, so Uzumaki doesn't need to run.
+- **Settings → Advanced → Listening history:** pause the history, or clear it. It is kept on this computer only,
+  one small file a month in `~/.local/share/uzumaki/listening/`, and never sent anywhere.
+
 ## [0.4.6] - 2026-11-29
 
 AirPlay stereo pairs, and the HomePods of an Apple TV's home theater, now play on every HomePod instead of only one, also together with another speaker such as a Bedroom HomePod. You need an Apple Music subscription to stream; local files play without one.
