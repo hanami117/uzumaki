@@ -1637,9 +1637,10 @@ mod uzu_lyrics {
             synced: true,
             credit: None,
             lines: vec![
-                Line { start: 1.0, end: 2.0, text: "la di".into(), second_voice: false, words },
-                Line { start: 3.0, end: 4.0, text: "da".into(), second_voice: true, words: vec![] },
+                Line { start: 1.0, end: 2.0, text: "la di".into(), second_voice: false, words, ..Default::default() },
+                Line { start: 3.0, end: 4.0, text: "da".into(), second_voice: true, ..Default::default() },
             ],
+            ..Default::default()
         }
     }
 
@@ -1670,7 +1671,7 @@ mod uzu_lyrics {
     #[test]
     fn plain_loading_and_none() {
         let mut s = State::offline();
-        assert_eq!(s.ctl_lyrics(), ctl::Reply::Lyrics { song_id: String::new(), status: ctl::LyricsStatus::None, lines: vec![], credit: None }, "nothing plays");
+        assert_eq!(s.ctl_lyrics(), ctl::Reply::Lyrics { song_id: String::new(), status: ctl::LyricsStatus::None, lines: vec![], credit: None, extras: None }, "nothing plays");
         s.session.authorized = true;
         let song = playing(&mut s, "i.1");
         let status = |s: &mut State| match s.ctl_lyrics() {
@@ -1678,7 +1679,7 @@ mod uzu_lyrics {
             _ => panic!("not lyrics"),
         };
         assert_eq!(status(&mut s), (ctl::LyricsStatus::Loading, 0));
-        let plain = Lyrics { credit: None, synced: false, lines: vec![Line { text: "one".into(), ..Default::default() }, Line { text: "two".into(), ..Default::default() }] };
+        let plain = Lyrics { credit: None, synced: false, lines: vec![Line { text: "one".into(), ..Default::default() }, Line { text: "two".into(), ..Default::default() }], ..Default::default() };
         s.apply_msg(Msg::Lyrics { id: "123".into(), result: Ok(Some(plain)) });
         assert_eq!(status(&mut s), (ctl::LyricsStatus::Plain, 2));
         // A late "none" (an older request's reply) doesn't hide lyrics already shown.

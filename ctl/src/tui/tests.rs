@@ -1986,6 +1986,8 @@ mod lyrics_screen {
         /// Answer `Lyrics` like an app from before it existed.
         old_app: bool,
         asks: usize,
+        /// `LyricsShow` requests seen.
+        shows: Vec<Request>,
     }
 
     struct Wire(Arc<Mutex<Script>>);
@@ -2001,6 +2003,14 @@ mod lyrics_screen {
                     s.lyrics.clone()
                 }
                 Request::Queue => Reply::Queue(Queue { current: s.status.song.clone(), ..Default::default() }),
+                Request::LyricsShow { roman, translation, .. } => {
+                    s.shows.push(req.clone());
+                    if let Reply::Lyrics { extras: Some(x), .. } = &mut s.lyrics {
+                        x.roman_mode = *roman;
+                        x.show_translation = *translation;
+                    }
+                    s.lyrics.clone()
+                }
                 _ => Reply::Error { message: "not in the script".into() },
             })
         }
@@ -2025,7 +2035,7 @@ mod lyrics_screen {
         fn bare(position: f64) -> Lab {
             let now = Instant::now();
             let status = Status { state: PlayState::Playing, song: Some(s("c", "Instant Crush", "Daft Punk", "Random Access Memories", 239.0)), position, duration: 239.0, volume: 0.8, connected: true, signed_in: true, ..Default::default() };
-            let script = Arc::new(Mutex::new(Script { status, lyrics: fake_lyrics("c"), old_app: false, asks: 0 }));
+            let script = Arc::new(Mutex::new(Script { status, lyrics: fake_lyrics("c"), old_app: false, asks: 0, shows: Vec::new() }));
             let mut app = App::new(now, Box::new(Inline::new(Box::new(NoApp))));
             app.resize_to(100, 24);
             Lab { be: Wire(script.clone()), script, app, now }
@@ -2299,7 +2309,7 @@ mod lyrics_screen {
             let mut s = lab.script.lock().unwrap();
             s.status.song = Some(s_song("d"));
             s.status.position = 1.0;
-            s.lyrics = Reply::Lyrics { song_id: "d".into(), status: LyricsStatus::Loading, lines: vec![], credit: None };
+            s.lyrics = Reply::Lyrics { song_id: "d".into(), status: LyricsStatus::Loading, lines: vec![], credit: None, extras: None };
         }
         lab.advance(500); // the status says "d"; the screen asks for its lyrics
         assert_eq!(lab.asks(), 2);
@@ -2330,14 +2340,14 @@ mod lyrics_screen {
             let (frame, _) = lab.frame();
             assert!(frame.iter().any(|l| l.contains(text)), "wanted {text:?}");
         };
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None, extras: None };
         lab.script.lock().unwrap().status.song = Some(s_song("e"));
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "e".into(), status: LyricsStatus::None, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "e".into(), status: LyricsStatus::None, lines: vec![], credit: None, extras: None };
         lab.advance(500);
         say(&mut lab, "No lyrics");
         lab.script.lock().unwrap().status.song = Some(s_song("f"));
         lab.script.lock().unwrap().status.signed_in = false;
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "f".into(), status: LyricsStatus::None, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "f".into(), status: LyricsStatus::None, lines: vec![], credit: None, extras: None };
         lab.advance(500);
         say(&mut lab, "Sign in for lyrics");
         lab.script.lock().unwrap().status.state = PlayState::Stopped;
@@ -2365,7 +2375,7 @@ mod lyrics_screen {
         let mut lab = Lab::new(5.0);
         let many: Vec<LyricLine> = (0..40).map(|i| LyricLine { text: format!("verse line {i}"), ..Default::default() }).collect();
         lab.script.lock().unwrap().status.song = Some(s_song("h"));
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "h".into(), status: LyricsStatus::Plain, lines: many, credit: Some("Lyrics from LRCLIB".into()) };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "h".into(), status: LyricsStatus::Plain, lines: many, credit: Some("Lyrics from LRCLIB".into()), extras: None };
         lab.advance(500);
         let (text, buf) = lab.frame();
         assert!(text[10].contains("verse line 0"), "starts at the top: {}", text[10]);
@@ -2391,7 +2401,7 @@ mod lyrics_screen {
         let mut lab = Lab::new(5.0);
         let long = "this is a very long line of a song that will not fit on a narrow terminal at all ever".to_string();
         lab.script.lock().unwrap().status.song = Some(s_song("i"));
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "i".into(), status: LyricsStatus::Synced, lines: vec![LyricLine { start: 1.0, end: 9.0, text: long.clone(), ..Default::default() }, LyricLine { start: 9.0, end: 12.0, text: "short".into(), ..Default::default() }], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "i".into(), status: LyricsStatus::Synced, lines: vec![LyricLine { start: 1.0, end: 9.0, text: long.clone(), ..Default::default() }, LyricLine { start: 9.0, end: 12.0, text: "short".into(), ..Default::default() }], credit: None, extras: None };
         lab.app.resize_to(40, 24);
         lab.advance(500);
         let buf = draw(&lab.app, lab.now, 40, 24);
@@ -2404,6 +2414,58 @@ mod lyrics_screen {
         assert!(text.iter().all(|l| text_width(l) <= 40), "no row is wider than the screen");
         let joined: String = text[10..23].iter().map(|l| l.trim_matches(|c| c == '│' || c == ' ').to_string()).collect::<Vec<_>>().join(" ");
         assert!(joined.contains("this is a very long line"), "{joined}");
+    }
+
+    /// `m` cycles as written → romaji → both and `t` the translation; the app is told (it keeps
+    /// the choice per language) and its answer is what shows.
+    #[test]
+    fn romaji_and_translation_keys() {
+        use uzumaki_ctl::{LyricsExtras, LyricsRoman};
+        let mut lab = Lab::bare(2.0);
+        let line = |start: f64, text: &str, roman: &str, tr: &str| LyricLine {
+            start,
+            end: start + 3.0,
+            text: text.into(),
+            roman: Some(roman.into()),
+            roman_words: vec![uzumaki_ctl::LyricWord { start, end: start + 1.0, text: roman.into() }],
+            translation: Some(tr.into()),
+            ..Default::default()
+        };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics {
+            song_id: "c".into(),
+            status: LyricsStatus::Synced,
+            lines: vec![line(1.0, "君の名前", "kimi no namae", "your name"), line(4.0, "さよなら", "sayonara", "goodbye")],
+            credit: None,
+            extras: Some(LyricsExtras { lang: "ja".into(), roman: Some("apple".into()), translation: Some("en".into()), roman_mode: LyricsRoman::Original, show_translation: false }),
+        };
+        lab.press(&[ch('5')]);
+        let shown = |lab: &mut Lab| lab.frame().0.join("\n");
+        let t = shown(&mut lab);
+        assert!(t.contains("君の名前") && !t.contains("kimi no namae") && !t.contains("your name"), "{t}");
+        assert!(t.contains("original (m)") && t.contains("translation off (t)"), "{t}");
+        lab.press(&[ch('m')]);
+        let t = shown(&mut lab);
+        assert!(t.contains("kimi no namae") && !t.contains("君の名前") && t.contains("Lyrics: romaji"), "romaji in place: {t}");
+        lab.press(&[ch('m')]);
+        let t = shown(&mut lab);
+        assert!(t.contains("kimi no namae") && t.contains("君の名前"), "both: {t}");
+        lab.press(&[ch('t')]);
+        let t = shown(&mut lab);
+        assert!(t.contains("your name") && t.contains("goodbye") && t.contains("Translation on"), "{t}");
+        lab.advance(5_000);
+        let t = shown(&mut lab);
+        assert!(t.contains("both (m) · translation on (t)"), "the context line once the message is gone: {t}");
+        let shows = lab.script.lock().unwrap().shows.clone();
+        assert_eq!(shows.last(), Some(&Request::LyricsShow { lang: "ja".into(), roman: LyricsRoman::Both, translation: true }));
+        assert_eq!(shows.len(), 3);
+    }
+
+    #[test]
+    fn keys_for_romaji_say_so_when_the_song_has_none() {
+        let mut lab = Lab::new(12.5);
+        lab.press(&[ch('m')]);
+        assert!(lab.frame().0.join("\n").contains("no romaji or translation"));
+        assert!(lab.script.lock().unwrap().shows.is_empty(), "nothing asked");
     }
 
     #[test]
@@ -2542,7 +2604,7 @@ mod lyrics_screen {
     fn no_lyrics_leaves_solo_as_it_was_with_a_dim_hint() {
         let mut lab = Lab::solo(12.5, 120, 34);
         let plain = lab.app.solo_geometry().unwrap();
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None, extras: None };
         lab.press(&[ch('l')]);
         lab.advance(3000); // the "Lyrics: on" message is gone
         assert_eq!(lab.app.solo_geometry(), Some(plain));
@@ -2601,7 +2663,7 @@ mod lyrics_screen {
     #[test]
     fn a_none_answer_is_asked_again_and_a_later_plain_one_shows() {
         let mut lab = Lab::bare(5.0);
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::None, lines: vec![], credit: None, extras: None };
         lab.press(&[ch('5')]);
         assert!(lab.frame().0.iter().any(|l| l.contains("No lyrics")));
         let asks = lab.asks();
@@ -2654,7 +2716,7 @@ mod lyrics_screen {
     fn loading_shows_the_hint_then_the_layout_changes_and_the_cover_follows() {
         let mut lab = Lab::solo(12.5, 120, 34);
         let plain = lab.app.solo_geometry().unwrap();
-        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::Loading, lines: vec![], credit: None };
+        lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::Loading, lines: vec![], credit: None, extras: None };
         lab.press(&[ch('l')]);
         lab.advance(3000);
         assert_eq!(lab.app.solo_geometry(), Some(plain));
@@ -2678,7 +2740,7 @@ mod lyrics_screen {
         {
             let mut sc = lab.script.lock().unwrap();
             sc.status.song = Some(s("d", "Other Song", "Daft Punk", "Random Access Memories", 200.0));
-            sc.lyrics = Reply::Lyrics { song_id: "d".into(), status: LyricsStatus::Loading, lines: vec![], credit: None };
+            sc.lyrics = Reply::Lyrics { song_id: "d".into(), status: LyricsStatus::Loading, lines: vec![], credit: None, extras: None };
         }
         lab.advance(500);
         assert_eq!(lab.app.solo_geometry(), Some(with), "no jumping cover");
@@ -2743,7 +2805,7 @@ mod lyrics_screen {
     fn l_puts_the_lyrics_right_of_the_cover_in_a_roughly_square_window() {
         for (w, h) in [(100u16, 40u16), (105, 40), (110, 44), (120, 48), (120, 40)] {
             let mut lab = Lab::solo(12.5, w, h);
-            lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::Loading, lines: vec![], credit: None };
+            lab.script.lock().unwrap().lyrics = Reply::Lyrics { song_id: "c".into(), status: LyricsStatus::Loading, lines: vec![], credit: None, extras: None };
             lab.press(&[ch('l')]);
             assert!(!lab.app.solo_lyrics_shown());
             lab.script.lock().unwrap().lyrics = fake_lyrics("c");

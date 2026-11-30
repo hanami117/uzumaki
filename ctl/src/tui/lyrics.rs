@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use uzumaki_ctl::{LyricLine, LyricsStatus};
+use uzumaki_ctl::{LyricLine, LyricWord, LyricsExtras, LyricsRoman, LyricsStatus};
 
 use super::table::{bold, dim, paint, theme};
 use crate::fmt::text_width;
@@ -36,8 +36,9 @@ pub const NOT_SYNCED: &str = "not time-synced";
 /// The same in solo when the lyrics are longer than the box.
 pub const NOT_SYNCED_SCROLL: &str = "not time-synced · j/k scroll";
 
-/// What changes the frame: the line being sung and how many of its words have started.
-pub type Cursor = (Option<usize>, usize);
+/// What changes the frame: the line being sung, how many of its words have started, and (in
+/// Both) how many syllables of the romaji under it.
+pub type Cursor = (Option<usize>, usize, usize);
 
 #[derive(Default)]
 pub struct Lyrics {
@@ -47,6 +48,9 @@ pub struct Lyrics {
     pub lines: Vec<LyricLine>,
     /// Where they came from, when the app says ("Lyrics from LRCLIB"): shown on the context line.
     pub credit: Option<String>,
+    /// What the lyrics have besides their text (romaji, a translation) and what the app shows:
+    /// `m` and `t` change it (`Request::LyricsShow`). None: neither, or an older app.
+    pub extras: Option<LyricsExtras>,
     /// The app is too old to know `Request::Lyrics`.
     pub unsupported: bool,
     /// The last ask failed (not "bad request"); try again after a while.
@@ -83,6 +87,7 @@ impl Lyrics {
         self.status = LyricsStatus::None;
         self.lines.clear();
         self.credit = None;
+        self.extras = None;
         self.floor = None;
         self.manual = None;
         self.failed = false;
@@ -105,6 +110,33 @@ impl Lyrics {
     /// Whether the word-by-word highlight is on.
     pub fn words(&self) -> bool {
         !self.lines_only
+    }
+
+    /// Original / Romaji / Both, as the app shows it (Original without a pronunciation).
+    pub fn roman(&self) -> LyricsRoman {
+        self.extras.as_ref().filter(|x| x.roman.is_some()).map_or(LyricsRoman::Original, |x| x.roman_mode)
+    }
+
+    /// The translation shows under the lines.
+    pub fn translation(&self) -> bool {
+        self.extras.as_ref().is_some_and(|x| x.translation.is_some() && x.show_translation)
+    }
+
+    /// A line's text and timed words as shown big: the romaji in Romaji mode (when the line
+    /// has it), else as written.
+    pub fn main<'a>(&self, line: &'a LyricLine) -> (&'a str, &'a [LyricWord]) {
+        match (&line.roman, self.roman()) {
+            (Some(r), LyricsRoman::Romaji) => (r, &line.roman_words),
+            _ => (&line.text, &line.words),
+        }
+    }
+
+    /// The romaji under a line (Both).
+    pub fn sub_roman<'a>(&self, line: &'a LyricLine) -> Option<(&'a str, &'a [LyricWord])> {
+        match (&line.roman, self.roman()) {
+            (Some(r), LyricsRoman::Both) => Some((r, &line.roman_words)),
+            _ => None,
+        }
     }
 
     /// Whether to ask the app now, given the song the status reports (`None`: nothing plays).
@@ -144,11 +176,12 @@ impl Lyrics {
     /// its words have started. Plain lyrics have no cursor.
     pub fn cursor(&self, t: f64) -> Cursor {
         if !self.synced() {
-            return (None, 0);
+            return (None, 0, 0);
         }
-        let Some(i) = self.lines.iter().rposition(|l| l.start <= t) else { return (None, 0) };
-        let n = if self.words() { self.lines[i].words.iter().take_while(|w| w.start <= t).count() } else { 0 };
-        (Some(i), n)
+        let Some(i) = self.lines.iter().rposition(|l| l.start <= t) else { return (None, 0, 0) };
+        let started = |ws: &[LyricWord]| if self.words() { ws.iter().take_while(|w| w.start <= t).count() } else { 0 };
+        let line = &self.lines[i];
+        (Some(i), started(self.main(line).1), self.sub_roman(line).map_or(0, |(_, ws)| started(ws)))
     }
 
     /// Seconds until the cursor changes (the next line or word starts), if it will.
@@ -156,10 +189,14 @@ impl Lyrics {
         if !self.synced() {
             return None;
         }
-        let (line, _) = self.cursor(t);
+        let (line, ..) = self.cursor(t);
         let next_line = self.lines.iter().map(|l| l.start).filter(|&s| s > t).fold(None, |a: Option<f64>, s| Some(a.map_or(s, |a| a.min(s))));
         let next_word = match line {
-            Some(i) if self.words() => self.lines[i].words.iter().map(|w| w.start).find(|&s| s > t),
+            Some(i) if self.words() => {
+                let l = &self.lines[i];
+                let sub = self.sub_roman(l).map_or(&[][..], |(_, ws)| ws);
+                self.main(l).1.iter().chain(sub).map(|w| w.start).filter(|&s| s > t).reduce(f64::min)
+            }
             _ => None,
         };
         [next_line, next_word].into_iter().flatten().reduce(f64::min).map(|s| s - t)
@@ -198,11 +235,11 @@ pub struct Row {
 
 /// A line's pieces, in order: its timed words when `words` and it has any, else its text split
 /// at spaces. Each keeps the space after it. The flag says the piece is already sung.
-fn pieces(line: &LyricLine, words: bool, sung_words: usize, whole: bool) -> Vec<(String, bool)> {
-    if words && !line.words.is_empty() {
-        return line.words.iter().enumerate().map(|(k, w)| (w.text.clone(), k < sung_words)).collect();
+fn pieces(text: &str, timed: &[LyricWord], words: bool, sung_words: usize, whole: bool) -> Vec<(String, bool)> {
+    if words && !timed.is_empty() {
+        return timed.iter().enumerate().map(|(k, w)| (w.text.clone(), k < sung_words)).collect();
     }
-    let mut out: Vec<(String, bool)> = line.text.split(' ').filter(|p| !p.is_empty()).map(|p| (format!("{p} "), whole)).collect();
+    let mut out: Vec<(String, bool)> = text.split(' ').filter(|p| !p.is_empty()).map(|p| (format!("{p} "), whole)).collect();
     if let Some(last) = out.last_mut() {
         last.0.truncate(last.0.trim_end().len());
     }
@@ -244,28 +281,50 @@ pub fn rows(lyrics: &Lyrics, width: usize, cursor: Cursor) -> Vec<Row> {
             (other, other)
         };
         // Line mode (or no word timing): the line being sung is coral as a whole.
-        let timed = lyrics.words() && !line.words.is_empty();
-        let ps = pieces(line, lyrics.words(), cursor.1, current && !timed);
-        let mut row = Row { line: i, pieces: Vec::new(), right: line.second_voice, width: 0 };
-        for (text, is_sung) in ps {
-            let text = if text_width(&text) > width { clip(&text, width) } else { text };
-            let w = text_width(&text);
-            if row.width + text_width(text.trim_end()) > width && !row.pieces.is_empty() {
-                trim_row(&mut row);
-                let next = Row { line: i, pieces: Vec::new(), right: line.second_voice, width: 0 };
-                out.push(std::mem::replace(&mut row, next));
-            }
-            row.width += w;
-            row.pieces.push((text, if is_sung && current { sung } else { base }));
+        let (text, words) = lyrics.main(line);
+        let timed = lyrics.words() && !words.is_empty();
+        let ps = pieces(text, words, lyrics.words(), cursor.1, current && !timed);
+        wrap_into(&mut out, i, line.second_voice, width, ps, base, if current { sung } else { base }, true);
+        // Under it, dimmer: the romaji (Both; its syllables light up like the words), then the
+        // translation.
+        let small = base.add_modifier(Modifier::DIM);
+        if let Some((r, syl)) = lyrics.sub_roman(line) {
+            let timed = lyrics.words() && !syl.is_empty();
+            let ps = pieces(r, syl, lyrics.words(), cursor.2, current && !timed);
+            wrap_into(&mut out, i, line.second_voice, width, ps, small, if current { sung.remove_modifier(Modifier::BOLD) } else { small }, false);
         }
-        if row.pieces.is_empty() {
-            // A line with no text is a pause: keep its place.
-            row.pieces.push((String::new(), base));
+        if let Some(t) = line.translation.as_deref().filter(|_| lyrics.translation()) {
+            let ps = pieces(t, &[], false, 0, false);
+            wrap_into(&mut out, i, line.second_voice, width, ps, small.add_modifier(Modifier::ITALIC), small, false);
         }
-        trim_row(&mut row);
-        out.push(row);
     }
     out
+}
+
+/// Wraps `ps` into rows of line `i`: sung pieces in `sung`, the others in `base`. `keep_empty`:
+/// a line with no text still takes a row (a pause keeps its place).
+#[allow(clippy::too_many_arguments)]
+fn wrap_into(out: &mut Vec<Row>, i: usize, right: bool, width: usize, ps: Vec<(String, bool)>, base: Style, sung: Style, keep_empty: bool) {
+    let mut row = Row { line: i, pieces: Vec::new(), right, width: 0 };
+    for (text, is_sung) in ps {
+        let text = if text_width(&text) > width { clip(&text, width) } else { text };
+        let w = text_width(&text);
+        if row.width + text_width(text.trim_end()) > width && !row.pieces.is_empty() {
+            trim_row(&mut row);
+            let next = Row { line: i, pieces: Vec::new(), right, width: 0 };
+            out.push(std::mem::replace(&mut row, next));
+        }
+        row.width += w;
+        row.pieces.push((text, if is_sung { sung } else { base }));
+    }
+    if row.pieces.is_empty() {
+        if !keep_empty {
+            return;
+        }
+        row.pieces.push((String::new(), base));
+    }
+    trim_row(&mut row);
+    out.push(row);
 }
 
 /// Drops the space after a row's last piece, so centring and right-aligning are exact.

@@ -298,7 +298,8 @@ usage: uzu [-q] [command]
 
 Plain 'uzu' in a terminal opens the interactive screens: 1 Queue, 2 Playlists, 3 Search, 4 Albums,
 5 Lyrics ('?' lists the keys). Lyrics: the current line in the middle, sung words in coral; w
-switches word by word / line by line, j/k scroll by hand, g follows the song again. Needs a
+switches word by word / line by line, m cycles as written / romaji / both and t shows the
+translation (songs that have them), j/k scroll by hand, g follows the song again. Needs a
 recent Uzumaki (an older one answers 'update Uzumaki for lyrics'). The player shows the song's cover with the terminal's graphics (kitty,
 Ghostty, WezTerm, iTerm2, sixel), else in coloured blocks; 'i' hides or shows it.
 UZUMAKI_COVER=off starts it hidden; halfblocks, kitty, sixel or iterm2 forces how it is drawn.

@@ -12,7 +12,7 @@ use rune::{Cursor, Cx, Edge, El, ScrollSpec, Spring, SpringPair, TextStyle, Tran
 
 use super::icons;
 use super::up_next;
-use crate::lyrics::Lyrics;
+use crate::lyrics::{Line, Lyrics, Show};
 use crate::settings::RightTab;
 use crate::state::{Load, State};
 use crate::theme::*;
@@ -236,16 +236,31 @@ fn message(msg: &'static str) -> El {
         .child(text(msg).font(TextStyle::new(15.0, 500.0)).color(PAL.dim).wrap().align(rune::Align::Center))
 }
 
-fn plain(l: &Lyrics) -> El {
+/// The pronunciation (Both) and translation under a line, smaller.
+const SUB: TextStyle = TextStyle::new(13.5, 500.0).lh(18.0);
+
+/// A line as `show` has it: its main text, then the pronunciation and translation under it.
+fn line_body(line: &Line, show: Show, font: TextStyle, color: rune::Color) -> El {
+    let mut c = col().w_full().gap(2.0).child(text(line.main_text(show).to_string()).font(font).color(color).wrap());
+    if let Some((r, _)) = line.sub_roman(show) {
+        c = c.child(text(r.to_string()).font(SUB).color(color.alpha(0.72)).wrap());
+    }
+    if let Some(t) = line.sub_translation(show) {
+        c = c.child(text(t.to_string()).font(SUB).color(color.alpha(0.58)).wrap());
+    }
+    c
+}
+
+fn plain(l: &Lyrics, show: Show) -> El {
     let mut body = col().w_full().gap(12.0).px(20.0).pt(8.0).pb(40.0)
         .child(text("Lyrics are not time-synced").font(SECTION11).color(PAL.dim));
     for line in &l.lines {
-        body = body.child(text(line.text.clone()).font(PLAIN).color(PAL.text2.alpha(0.9)).wrap());
+        body = body.child(line_body(line, show, PLAIN, PAL.text2.alpha(0.9)));
     }
     col().key("rp-lyrics").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(32.0).child(body)
 }
 
-fn synced(s: &State, l: &Lyrics, cx: &Cx<State>) -> El {
+fn synced(s: &State, l: &Lyrics, show: Show, cx: &Cx<State>) -> El {
     let t = s.playback.heard_now();
     // What `poll` shows (it may hold a line change back a frame), else the clock's.
     let song_id = s.playback.song.as_ref().map(|x| x.id.as_str());
@@ -282,7 +297,7 @@ fn synced(s: &State, l: &Lyrics, cx: &Cx<State>) -> El {
                     });
                     s.seek_seconds(start);
                 })
-                .child(text(line.text.clone()).font(LINE).color(PAL.text).wrap()),
+                .child(line_body(line, show, LINE, PAL.text)),
         );
     }
     col().key("rp-lyrics").grow(1.0).min_h(0.0).w_full()
@@ -298,16 +313,24 @@ fn synced(s: &State, l: &Lyrics, cx: &Cx<State>) -> El {
 }
 
 fn lyrics_tab(s: &State, cx: &Cx<State>) -> El {
-    let (body, credit) = match body_of(s) {
-        Body::Message(m) => (message(m), None),
-        Body::Plain(l) => (plain(l), l.credit),
-        Body::Synced(l) => (synced(s, l, cx), l.credit),
+    let (body, credit, controls) = match body_of(s) {
+        Body::Message(m) => (message(m), None, None),
+        Body::Plain(l) => (plain(l, s.lyrics_show(l)), l.credit, super::lyrics_show::controls(s, l, "rp")),
+        Body::Synced(l) => (synced(s, l, s.lyrics_show(l), cx), l.credit, super::lyrics_show::controls(s, l, "rp")),
     };
+    if credit.is_none() && controls.is_none() {
+        return body;
+    }
+    // Original / Romaji / Both and Translation over the lyrics; lyrics from LRCLIB carry a small
+    // credit under them.
+    let mut c = col().grow(1.0).min_h(0.0).w_full();
+    if let Some(k) = controls {
+        c = c.child(row().w_full().px(20.0).pb(6.0).child(k));
+    }
+    c = c.child(body);
     match credit {
-        // Lyrics from LRCLIB: a small credit under them.
-        Some(c) => col().grow(1.0).min_h(0.0).w_full().child(body)
-            .child(text(c).font(SECTION11).color(PAL.dim).px(20.0).py(10.0).key("rp-lyrics-credit")),
-        None => body,
+        Some(cr) => c.child(text(cr).font(SECTION11).color(PAL.dim).px(20.0).py(10.0).key("rp-lyrics-credit")),
+        None => c,
     }
 }
 

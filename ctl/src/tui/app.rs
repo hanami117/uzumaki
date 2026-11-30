@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use uzumaki_ctl::{Kind, PlayState, Queue, Reply, Request, SeekTo, SongInfo, Status, VolumeTo};
+use uzumaki_ctl::{Kind, LyricsRoman, PlayState, Queue, Reply, Request, SeekTo, SongInfo, Status, VolumeTo};
 
 use super::browse::{Browse, Focus};
 use super::WAIT;
@@ -439,7 +439,7 @@ impl App {
             return false;
         }
         let (width, height) = self.lyrics_box();
-        lyrics::rows(l, width, (None, 0)).len() > height
+        lyrics::rows(l, width, (None, 0, 0)).len() > height
     }
 
     /// Decides whether solo is laid out with lyrics. They show once the playing song's are
@@ -1025,6 +1025,7 @@ impl App {
                                 self.lyrics.reopened();
                                 self.set_message(if self.lyrics.words() { "Lyrics: word by word" } else { "Lyrics: line by line" }, now);
                             }
+                            KeyCode::Char(c @ ('m' | 't')) if self.solo_lyrics => self.lyrics_show_key(c, be, now),
                             _ => {}
                         }
                     }
@@ -1356,13 +1357,47 @@ impl App {
         talked | self.lyrics.changed(t, now)
     }
 
+    /// `m`: as written → romaji → both; `t`: the translation. The app keeps the choice for the
+    /// lyrics' language (its own controls show the same), and answers with the lyrics.
+    fn lyrics_show_key(&mut self, key: char, be: &mut dyn Backend, now: Instant) {
+        let Some(x) = self.lyrics.extras.clone() else {
+            return self.set_message("These lyrics have no romaji or translation", now);
+        };
+        let (roman, translation) = match key {
+            'm' if x.roman.is_none() => return self.set_message("These lyrics have no romaji", now),
+            't' if x.translation.is_none() => return self.set_message("These lyrics have no translation", now),
+            'm' => (x.roman_mode.next(), x.show_translation),
+            _ => (x.roman_mode, !x.show_translation),
+        };
+        match be.request(&Request::LyricsShow { lang: x.lang.clone(), roman, translation }) {
+            Ok(Reply::Lyrics { song_id, status, lines, credit, extras }) => {
+                self.lyrics.set(song_id, status, lines);
+                self.lyrics.credit = credit;
+                self.lyrics.extras = extras;
+                self.lyrics.reopened();
+                let msg = if key == 'm' {
+                    let approx = if x.roman.as_deref() == Some("approx") && roman != LyricsRoman::Original { " (approximate: kana only)" } else { "" };
+                    format!("Lyrics: {}{approx}", roman.label())
+                } else {
+                    format!("Translation {}", if translation { "on" } else { "off" })
+                };
+                self.set_message(msg, now);
+            }
+            Ok(Reply::Error { message }) if message.starts_with("bad request") => self.set_message("Update Uzumaki for romaji", now),
+            Ok(Reply::Error { message }) => self.set_message(message, now),
+            Ok(_) => {}
+            Err(_) => self.away = true,
+        }
+    }
+
     fn fetch_lyrics(&mut self, be: &mut dyn Backend, now: Instant) {
         self.lyrics.asked_now(now);
         match be.request(&Request::Lyrics) {
-            Ok(Reply::Lyrics { song_id, status, lines, credit }) => {
+            Ok(Reply::Lyrics { song_id, status, lines, credit, extras }) => {
                 self.away = false;
                 self.lyrics.set(song_id, status, lines);
                 self.lyrics.credit = credit;
+                self.lyrics.extras = extras;
             }
             // An app from before lyrics answers every request it can't read like this.
             Ok(Reply::Error { message }) if message.starts_with("bad request") => self.lyrics.unsupported = true,
@@ -1418,6 +1453,7 @@ impl App {
                 self.lyrics.reopened();
                 self.set_message(if self.lyrics.words() { "Lyrics: word by word" } else { "Lyrics: line by line" }, now);
             }
+            KeyCode::Char(c @ ('m' | 't')) => self.lyrics_show_key(c, be, now),
             KeyCode::Down | KeyCode::Char('j') => self.scroll_lyrics(1, now),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_lyrics(-1, now),
             KeyCode::PageDown => self.scroll_lyrics(page, now),

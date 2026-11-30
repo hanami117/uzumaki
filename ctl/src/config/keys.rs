@@ -53,6 +53,8 @@ pub const ACTIONS: &[Action] = &[
     a("view", &["F"], "view: normal, showcase, solo"),
     a("lyrics", &["l"], "in solo: show or hide the lyrics (on screens 2 and 4 this key also switches panes)"),
     a("words", &["w"], "lyrics: word by word or line by line"),
+    a("romaji", &["m"], "lyrics: as written, romaji, or both (when the song has romaji)"),
+    a("translation", &["t"], "lyrics: the translation on or off (when the song has one)"),
     a("help", &["?"], "the help"),
     a("quit", &["q"], "quit"),
     a("up", &["k", "up"], "move up"),

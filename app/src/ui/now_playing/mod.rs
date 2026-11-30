@@ -507,7 +507,8 @@ fn lyrics_poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
     let Some(lyr) = lyrics_of(s) else { return false };
     let song_id = s.playback.song.as_ref().map(|x| x.id.as_str()).unwrap_or("");
     let t = s.playback.heard_now();
-    let changed = follow::step(song_id, lyr, t, playing, landed, tx);
+    let show = s.lyrics_show(lyr);
+    let changed = follow::step(song_id, lyr, show, t, playing, landed, tx);
     if playing {
         tx.wake_after(std::time::Duration::ZERO);
     }
@@ -562,10 +563,10 @@ pub fn synthetic_lyrics(words: bool) -> Lyrics {
             Vec::new()
         };
         let end = start + 0.45 * parts.len() as f64;
-        out.push(Line { start, end, text: (*text).into(), second_voice: i % 5 == 4, words: ws });
+        out.push(Line { start, end, text: (*text).into(), second_voice: i % 5 == 4, words: ws, ..Line::default() });
         t += 5.0;
     }
-    Lyrics { synced: true, lines: out, credit: None }
+    Lyrics { synced: true, lines: out, ..Lyrics::default() }
 }
 
 fn scene_base(s: &mut State, lyr: Lyrics, position: f64) {

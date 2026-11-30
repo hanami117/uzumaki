@@ -4,13 +4,18 @@ use rune::{Align, Cursor, Cx, El, Live, ScrollPos, ScrollSpec, TextStyle, Tx, co
 
 use super::follow::{self, FOCUS, GLIDE};
 use super::{lyrics_load, seek_to_line};
-use crate::lyrics::{Line, Lyrics};
+use crate::lyrics::{Line, Lyrics, Show, Word};
 use crate::models::Song;
 use crate::state::{Load, State};
 use crate::theme::*;
 
 const LINE: TextStyle = TextStyle::new(32.0, 600.0).lh(40.0);
 const PLAIN: TextStyle = TextStyle::new(20.0, 500.0).lh(30.0);
+/// The pronunciation under a line (Both): smaller and dimmer than the line.
+const ROMAN_SUB: TextStyle = TextStyle::new(21.0, 600.0).lh(27.0);
+/// The translation under a line.
+const TRANSLATION: TextStyle = TextStyle::new(18.0, 500.0).lh(24.0);
+const PLAIN_SUB: TextStyle = TextStyle::new(16.0, 500.0).lh(22.0);
 const DOTS_H: f32 = 48.0;
 
 fn frame(narrow: bool) -> El {
@@ -18,16 +23,26 @@ fn frame(narrow: bool) -> El {
     if narrow { c.w_full().grow(1.0).min_h(0.0) } else { c.grow(1.0).max_w(640.0).h_full() }
 }
 
-/// The lyrics' frame, inside `credited`'s column when they carry a credit.
-fn frame_for(l: &Lyrics, narrow: bool) -> El {
-    if l.credit.is_some() { col().key("np-lyrics").w_full().grow(1.0).min_h(0.0) } else { frame(narrow) }
+/// The lyrics' frame; inside `around`'s column when they have controls over them or a credit
+/// under them (`wrapped`).
+fn frame_for(wrapped: bool, narrow: bool) -> El {
+    if wrapped { col().key("np-lyrics").w_full().grow(1.0).min_h(0.0) } else { frame(narrow) }
 }
 
-/// Lyrics from elsewhere (LRCLIB): the column of `frame` with the credit under the lyrics.
-fn credited(narrow: bool, body: El, credit: &'static str) -> El {
+/// The column of `frame` with the Original / Romaji / Both and Translation controls over the
+/// lyrics, and the credit of lyrics from elsewhere (LRCLIB) under them.
+fn around(narrow: bool, body: El, controls: Option<El>, credit: Option<&'static str>) -> El {
     let c = col().key("np-lyrics-col").gap(10.0);
     let c = if narrow { c.w_full().grow(1.0).min_h(0.0) } else { c.grow(1.0).max_w(640.0).h_full() };
-    c.child(body).child(text(credit).font(SECTION11).color(PAL.dim).px(8.0).key("np-lyrics-credit"))
+    let c = match controls {
+        Some(k) => c.child(row().w_full().px(14.0).pt(4.0).child(k)),
+        None => c,
+    };
+    let c = c.child(body);
+    match credit {
+        Some(credit) => c.child(text(credit).font(SECTION11).color(PAL.dim).px(8.0).key("np-lyrics-credit")),
+        None => c,
+    }
 }
 
 fn message(narrow: bool, msg: &str) -> El {
@@ -38,11 +53,11 @@ pub fn panel(s: &State, song: &Song, cx: &Cx<State>, narrow: bool) -> El {
     let view = cx.layout_size("np-lyrics").unwrap_or([480.0, 560.0]);
     match lyrics_load(s, song) {
         Some(Load::Ready(Some(l))) if !l.lines.is_empty() => {
-            let body = if l.synced { synced(s, song, l, cx, view, narrow) } else { plain(l, view, narrow) };
-            match l.credit {
-                Some(c) => credited(narrow, body, c),
-                None => body,
-            }
+            let show = s.lyrics_show(l);
+            let controls = crate::ui::lyrics_show::controls(s, l, "np");
+            let wrapped = controls.is_some() || l.credit.is_some();
+            let body = if l.synced { synced(s, song, l, show, cx, view, narrow, wrapped) } else { plain(l, show, view, narrow, wrapped) };
+            if wrapped { around(narrow, body, controls, l.credit) } else { body }
         }
         Some(Load::Idle) | Some(Load::Loading) | None => message(narrow, "Loading lyrics\u{2026}"),
         Some(Load::Failed(_)) => message(narrow, "Couldn\u{2019}t load lyrics"),
@@ -52,13 +67,20 @@ pub fn panel(s: &State, song: &Song, cx: &Cx<State>, narrow: bool) -> El {
 
 /// Unsynced lyrics: deliberately unlike the synced look: smaller, one even colour, no depth,
 /// scrollable, with a small "not synced" label.
-fn plain(l: &Lyrics, view: [f32; 2], narrow: bool) -> El {
+fn plain(l: &Lyrics, show: Show, view: [f32; 2], narrow: bool, wrapped: bool) -> El {
     let mut body = col().w_full().gap(14.0).px(14.0).pt(24.0).pb((view[1] * 0.4).max(80.0))
         .child(text("Lyrics are not time-synced").font(SECTION11).color(PAL.dim));
     for line in &l.lines {
-        body = body.child(text(line.text.clone()).font(PLAIN).color(PAL.text2.alpha(0.85)).wrap());
+        let mut c = col().w_full().gap(2.0).child(text(line.main_text(show).to_string()).font(PLAIN).color(PAL.text2.alpha(0.85)).wrap());
+        if let Some((r, _)) = line.sub_roman(show) {
+            c = c.child(text(r.to_string()).font(PLAIN_SUB).color(PAL.text2.alpha(0.55)).wrap());
+        }
+        if let Some(t) = line.sub_translation(show) {
+            c = c.child(text(t.to_string()).font(PLAIN_SUB).color(PAL.dim).wrap());
+        }
+        body = body.child(c);
     }
-    frame_for(l, narrow).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0).child(body)
+    frame_for(wrapped, narrow).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0).child(body)
 }
 
 /// Alpha of the unlit base text of a word-timed line (the fill overlay is full `PAL.text`).
@@ -85,34 +107,39 @@ fn style(d: isize, active: bool) -> (f32, f32, f32) {
 /// Text colours never change: brightness is the container's opacity (a spring, so it fades with
 /// `opacity_motion`), and a word-timed line always has its fill overlays, driven by lives that
 /// are 1 for sung lines and 0 for upcoming ones, so a line change adds and removes nothing.
-fn line_el(i: usize, l: &Line, d: isize, active: bool, lives: Option<Vec<Live<f32>>>, place_at: Option<f32>, word_mode: bool) -> El {
+#[allow(clippy::too_many_arguments)]
+fn line_el(i: usize, l: &Line, show: Show, d: isize, active: bool, lives: Option<Vec<Live<f32>>>, place_at: Option<f32>, word_mode: bool) -> El {
     let (alpha, blur, scale) = style(d, active);
-    let word_row = word_mode && !l.words.is_empty();
+    let main_words = l.main_words(show);
+    let word_row = word_mode && !main_words.is_empty();
     // Past lines have their overlays at 1 (full text); upcoming ones show the dim base text.
-    let opacity = if active || !word_row || d <= 0 { alpha } else { (alpha / BASE_DIM).min(1.0) };
+    let boosted = !(active || !word_row || d <= 0);
+    let opacity = if boosted { (alpha / BASE_DIM).min(1.0) } else { alpha };
+    // Text without a fill under a boosted upcoming line dims by as much, to stay below the line.
+    let k = if boosted { BASE_DIM } else { 1.0 };
     let base = if word_row { PAL.text.alpha(BASE_DIM) } else { PAL.text };
     let second = l.second_voice;
     let body = if !word_row {
-        text(l.text.clone()).font(LINE).color(base).wrap().align(if second { Align::End } else { Align::Start })
+        text(l.main_text(show).to_string()).font(LINE).color(base).wrap().align(if second { Align::End } else { Align::Start })
     } else {
-        let mut words = row().w_full().flex_wrap();
-        if second {
-            words = words.justify_end();
-        }
-        for (j, w) in l.words.iter().enumerate() {
-            let mut cell = el().key(format!("w{j}")).child(text(w.text.clone()).font(LINE).color(base));
-            if let Some(lv) = lives.as_ref().and_then(|v| v.get(j)) {
-                cell = cell.child(
-                    text(w.text.clone()).font(LINE).color(PAL.text)
-                        .pin(Some(0.0), Some(0.0), None, None).live_opacity(lv),
-                );
-            }
-            words = words.child(cell);
-        }
-        words
+        filled_words("w", main_words, lives.as_deref().unwrap_or(&[]), LINE, base, PAL.text, second)
     };
+    // Under the line: the pronunciation (Both; its syllables fill like the words, with the lives
+    // after the line's own), then the translation. They brighten with the line.
+    let roman = l.sub_roman(show).map(|(r, syl)| {
+        let (dim, lit) = (PAL.text.alpha(0.3), PAL.text.alpha(0.78));
+        if word_mode && !syl.is_empty() {
+            let from = main_words.len().min(lives.as_ref().map_or(0, Vec::len));
+            filled_words("r", syl, lives.as_ref().map_or(&[][..], |v| &v[from..]), ROMAN_SUB, if word_row { dim } else { lit }, lit, second)
+        } else {
+            text(r.to_string()).font(ROMAN_SUB).color(PAL.text.alpha(0.78 * k)).wrap().align(if second { Align::End } else { Align::Start })
+        }
+    });
+    let translation = l.sub_translation(show).map(|t| {
+        text(t.to_string()).font(TRANSLATION).color(PAL.text.alpha(0.62 * k)).wrap().align(if second { Align::End } else { Align::Start })
+    });
     let start = l.start;
-    let c = col().key(format!("ly-{i}")).w_full().px(14.0).py(8.0).radius(14.0)
+    let c = col().key(format!("ly-{i}")).w_full().px(14.0).py(8.0).gap(4.0).radius(14.0)
         .hover(crate::theme::ov(0.06)).cursor(Cursor::Pointer).role("button").label(l.text.clone())
         .origin(if second { 1.0 } else { 0.0 }, 0.5).scale(scale).blur(blur)
         .opacity(opacity).opacity_motion(follow::FADE)
@@ -131,7 +158,24 @@ fn line_el(i: usize, l: &Line, d: isize, active: bool, lives: Option<Vec<Live<f3
         }),
         None => c,
     };
-    c.child(body)
+    c.child(body).children(roman.into_iter().chain(translation))
+}
+
+/// Timed words laid out one by one, each with its fill overlay driven by `lives[j]` (a word
+/// without a live shows only its base colour).
+fn filled_words(prefix: &str, words: &[Word], lives: &[Live<f32>], font: TextStyle, base: rune::Color, lit: rune::Color, end: bool) -> El {
+    let mut r = row().w_full().flex_wrap();
+    if end {
+        r = r.justify_end();
+    }
+    for (j, w) in words.iter().enumerate() {
+        let mut cell = el().key(format!("{prefix}{j}")).child(text(w.text.clone()).font(font).color(base));
+        if let Some(lv) = lives.get(j) {
+            cell = cell.child(text(w.text.clone()).font(font).color(lit).pin(Some(0.0), Some(0.0), None, None).live_opacity(lv));
+        }
+        r = r.child(cell);
+    }
+    r
 }
 
 fn dots(k: usize, active: Option<(Vec<Live<f32>>, Live<f32>)>) -> El {
@@ -148,7 +192,8 @@ fn dots(k: usize, active: Option<(Vec<Live<f32>>, Live<f32>)>) -> El {
     r.child(d)
 }
 
-fn synced(s: &State, song: &Song, l: &Lyrics, cx: &Cx<State>, view: [f32; 2], narrow: bool) -> El {
+#[allow(clippy::too_many_arguments)]
+fn synced(s: &State, song: &Song, l: &Lyrics, show: Show, cx: &Cx<State>, view: [f32; 2], narrow: bool, wrapped: bool) -> El {
     let t = s.playback.heard_now();
     // What `poll` shows (it may hold a line change back a frame), else the clock's.
     let (cur, gap) = follow::shown(&song.id).unwrap_or_else(|| {
@@ -168,7 +213,7 @@ fn synced(s: &State, song: &Song, l: &Lyrics, cx: &Cx<State>, view: [f32; 2], na
     }
 
     if s.settings.lyrics_words {
-        follow::ensure_lives(&song.id, l, t);
+        follow::ensure_lives(&song.id, l, t, show);
     }
     let mut content = col().key("ly-content").w_full().px(8.0).pt(view[1] * FOCUS).pb(view[1] * 0.6);
     for (i, line) in l.lines.iter().enumerate() {
@@ -190,12 +235,12 @@ fn synced(s: &State, song: &Song, l: &Lyrics, cx: &Cx<State>, view: [f32; 2], na
         let sid = song.id.clone();
         let place_at = (d == 0).then_some(view[1] * FOCUS);
         let hbucket = view[1] as u32;
-        content = content.child(memo(id, (sid.clone(), i, dc, active, epoch, word_mode, wbucket, hbucket, crate::theme::is_light()), move || {
-            line_el(i, line, dc, active, word_mode.then(|| follow::line_lives(i)), place_at, word_mode)
+        content = content.child(memo(id, (sid.clone(), i, dc, active, epoch, word_mode, show, wbucket, hbucket, crate::theme::is_light()), move || {
+            line_el(i, line, show, dc, active, word_mode.then(|| follow::line_lives(i)), place_at, word_mode)
         }));
     }
 
-    frame_for(l, narrow)
+    frame_for(wrapped, narrow)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(48.0)
         .motion(GLIDE)

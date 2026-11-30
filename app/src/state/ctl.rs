@@ -85,8 +85,26 @@ pub fn is_current(id: &str, saved_at: u64, cached_modified: Option<&str>, listed
 }
 
 /// The wire form of `l` (what `Request::Lyrics` answers): plain or synced, every line with its
-/// words when Apple timed them.
-pub fn lyrics_reply(song_id: &str, l: &crate::lyrics::Lyrics) -> ctl::Reply {
+/// words when Apple timed them, its pronunciation and translation, and (`extras`) what is shown
+/// of those (`show`).
+pub fn lyrics_reply(song_id: &str, l: &crate::lyrics::Lyrics, show: crate::lyrics::Show) -> ctl::Reply {
+    use crate::lyrics::{Origin, RomanMode};
+    let word = |w: &crate::lyrics::Word| ctl::LyricWord { start: w.start, end: w.end, text: w.text.clone() };
+    let extras = (l.roman.is_some() || l.translation.is_some()).then(|| ctl::LyricsExtras {
+        lang: l.lang_key().to_string(),
+        roman: l.roman.map(|o| match o {
+            Origin::Apple => "apple",
+            Origin::AppleAuto => "apple_auto",
+            Origin::Approx => "approx",
+        }.to_string()),
+        translation: l.translation.as_ref().map(|t| t.1.clone()),
+        roman_mode: match show.roman {
+            RomanMode::Original => ctl::LyricsRoman::Original,
+            RomanMode::Romaji => ctl::LyricsRoman::Romaji,
+            RomanMode::Both => ctl::LyricsRoman::Both,
+        },
+        show_translation: show.translation,
+    });
     ctl::Reply::Lyrics {
         song_id: song_id.to_string(),
         status: if l.synced { ctl::LyricsStatus::Synced } else { ctl::LyricsStatus::Plain },
@@ -98,10 +116,14 @@ pub fn lyrics_reply(song_id: &str, l: &crate::lyrics::Lyrics) -> ctl::Reply {
                 end: x.end,
                 text: x.text.clone(),
                 second_voice: x.second_voice,
-                words: x.words.iter().map(|w| ctl::LyricWord { start: w.start, end: w.end, text: w.text.clone() }).collect(),
+                words: x.words.iter().map(word).collect(),
+                roman: x.roman.clone(),
+                roman_words: x.roman_words.iter().map(word).collect(),
+                translation: x.translation.clone(),
             })
             .collect(),
         credit: l.credit.map(str::to_string),
+        extras,
     }
 }
 
@@ -116,7 +138,7 @@ fn locate(ids: &[String], index: usize, id: &str, taken: &[usize]) -> Option<usi
 const QUEUE_CHANGED: &str = "the queue changed and that song is no longer in it (run uzu queue again)";
 
 fn lyrics_state(song_id: &str, status: ctl::LyricsStatus) -> ctl::Reply {
-    ctl::Reply::Lyrics { song_id: song_id.to_string(), status, lines: Vec::new(), credit: None }
+    ctl::Reply::Lyrics { song_id: song_id.to_string(), status, lines: Vec::new(), credit: None, extras: None }
 }
 
 impl State {
@@ -131,7 +153,7 @@ impl State {
             self.want_lyrics(&song);
         }
         match self.lyrics_of(&song) {
-            Some(Load::Ready(Some(l))) => lyrics_reply(&song.id, l),
+            Some(Load::Ready(Some(l))) => lyrics_reply(&song.id, l, self.lyrics_show(l)),
             Some(Load::Loading) => lyrics_state(&song.id, L::Loading),
             _ => lyrics_state(&song.id, L::None),
         }

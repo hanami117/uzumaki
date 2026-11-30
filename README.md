@@ -46,7 +46,8 @@ The screenshots use made-up albums and artists.
   Playlists. The library is kept on disk, so it opens at once and you can browse it offline.
 - **Search** in Apple Music and in your library as you type.
 - **Playlists:** create, rename, add and remove songs, and mark Favourite Songs.
-- **Synced lyrics,** word by word when Apple has word timing, in full screen or in a side panel.
+- **Synced lyrics,** word by word when Apple has word timing, in full screen or in a side panel, with romaji
+  (Original / Romaji / Both) and translations when Apple has them.
 - **Up Next** with History, Play Next, Add to Queue and drag to reorder. Shuffle, repeat all and repeat one.
 - **Resume where you left off.** The last song, its position and Up Next come back, paused, at the next start.
 - **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis and WAV play inside the app, in the same queue as

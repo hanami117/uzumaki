@@ -123,11 +123,12 @@ pub(crate) fn fake_lyrics(song_id: &str) -> Reply {
         song_id: song_id.into(),
         status: LyricsStatus::Synced,
         lines: vec![
-            LyricLine { start: 10.0, end: 14.0, text: "one two three four".into(), second_voice: false, words: vec![w(10.0, 11.0, "one "), w(11.0, 12.0, "two "), w(12.0, 13.0, "three "), w(13.0, 14.0, "four")] },
+            LyricLine { start: 10.0, end: 14.0, text: "one two three four".into(), second_voice: false, words: vec![w(10.0, 11.0, "one "), w(11.0, 12.0, "two "), w(12.0, 13.0, "three "), w(13.0, 14.0, "four")], ..Default::default() },
             LyricLine { start: 14.0, end: 18.0, text: "second line here".into(), ..Default::default() },
             LyricLine { start: 18.0, end: 20.0, text: "answer".into(), second_voice: true, ..Default::default() },
         ],
         credit: None,
+        extras: None,
     }
 }
 

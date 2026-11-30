@@ -917,6 +917,29 @@ impl State {
         self.save_settings();
     }
 
+    /// What the current song's lyrics show (the choice for their language, limited to what
+    /// they have); the default when nothing plays or they aren't loaded.
+    pub fn lyrics_show(&self, l: &crate::lyrics::Lyrics) -> crate::lyrics::Show {
+        let want = self.settings.lyrics_show.get(l.lang_key()).copied().unwrap_or_default();
+        l.show(crate::lyrics::Show { roman: want.roman, translation: want.translation })
+    }
+
+    /// Original / Romaji / Both for lyrics in `lang` (remembered for that language).
+    pub fn set_lyrics_roman(&mut self, lang: &str, mode: crate::lyrics::RomanMode) {
+        let e = self.settings.lyrics_show.entry(lang.to_string()).or_default();
+        if e.roman != mode {
+            e.roman = mode;
+            self.save_settings();
+        }
+    }
+
+    /// Apple's translation under the lyrics in `lang`, on or off.
+    pub fn toggle_lyrics_translation(&mut self, lang: &str) {
+        let e = self.settings.lyrics_show.entry(lang.to_string()).or_default();
+        e.translation = !e.translation;
+        self.save_settings();
+    }
+
     pub(crate) fn save_settings(&self) {
         if self.persist_settings {
             self.settings.save();

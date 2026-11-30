@@ -39,6 +39,7 @@ mod login;
 #[cfg(target_os = "macos")]
 mod menu_bar_mac;
 mod lyrics;
+mod romaji;
 mod media;
 mod mixed;
 mod models;

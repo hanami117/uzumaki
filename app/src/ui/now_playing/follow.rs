@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rune::{Live, Spring, Tx};
 
-use crate::lyrics::{Lyrics, Word};
+use crate::lyrics::{Lyrics, Show, Word};
 
 /// Where the current line sits in the lyrics viewport, as a fraction from the top.
 pub const FOCUS: f32 = 0.3;
@@ -25,9 +25,11 @@ pub const INTERLUDE: f64 = 4.0;
 pub const HOLD_MAX: u32 = 6;
 
 /// Fill lives of every line of the song (empty for lines without word timing): 1 for lines
-/// already sung, 0 for upcoming ones, the word fill for the current one.
+/// already sung, 0 for upcoming ones, the word fill for the current one. One per word of
+/// `Line::timed_words` for `show` (the romaji syllables too, in Romaji and Both).
 struct WordLives {
     song: String,
+    show: Show,
     epoch: u64,
     lines: Vec<Vec<Live<f32>>>,
 }
@@ -162,13 +164,14 @@ fn fill(w: &Word, t: f64) -> f32 {
 
 /// Sets every line's lives for time `t` with `cur` current.
 fn set_all(wl: &WordLives, lyr: &Lyrics, cur: Option<usize>, t: f64) {
+    let show = wl.show;
     for (i, (lives, line)) in wl.lines.iter().zip(&lyr.lines).enumerate() {
         let v = match cur {
             Some(c) if i == c => None,
             Some(c) if i < c => Some(1.0),
             _ => Some(0.0),
         };
-        for (l, w) in lives.iter().zip(&line.words) {
+        for (l, w) in lives.iter().zip(line.timed_words(show)) {
             l.set(v.unwrap_or_else(|| fill(w, t)));
         }
     }
@@ -185,15 +188,15 @@ fn set_dots(d: &DotLives, span: (f64, f64), t: f64) {
     d.breathe.set((0.55 + 0.45 * swell) * (1.0 + 0.07 * phase));
 }
 
-/// Makes the fill lives of all lines of the song (once per song; initialised for `t`).
-pub fn ensure_lives(song: &str, lyr: &Lyrics, t: f64) {
+/// Makes the fill lives of all lines of the song (once per song and `show`; initialised for `t`).
+pub fn ensure_lives(song: &str, lyr: &Lyrics, t: f64, show: Show) {
     NP.with_borrow_mut(|n| {
-        if n.words.as_ref().is_some_and(|w| w.song == song && w.lines.len() == lyr.lines.len()) {
+        if n.words.as_ref().is_some_and(|w| w.song == song && w.show == show && w.lines.len() == lyr.lines.len()) {
             return;
         }
         n.epoch += 1;
-        let lines = lyr.lines.iter().map(|l| l.words.iter().map(|_| Live::new(0.0)).collect()).collect();
-        let wl = WordLives { song: song.into(), epoch: n.epoch, lines };
+        let lines = lyr.lines.iter().map(|l| l.timed_words(show).map(|_| Live::new(0.0)).collect()).collect();
+        let wl = WordLives { song: song.into(), show, epoch: n.epoch, lines };
         set_all(&wl, lyr, lyr.line_at(t), t);
         n.words = Some(wl);
     });
@@ -232,7 +235,7 @@ fn dots_of(n: &mut Np, song: &str, gap: usize, span: (f64, f64), t: f64) -> (u64
 /// `landed`: this frame's commit is instant (a bridge message landed, `State::landing`), which
 /// would turn the glide and the lines' fades into a jump. A line change found then waits for
 /// the next frame (at most `HOLD_MAX`); the first placement and a new song snap anyway.
-pub fn step(song: &str, lyr: &Lyrics, t: f64, playing: bool, landed: bool, tx: &mut Tx) -> bool {
+pub fn step(song: &str, lyr: &Lyrics, show: Show, t: f64, playing: bool, landed: bool, tx: &mut Tx) -> bool {
     NP.with_borrow_mut(|n| {
         if n.song != song {
             n.song = song.into();
@@ -255,12 +258,12 @@ pub fn step(song: &str, lyr: &Lyrics, t: f64, playing: bool, landed: bool, tx: &
 
         if (t - n.t).abs() > 1e-4 || dirty {
             n.t = t;
-            if let Some(w) = n.words.as_ref().filter(|w| w.song == song && w.lines.len() == lyr.lines.len()) {
+            if let Some(w) = n.words.as_ref().filter(|w| w.song == song && w.show == show && w.lines.len() == lyr.lines.len()) {
                 if line_changed {
                     // Sung lines to 1, upcoming (and seeked-back-over) ones to 0, current = fill.
                     set_all(w, lyr, cur, t);
                 } else if let Some(i) = cur {
-                    for (l, wd) in w.lines[i].iter().zip(&lyr.lines[i].words) {
+                    for (l, wd) in w.lines[i].iter().zip(lyr.lines[i].timed_words(show)) {
                         l.set(fill(wd, t));
                     }
                 }

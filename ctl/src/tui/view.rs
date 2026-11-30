@@ -378,7 +378,22 @@ fn lyrics_title(app: &App) -> String {
         Some(c) if !mode.is_empty() => format!(" · {}", c.strip_prefix("Lyrics ").unwrap_or(c)),
         _ => String::new(),
     };
-    format!("Lyrics: {} — {}{mode}{credit}", song.title, song.artist)
+    // Romaji and translation, when the song has them: how they are shown (m, t).
+    let extra = match &l.extras {
+        Some(x) if !mode.is_empty() => {
+            let mut parts = Vec::new();
+            if x.roman.is_some() {
+                let approx = if x.roman.as_deref() == Some("approx") && x.roman_mode != uzumaki_ctl::LyricsRoman::Original { " (approx.)" } else { "" };
+                parts.push(format!("{}{approx} (m)", x.roman_mode.label()));
+            }
+            if x.translation.is_some() {
+                parts.push(format!("translation {} (t)", if x.show_translation { "on" } else { "off" }));
+            }
+            format!(" · {}", parts.join(" · "))
+        }
+        _ => String::new(),
+    };
+    format!("Lyrics: {} — {}{mode}{extra}{credit}", song.title, song.artist)
 }
 
 /// The lyrics screen's body: the lines with the current one in the middle, or why there are none.
@@ -468,6 +483,8 @@ fn help_for(screen: Screen) -> &'static [(&'static str, &'static str)] {
         ],
         Screen::Lyrics => &[
             ("w", "highlight word by word / line by line"),
+            ("m", "as written / romaji / both (songs with romaji)"),
+            ("t", "translation on / off (songs with one)"),
             ("j k  Up Down", "scroll by hand (the wheel too)"),
             ("PgUp PgDn", "scroll a page"),
             ("g  Home", "follow the song again"),

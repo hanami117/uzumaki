@@ -354,7 +354,7 @@ mod tests {
         s.want_lyrics(&song);
         assert_eq!(shown(&s, &song), None, "no lyrics, no error");
         // Lyrics already showing stay when a later ask can't get through.
-        let l = Lyrics { synced: false, lines: vec![crate::lyrics::Line { text: "x".into(), ..Default::default() }], credit: Some("c") };
+        let l = Lyrics { synced: false, lines: vec![crate::lyrics::Line { text: "x".into(), ..Default::default() }], credit: Some("c"), ..Default::default() };
         s.lyrics.insert(song.id.clone(), Load::Ready(Some(l)));
         s.want_lyrics(&song);
         assert!(shown(&s, &song).is_some());

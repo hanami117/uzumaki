@@ -9,6 +9,11 @@
 //! once soon (Apple also answers 404 when the request went without the user's token, which is
 //! "none" in the same words), then after `NONE_KEEP` when the song plays again.
 //!
+//! The word-timed request also asks for Apple's translation and pronunciation of the lines
+//! (`localized_params`, the parameters Apple's own web player sends): one request carries both,
+//! in `attributes.ttmlLocalizations` (`lyrics.rs`). Japanese lyrics without Apple's pronunciation
+//! get an approximate one for their kana-only lines when they land (`romaji::fill`).
+//!
 //! The answers stay in `State::lyrics` (the views read it); `State::lyrics_fetch` keeps what is
 //! in flight and when to ask again. Every request is keyed by the catalog id, so a reply that
 //! lands after the song changed is stored for its own song.
@@ -34,6 +39,27 @@ const NONE_RECHECK: Duration = Duration::from_secs(30);
 const NONE_KEEP: Duration = Duration::from_secs(30 * 60);
 /// More songs than this in memory: start over.
 const MAX_SONGS: usize = 200;
+
+/// The query that asks `syllable-lyrics` for translations and pronunciations, as Apple's web
+/// player does (its `amp-lyrics` component, `enable-translations`):
+/// `l[lyrics]=<UI locale>&l[script]=<lang>-Latn&extend=ttmlLocalizations`. `l[lyrics]` is the
+/// language translations are made into; `l[script]` the script pronunciations are written in
+/// (Apple sends its UI language's own script; here always Latin, which is what Romaji shows).
+/// The locale comes from `UZUMAKI_LYRICS_LANG` ("it-IT"), else the system's `LANG`, else en-US.
+pub fn localized_params() -> Value {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let locale = env("UZUMAKI_LYRICS_LANG").or_else(|| env("LC_ALL")).or_else(|| env("LANG")).unwrap_or_default();
+    localized_params_for(&locale)
+}
+
+/// `localized_params` for a locale as `LANG` writes it ("en_US.UTF-8", "it", "C").
+pub fn localized_params_for(locale: &str) -> Value {
+    let base = locale.split(['.', '@']).next().unwrap_or("").replace('_', "-");
+    let ok = base.len() >= 2 && base.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && base[..2].chars().all(|c| c.is_ascii_alphabetic());
+    let locale = if ok && !base.eq_ignore_ascii_case("posix") { base } else { "en-US".into() };
+    let lang = locale[..2].to_ascii_lowercase();
+    serde_json::json!({ "l[lyrics]": locale, "l[script]": format!("{lang}-Latn"), "extend": "ttmlLocalizations" })
+}
 
 /// The bookkeeping of one song's lyrics requests.
 #[derive(Debug, Default, Clone)]
@@ -66,7 +92,11 @@ pub fn answer(r: Result<Value, String>) -> Answer {
         Err(e) if e.contains("NOT_FOUND") => return Answer::None,
         Err(e) => return Answer::Failed(e),
     };
-    if let Some(ttml) = v["data"][0]["attributes"]["ttml"].as_str() {
+    let attrs = &v["data"][0]["attributes"];
+    // With `extend=ttmlLocalizations` Apple sends the TTML with translations and pronunciations
+    // there (and may leave `ttml` out); Apple's web player reads it first too.
+    let ttml = attrs["ttmlLocalizations"].as_str().filter(|t| !t.trim().is_empty()).or_else(|| attrs["ttml"].as_str());
+    if let Some(ttml) = ttml {
         return match crate::lyrics::parse_ttml(ttml) {
             Some(l) => Answer::Lyrics(l),
             None => Answer::Failed("unreadable TTML".into()),
@@ -201,7 +231,10 @@ impl State {
 
     /// A local file's lyrics landed. `later`: LRCLIB couldn't be asked this time (offline, busy),
     /// which never replaces lyrics already showing.
-    pub(super) fn local_lyrics_read(&mut self, id: String, found: Option<Lyrics>, later: bool) {
+    pub(super) fn local_lyrics_read(&mut self, id: String, mut found: Option<Lyrics>, later: bool) {
+        if let Some(l) = &mut found {
+            crate::romaji::fill(l);
+        }
         if found.is_none() && later && matches!(self.lyrics.get(&id), Some(Load::Ready(Some(_)))) {
             return;
         }
@@ -232,10 +265,13 @@ impl State {
     pub(super) fn request_lyrics(&self, id: String, words: bool) {
         let kind = if words { "syllable-lyrics" } else { "lyrics" };
         let path = format!("/v1/catalog/{{{{storefrontId}}}}/songs/{id}/{kind}");
+        // Only the word-timed request asks for translations, as Apple's player does (it never
+        // asks `/lyrics`); a song whose reply fails falls back to plain line-timed lyrics.
+        let params = if words { localized_params() } else { serde_json::json!({}) };
         #[cfg(test)]
-        self.sent.borrow_mut().push(format!("{path} {{}}"));
+        self.sent.borrow_mut().push(format!("{path} {params}"));
         if let Some(b) = &self.bridge {
-            b.api(&path, serde_json::json!({}), move |r| Some(reply_msg(id, words, r)));
+            b.api(&path, params, move |r| Some(reply_msg(id, words, r)));
         }
     }
 
@@ -244,7 +280,11 @@ impl State {
     pub(super) fn lyrics_reply(&mut self, id: String, result: Result<Option<Lyrics>, String>) {
         let now = crate::clock::now();
         match result {
-            Ok(Some(l)) => {
+            Ok(Some(mut l)) => {
+                if let Some(r) = l.roman {
+                    eprintln!("uzumaki: lyrics {id}: {} with pronunciation ({r:?}){}", l.lang_key(), l.translation.as_ref().map_or(String::new(), |(o, t)| format!(", translation into {t} ({o:?})")));
+                }
+                crate::romaji::fill(&mut l);
                 self.lyrics_fetch.remove(&id);
                 self.lyrics.insert(id, Load::Ready(Some(l)));
             }
@@ -320,6 +360,30 @@ mod tests {
         assert!(matches!(reply_msg("1".into(), true, Err("x".into())), Msg::LyricsRetry { .. }));
         assert!(matches!(reply_msg("1".into(), false, none()), Msg::Lyrics { result: Ok(None), .. }));
         assert!(matches!(reply_msg("1".into(), false, Err("x".into())), Msg::Lyrics { result: Err(_), .. }));
+    }
+
+    #[test]
+    fn localizations_are_read_first() {
+        let loc = TTML.replace("itunes:timing='Line'", "itunes:timing='Line' xml:lang='ja'").replace("hello", "こんにちは");
+        let both = json!({"data": [{"attributes": {"ttml": TTML, "ttmlLocalizations": loc}}]});
+        assert!(matches!(answer(Ok(both)), Answer::Lyrics(l) if l.lines[0].text == "こんにちは"));
+        let empty = json!({"data": [{"attributes": {"ttml": TTML, "ttmlLocalizations": ""}}]});
+        assert!(matches!(answer(Ok(empty)), Answer::Lyrics(l) if l.lines[0].text == "hello"));
+    }
+
+    #[test]
+    fn localized_params_follow_the_locale() {
+        let p = |l: &str| {
+            let v = localized_params_for(l);
+            (v["l[lyrics]"].as_str().unwrap().to_string(), v["l[script]"].as_str().unwrap().to_string(), v["extend"].as_str().unwrap().to_string())
+        };
+        assert_eq!(p("en_US.UTF-8"), ("en-US".into(), "en-Latn".into(), "ttmlLocalizations".into()));
+        assert_eq!(p("it_IT.UTF-8@euro").0, "it-IT");
+        assert_eq!(p("ja_JP.UTF-8").1, "ja-Latn", "romaji even with a Japanese desktop");
+        assert_eq!(p("fr").0, "fr");
+        for junk in ["", "C", "POSIX", "C.UTF-8", "1x"] {
+            assert_eq!(p(junk).0, "en-US", "{junk:?}");
+        }
     }
 
     #[test]

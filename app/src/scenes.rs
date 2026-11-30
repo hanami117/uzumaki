@@ -116,6 +116,14 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("menu-song-station", menu_song_station),
     ("menu-artist-station", menu_artist_station),
     ("right-panel-lyrics", right_panel_lyrics),
+    ("now-playing-romaji-both", |s| romaji_scene(s, crate::lyrics::RomanMode::Both, true, false)),
+    ("now-playing-romaji", |s| romaji_scene(s, crate::lyrics::RomanMode::Romaji, false, false)),
+    ("now-playing-romaji-original", |s| romaji_scene(s, crate::lyrics::RomanMode::Original, false, false)),
+    ("now-playing-romaji-translation", |s| romaji_scene(s, crate::lyrics::RomanMode::Original, true, false)),
+    ("now-playing-romaji-lines", |s| { romaji_scene(s, crate::lyrics::RomanMode::Both, true, false); s.settings.lyrics_words = false; }),
+    ("now-playing-romaji-approx", romaji_approx),
+    ("right-panel-romaji-both", |s| romaji_scene(s, crate::lyrics::RomanMode::Both, true, true)),
+    ("right-panel-romaji", |s| romaji_scene(s, crate::lyrics::RomanMode::Romaji, false, true)),
     ("right-panel-queue", up_next),
     ("bg-right-panel", bg_right_panel),
     ("bg-wallpaper", bg_wallpaper),
@@ -810,9 +818,10 @@ fn fake_lyrics() -> Lyrics {
                 end: 6.0 * (i as f64 + 1.0),
                 text: (*text).into(),
                 second_voice: *second,
-                words: Vec::new(),
+                ..Line::default()
             })
             .collect(),
+        ..Lyrics::default()
     }
 }
 
@@ -2836,4 +2845,76 @@ fn settings_page(s: &mut State, tab: crate::ui::settings::Tab) {
     s.settings.chromecast = true;
     s.cache_sizes = Some(crate::state::CacheSizes { art: 123 * 1024 * 1024, library: 4_404_019 });
     s.ui.settings.open = Some(tab);
+}
+
+/// A made-up Japanese song: (original split into timed pieces with '|', its romaji syllables
+/// ('|' between, a space ends a word; empty: the line has none), the English translation).
+const JA_SONG: [(&str, &str, &str); 10] = [
+    ("夜明け|前|の|駅|で", "yo|a|ke |ma|e |no |e|ki |de", "At the station before dawn"),
+    ("君|の|名|前|を|呼|ん|だ", "ki|mi |no |na|ma|e |wo |yo|n|da", "I called out your name"),
+    ("さ|よ|な|ら|は|言|わ|な|い", "sa|yo|na|ra |wa |i|wa|na|i", "I won't say goodbye"),
+    ("Baby, |don't |go", "", "Baby, don't go"),
+    ("光|る|線|路|の|先|へ", "hi|ka|ru |se|n|ro |no |sa|ki |e", "Toward the end of the shining rails"),
+    ("ふ|た|り|で|歩|こ|う", "fu|ta|ri |de |a|ru|ko|u", "Let's walk on, the two of us"),
+    ("ラ|ラ|ラ |ラ|ラ|ラ", "ra|ra|ra |ra|ra|ra", "La la la, la la la"),
+    ("消|え|な|い|約|束", "ki|e|na|i |ya|ku|so|ku", "A promise that won't fade"),
+    ("遠|く|て|も |近|く|て|も", "to|o|ku|te|mo |chi|ka|ku|te|mo", "Far away or close by"),
+    ("ず|っ|と |そ|ば|に|い|る", "zu|t|to |so|ba |ni |i|ru", "I'll always be by your side"),
+];
+
+/// `JA_SONG` as Apple's `ttmlLocalizations` (syllable-timed original and romaji, a translation);
+/// `localized` false: the plain TTML, as `/lyrics` without the extension sends it.
+pub fn ja_ttml(localized: bool) -> String {
+    let spans = |pieces: &str, start: f64| {
+        let parts: Vec<&str> = pieces.split('|').collect();
+        let step = 4.0 / parts.len() as f64;
+        parts.iter().enumerate().map(|(k, p)| {
+            let (b, e) = (start + step * k as f64, start + step * (k + 1) as f64);
+            let (word, gap) = match p.strip_suffix(' ') { Some(w) => (w, " "), None => (*p, "") };
+            format!(r#"<span begin="{b:.3}" end="{e:.3}">{word}</span>{gap}"#)
+        }).collect::<String>()
+    };
+    let mut body = String::new();
+    let (mut tr, mut ro) = (String::new(), String::new());
+    for (i, (orig, roman, en)) in JA_SONG.iter().enumerate() {
+        let start = 1.0 + 4.5 * i as f64;
+        let key = format!("L{}", i + 1);
+        body += &format!(r#"<p begin="{start:.3}" end="{:.3}" itunes:key="{key}" ttm:agent="v1">{}</p>"#, start + 4.0, spans(orig, start));
+        tr += &format!(r#"<text for="{key}">{en}</text>"#);
+        if !roman.is_empty() {
+            ro += &format!(r#"<text for="{key}">{}</text>"#, spans(roman, start));
+        }
+    }
+    let meta = if localized {
+        format!(r#"<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><translations><translation type="replacement" xml:lang="en">{tr}</translation></translations><transliterations><transliteration xml:lang="ja-Latn">{ro}</transliteration></transliterations></iTunesMetadata>"#)
+    } else {
+        String::new()
+    };
+    format!(r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="ja"><head><metadata><ttm:agent type="person" xml:id="v1"/>{meta}</metadata></head><body><div>{body}</div></body></tt>"#)
+}
+
+/// Now Playing (or the right sidebar) on the Japanese song, line 5 being sung, with `mode` and
+/// the translation remembered for Japanese.
+fn romaji_scene(s: &mut State, mode: crate::lyrics::RomanMode, translation: bool, panel: bool) {
+    now_playing_base(s);
+    let l = crate::lyrics::parse_ttml(&ja_ttml(true)).expect("ja ttml");
+    s.lyrics.insert("cat-now".into(), Load::Ready(Some(l)));
+    s.playback.position = 20.6; // line 5, 40% sung
+    s.settings.lyrics_show.insert("ja".into(), crate::settings::LyricsShow { roman: mode, translation });
+    if panel {
+        s.ui.now_playing = false;
+        s.playback.state = PlayState::Playing;
+        s.settings.right_panel = true;
+        s.settings.right_tab = crate::settings::RightTab::Lyrics;
+    }
+}
+
+/// No pronunciation from Apple: the kana-only lines get the approximate romaji (Both).
+fn romaji_approx(s: &mut State) {
+    now_playing_base(s);
+    let mut l = crate::lyrics::parse_ttml(&ja_ttml(false)).expect("ja ttml");
+    crate::romaji::fill(&mut l);
+    s.lyrics.insert("cat-now".into(), Load::Ready(Some(l)));
+    s.playback.position = 30.0; // line 7 (ラララ), partly sung
+    s.settings.lyrics_show.insert("ja".into(), crate::settings::LyricsShow { roman: crate::lyrics::RomanMode::Both, translation: false });
 }

@@ -109,3 +109,11 @@ fn now_playing_lyrics_glide_to_every_line_while_time_reports_land() {
 fn right_panel_lyrics_glide_to_every_line_while_time_reports_land() {
     check("right-panel-lyrics", (1360.0, 860.0), "rp-content", 45.0);
 }
+
+/// Romaji and a translation under every line (taller lines, syllable fill under the words):
+/// the same glide.
+#[test]
+fn romaji_and_translation_lines_glide_too() {
+    check("now-playing-romaji-both", (1180.0, 760.0), "ly-content", 1.0);
+    check("right-panel-romaji-both", (1360.0, 860.0), "rp-content", 1.0);
+}

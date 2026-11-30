@@ -127,6 +127,8 @@ The actions and their default keys:
 | `view`           | `F`                | view: normal, showcase, solo                     |
 | `lyrics`         | `l`                | in solo: show or hide the lyrics                 |
 | `words`          | `w`                | lyrics: word by word or line by line             |
+| `romaji`         | `m`                | lyrics: as written, romaji, or both              |
+| `translation`    | `t`                | lyrics: the translation on or off                |
 | `help`           | `?`                | the help                                         |
 | `quit`           | `q`                | quit                                             |
 | `up`             | `k`, `up`          | move up                                          |

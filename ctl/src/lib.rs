@@ -291,6 +291,11 @@ pub enum Request {
     /// until they land). Replies `Lyrics`. Not part of `Status`: that is polled twice a second
     /// and word timing is ~20 KB. An app older than this answers "bad request".
     Lyrics,
+    /// Lyrics in another script: show them as written, in romaji (Apple's pronunciation, or an
+    /// approximation for kana), or both, and Apple's translation or not. Remembered by the app
+    /// for lyrics in `lang` (`LyricsExtras::lang`), as its own controls do. Replies `Lyrics`. An
+    /// app older than this answers "bad request".
+    LyricsShow { lang: String, roman: LyricsRoman, translation: bool },
     /// AirPlay: lists the speakers (`List`, which looks for them for a moment; replies
     /// `AirPlay`), sends the sound to one by name, to several together (`Names`), or back to this
     /// computer (`Off`); these reply `Status`, whose `airplay` then says "connecting" until the
@@ -445,6 +450,9 @@ pub enum Reply {
         /// Apple's and a local file's own (and from apps before 0.4.4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         credit: Option<String>,
+        /// Present when the lyrics have a pronunciation or a translation (apps from 0.5 on).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extras: Option<LyricsExtras>,
     },
     /// The speakers found and the one in use (`None`: this computer).
     #[serde(rename = "airplay")]
@@ -473,6 +481,56 @@ pub enum LyricsStatus {
     Synced,
 }
 
+/// Original / Romaji / Both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsRoman {
+    /// As written.
+    #[default]
+    Original,
+    /// The pronunciation in place of each line that has one.
+    Romaji,
+    /// The pronunciation under each line.
+    Both,
+}
+
+impl LyricsRoman {
+    pub fn next(self) -> Self {
+        match self {
+            LyricsRoman::Original => LyricsRoman::Romaji,
+            LyricsRoman::Romaji => LyricsRoman::Both,
+            LyricsRoman::Both => LyricsRoman::Original,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsRoman::Original => "original",
+            LyricsRoman::Romaji => "romaji",
+            LyricsRoman::Both => "both",
+        }
+    }
+}
+
+/// What lyrics have besides their text, and what the app shows of it now.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct LyricsExtras {
+    /// The lyrics' language ("ja", "ko", "zh", or "other"): what `Request::LyricsShow` names.
+    pub lang: String,
+    /// Where the pronunciation comes from: "apple", "apple_auto" (made by Apple's software) or
+    /// "approx" (made by the app from the kana); None: there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roman: Option<String>,
+    /// The translation's language ("en"); None: there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
+    /// The choice for this language (Original when there is no pronunciation).
+    #[serde(default)]
+    pub roman_mode: LyricsRoman,
+    #[serde(default)]
+    pub show_translation: bool,
+}
+
 /// One line of lyrics. Times are seconds from the start of the song (0 when `plain`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct LyricLine {
@@ -485,6 +543,15 @@ pub struct LyricLine {
     /// Per-word timing; absent for line-timed and plain lyrics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<LyricWord>,
+    /// The line in Latin letters (romaji), when there is a pronunciation for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roman: Option<String>,
+    /// The pronunciation's own timing (syllables), when it has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roman_words: Vec<LyricWord>,
+    /// Apple's translation of the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 /// A word with its own timing; `text` keeps the space that follows it.
@@ -1093,6 +1160,30 @@ mod tests {
         assert_eq!(serde_json::from_str::<Reply>(&serde_json::to_string(&r).unwrap()).unwrap(), r);
     }
 
+    /// Romaji and translations: new fields an older client skips, absent when there are none
+    /// (so a reply without them is what it was), and a request older apps refuse.
+    #[test]
+    fn lyrics_extras_are_optional_on_the_wire() {
+        assert_eq!(
+            serde_json::to_string(&Request::LyricsShow { lang: "ja".into(), roman: LyricsRoman::Both, translation: true }).unwrap(),
+            r#"{"cmd":"lyrics_show","lang":"ja","roman":"both","translation":true}"#
+        );
+        let line = LyricLine { text: "君".into(), roman: Some("kimi".into()), translation: Some("you".into()), ..Default::default() };
+        let reply = Reply::Lyrics {
+            song_id: "1".into(),
+            status: LyricsStatus::Plain,
+            lines: vec![line],
+            credit: None,
+            extras: Some(LyricsExtras { lang: "ja".into(), roman: Some("apple".into()), translation: Some("en".into()), roman_mode: LyricsRoman::Romaji, show_translation: false }),
+        };
+        let text = serde_json::to_string(&reply).unwrap();
+        assert!(text.contains(r#""roman":"kimi","translation":"you""#), "{text}");
+        assert!(text.ends_with(r#""extras":{"lang":"ja","roman":"apple","translation":"en","roman_mode":"romaji","show_translation":false}}"#), "{text}");
+        assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), reply);
+        let plain = Reply::Lyrics { song_id: "1".into(), status: LyricsStatus::Plain, lines: vec![LyricLine { text: "a".into(), ..Default::default() }], credit: None, extras: None };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"reply":"lyrics","song_id":"1","status":"plain","lines":[{"start":0.0,"end":0.0,"text":"a","second_voice":false}]}"#);
+    }
+
     #[test]
     fn airplay_reads_both_ways() {
         assert_eq!(serde_json::to_string(&Request::AirPlay { to: AirPlayTo::List }).unwrap(), r#"{"cmd":"airplay","to":"list"}"#);
@@ -1153,10 +1244,11 @@ mod tests {
             song_id: "i.1".into(),
             status: LyricsStatus::Synced,
             lines: vec![
-                LyricLine { start: 1.0, end: 2.0, text: "la di".into(), second_voice: false, words: vec![LyricWord { start: 1.0, end: 1.5, text: "la ".into() }, LyricWord { start: 1.5, end: 2.0, text: "di".into() }] },
-                LyricLine { start: 3.0, end: 4.0, text: "da".into(), second_voice: true, words: vec![] },
+                LyricLine { start: 1.0, end: 2.0, text: "la di".into(), second_voice: false, words: vec![LyricWord { start: 1.0, end: 1.5, text: "la ".into() }, LyricWord { start: 1.5, end: 2.0, text: "di".into() }], ..Default::default() },
+                LyricLine { start: 3.0, end: 4.0, text: "da".into(), second_voice: true, words: vec![], ..Default::default() },
             ],
             credit: Some("Lyrics from LRCLIB".into()),
+            extras: None,
         };
         let text = serde_json::to_string(&reply).unwrap();
         assert!(text.starts_with(r#"{"reply":"lyrics","song_id":"i.1","status":"synced","lines":[{"start":1.0,"end":2.0,"text":"la di","second_voice":false,"words":[{"#), "{text}");
@@ -1164,7 +1256,7 @@ mod tests {
         assert!(text.ends_with(r#"],"credit":"Lyrics from LRCLIB"}"#), "{text}");
         assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), reply);
         // Without lines (loading, none) the field is left out and reads back as empty.
-        let loading = Reply::Lyrics { song_id: "i.1".into(), status: LyricsStatus::Loading, lines: vec![], credit: None };
+        let loading = Reply::Lyrics { song_id: "i.1".into(), status: LyricsStatus::Loading, lines: vec![], credit: None, extras: None };
         let text = serde_json::to_string(&loading).unwrap();
         assert_eq!(text, r#"{"reply":"lyrics","song_id":"i.1","status":"loading"}"#);
         assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), loading);

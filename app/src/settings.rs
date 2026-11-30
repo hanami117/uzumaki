@@ -242,6 +242,14 @@ pub enum PinKind {
     Station,
 }
 
+/// The lyrics choices remembered for one language (`Settings::lyrics_show`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsShow {
+    pub roman: crate::lyrics::RomanMode,
+    pub translation: bool,
+}
+
 /// Something pinned to the sidebar's Pins group.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pin {
@@ -266,6 +274,10 @@ pub struct Settings {
     pub now_playing_queue: bool,
     /// Word-by-word highlight when Apple has word timing (else whole lines light up).
     pub lyrics_words: bool,
+    /// Lyrics in other scripts, by language ("ja", "ko", "zh"; `Lyrics::lang_key`): Original,
+    /// Romaji or Both, and whether Apple's translation shows. Set from the controls over the
+    /// lyrics (and `uzu`'s lyrics screen); a language not listed shows the original alone.
+    pub lyrics_show: BTreeMap<String, LyricsShow>,
     /// Stream at 64 kbps instead of 256 kbps AAC.
     pub data_saver: bool,
     pub start_page: StartPage,
@@ -383,6 +395,7 @@ impl Default for Settings {
             now_playing_lyrics: true,
             now_playing_queue: false,
             lyrics_words: true,
+            lyrics_show: BTreeMap::new(),
             data_saver: false,
             start_page: StartPage::Home,
             last_route: None,

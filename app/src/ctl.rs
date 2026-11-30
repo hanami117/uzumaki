@@ -156,6 +156,19 @@ impl Ctl {
             // From memory: `ctl_lyrics` never calls the bridge except to fetch lyrics that are
             // missing, once (this thread doesn't wait for Apple; the next poll sees the result).
             R::Lyrics => self.on_ui(true, |s| s.ctl_lyrics()),
+            R::LyricsShow { lang, roman, translation } => self.on_ui(true, move |s| {
+                use crate::lyrics::RomanMode;
+                let mode = match roman {
+                    uzumaki_ctl::LyricsRoman::Original => RomanMode::Original,
+                    uzumaki_ctl::LyricsRoman::Romaji => RomanMode::Romaji,
+                    uzumaki_ctl::LyricsRoman::Both => RomanMode::Both,
+                };
+                s.set_lyrics_roman(&lang, mode);
+                if s.settings.lyrics_show.get(&lang).is_some_and(|x| x.translation != translation) {
+                    s.toggle_lyrics_translation(&lang);
+                }
+                s.ctl_lyrics()
+            }),
             R::AirPlay { to: uzumaki_ctl::AirPlayTo::List } => {
                 // Speakers are looked for only on request: for a moment here, as while the picker is open.
                 self.on_ui(false, |s| {
