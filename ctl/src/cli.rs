@@ -25,6 +25,8 @@ pub enum Command {
     AirPlay(uzumaki_ctl::AirPlayTo),
     /// `cast [status|list|<name>|off|pause|resume|reload|volume N]` (Chromecast; Settings → Speakers → Chromecast must be on).
     Cast(uzumaki_ctl::CastTo),
+    /// `eq [<preset>|on|off|toggle]`: Settings → Sound's equalizer (local files).
+    Eq(Option<String>),
     Shuffle(Option<bool>),
     Repeat(Option<RepeatMode>),
     /// `None` toggles.
@@ -202,6 +204,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
                 }
             }
         }),
+        "eq" | "equalizer" | "equaliser" => Command::Eq(if p.is_empty() { None } else { Some(p.join(" ")) }),
         "cast" => Command::Cast({
             use uzumaki_ctl::CastTo;
             match p {
@@ -322,6 +325,8 @@ pause and a bare vol don't (nothing plays without it).
                               several together: airplay Bedroom + Living Room
   cast [list|<name>|off]      Chromecast (Settings → Speakers → Chromecast on); also
                               cast pause|resume|reload|volume N|status
+  eq [<preset>|on|off]        the equalizer for local files (Settings > Sound): flat, bass-boost,
+                              treble, vocal, loudness, rock, electronic, acoustic, custom
   shuffle [on|off]            no argument: turn it on/off (also: toggle shuffle)
   repeat [off|all|one]        no argument: off -> all -> one (also: toggle repeat)
   autoplay [on|off|toggle]    AutoPlay (∞): similar songs after the queue; prints the new state
@@ -394,6 +399,9 @@ mod tests {
         assert_eq!(p("airplay Bedroom+Kitchen +Office"), Ok(Command::AirPlay(uzumaki_ctl::AirPlayTo::Names(vec!["Bedroom".into(), "Kitchen".into(), "Office".into()]))));
         assert_eq!(p("airplay Bedroom +"), Ok(Command::AirPlay(uzumaki_ctl::AirPlayTo::Name("Bedroom".into()))));
         assert!(p("airplay +").is_err());
+        assert_eq!(p("eq"), Ok(Command::Eq(None)));
+        assert_eq!(p("eq bass boost"), Ok(Command::Eq(Some("bass boost".into()))));
+        assert_eq!(p("eq off"), Ok(Command::Eq(Some("off".into()))));
         assert_eq!(p("cast"), Ok(Command::Cast(uzumaki_ctl::CastTo::Status)));
         assert_eq!(p("cast smart tv pro"), Ok(Command::Cast(uzumaki_ctl::CastTo::Name("smart tv pro".into()))));
         assert_eq!(p("cast volume 25"), Ok(Command::Cast(uzumaki_ctl::CastTo::Volume(25))));

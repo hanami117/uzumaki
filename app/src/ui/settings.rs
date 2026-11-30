@@ -1,5 +1,5 @@
 //! The Settings overlay (Ctrl+,): a modal panel with a page list (General, Account, Playback,
-//! Speakers, Appearance, Now Playing, Notifications, Local Files, Keyboard, Advanced, About) and
+//! Speakers, Appearance, Now Playing, Notifications, Local Files, Sound, Keyboard, Advanced, About) and
 //! a search over every row. Titles and notes come from `settings_search`'s table.
 
 use rune::{Cx, Cursor, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
@@ -10,6 +10,7 @@ pub use super::settings_search::Row;
 use super::widgets::{chip, slider, small_button};
 use crate::appearance::{BgSource, Effect, NpBg, ShowOn, opacity_range};
 use crate::backdrop::{Request, Slot};
+use crate::local::dsp::{self, Preset, RgMode, Sound};
 use crate::settings::{AnimatedArtwork, AppIcon, MusicSource, PlayerStyle, StartPage, Theme};
 use crate::state::{CacheKind, State};
 use crate::theme::*;
@@ -29,6 +30,8 @@ pub enum Tab {
     /// Song notifications and Discord.
     Notifications,
     Local,
+    /// ReplayGain, the equalizer, gapless/crossfade and speed: files on this computer only.
+    Sound,
     /// Every keyboard shortcut (`ui::keys::BINDINGS`).
     Keyboard,
     /// Updates, the welcome tour, the caches.
@@ -38,7 +41,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub(super) const ALL: [Tab; 11] = [
+    pub(super) const ALL: [Tab; 12] = [
         Tab::General,
         Tab::Account,
         Tab::Playback,
@@ -47,6 +50,7 @@ impl Tab {
         Tab::NowPlaying,
         Tab::Notifications,
         Tab::Local,
+        Tab::Sound,
         Tab::Keyboard,
         Tab::Advanced,
         Tab::About,
@@ -62,6 +66,7 @@ impl Tab {
             Tab::NowPlaying => ("settings/tab/now-playing", "Now Playing", &icons::LYRICS),
             Tab::Notifications => ("settings/tab/notifications", "Notifications", &icons::BELL),
             Tab::Local => ("settings/tab/local", "Local Files", &icons::LOCAL_FILES),
+            Tab::Sound => ("settings/tab/sound", "Sound", &icons::EQUALIZER),
             Tab::Keyboard => ("settings/tab/keyboard", "Keyboard", &icons::KEYBOARD),
             Tab::Advanced => ("settings/tab/advanced", "Advanced", &icons::WRENCH),
             Tab::About => ("settings/tab/about", "About", &icons::INFO),
@@ -341,6 +346,8 @@ fn parent(row: Row) -> Option<Row> {
         Row::CloseToTray => Some(Row::Tray),
         Row::LrclibSave | Row::LrclibAll => Some(Row::Lrclib),
         Row::NpCoverEffect => Some(Row::NpBackground),
+        Row::RgPreamp | Row::RgClipGuard => Some(Row::ReplayGain),
+        Row::EqPreset | Row::EqBands => Some(Row::Equalizer),
         _ => None,
     }
 }
@@ -359,6 +366,8 @@ fn available(s: &State, row: Row) -> bool {
             Row::CloseToTray => s.settings.tray_icon,
             Row::LrclibSave | Row::LrclibAll => s.settings.lrclib,
             Row::NpCoverEffect => ap.np == NpBg::Cover,
+            Row::RgPreamp | Row::RgClipGuard => s.settings.sound.replaygain != RgMode::Off,
+            Row::EqPreset | Row::EqBands => s.settings.sound.eq,
             _ => true,
         }
 }
@@ -764,6 +773,60 @@ fn row_el(r: &Rx, id: Row) -> El {
         Row::ListeningLog => setting(narrow, title, desc(), switch("settings/listening-log", title, s.settings.listening_log, true, |s, on| s.set_listening_log(on))),
         Row::ListeningClear => listening_clear(s, narrow, title, desc()),
         Row::MusicFolders => music_folders(s, narrow),
+        Row::ReplayGain => {
+            let mode = s.settings.sound.replaygain;
+            let segs = RgMode::ALL
+                .into_iter()
+                .map(|m| {
+                    let key = match m {
+                        RgMode::Off => "settings/rg/off",
+                        RgMode::Track => "settings/rg/track",
+                        RgMode::Album => "settings/rg/album",
+                    };
+                    segment(key, m.label(), m == mode).on_press(move |s: &mut State| s.set_sound(|x| x.replaygain = m))
+                })
+                .collect();
+            setting(narrow, title, desc(), segmented("settings/rg", segs))
+        }
+        Row::RgPreamp => {
+            let v = s.settings.sound.rg_preamp;
+            let label = if v == 0.0 { "0 dB".to_string() } else { format!("{v:+.1} dB") };
+            setting(narrow, title, desc(), value_slider("settings/rg/preamp", narrow, (v + dsp::MAX_PREAMP) / (2.0 * dsp::MAX_PREAMP), label, |s, f, save| {
+                let db = ((f * 2.0 - 1.0) * dsp::MAX_PREAMP * 2.0).round() / 2.0;
+                s.set_sound_opt(|x| x.rg_preamp = db, save)
+            }))
+        }
+        Row::RgClipGuard => setting(narrow, title, desc(), switch("settings/rg/clip", title, s.settings.sound.rg_clip_guard, true, |s, on| s.set_sound(|x| x.rg_clip_guard = on))),
+        Row::Equalizer => setting(narrow, title, desc(), switch("settings/eq", title, s.settings.sound.eq, true, |s, on| s.set_sound(|x| x.eq = on))),
+        Row::EqPreset => {
+            let cur = s.settings.sound.eq_preset;
+            let mut chips = row().key("settings/eq/presets").w_full().flex_wrap().gap(8.0);
+            for p in Preset::ALL {
+                chips = chips.child(chip(format!("settings/eq/preset/{}", p.id()), p.label(), p == cur).on_press(move |s: &mut State| s.set_sound(|x| x.eq_preset = p)));
+            }
+            block(title, note, chips)
+        }
+        Row::EqBands => block(title, note, eq_bands(s)),
+        Row::Gapless => setting(narrow, title, desc(), switch("settings/gapless", title, s.settings.sound.gapless, true, |s, on| s.set_sound(|x| x.gapless = on))),
+        Row::Crossfade => {
+            let v = s.settings.sound.crossfade;
+            let label = if v <= 0.0 { "Off".to_string() } else { format!("{v:.1} s").replace(".0 s", " s") };
+            setting(narrow, title, desc(), value_slider("settings/crossfade", narrow, v / dsp::MAX_CROSSFADE, label, |s, f, save| {
+                let secs = (f * dsp::MAX_CROSSFADE * 2.0).round() / 2.0;
+                s.set_sound_opt(|x| x.crossfade = secs, save)
+            }))
+        }
+        Row::Speed => {
+            let v = s.settings.sound.speed;
+            let range = dsp::MAX_SPEED - dsp::MIN_SPEED;
+            let slider = value_slider("settings/speed", narrow, (v - dsp::MIN_SPEED) / range, Sound::speed_label(v), move |s, f, save| {
+                let x = ((dsp::MIN_SPEED + f * range) * 20.0).round() / 20.0;
+                s.set_sound_opt(|snd| snd.speed = x, save)
+            });
+            let reset = small_button("settings/speed/reset", "1\u{d7}").on_press(|s: &mut State| s.set_sound(|x| x.speed = 1.0));
+            let control = if v == 1.0 { slider } else { row().gap(10.0).center_y().child(slider).child(reset) };
+            setting(narrow, title, desc(), control)
+        }
         Row::Lrclib => setting(narrow, title, desc(), switch("settings/lrclib", title, s.settings.lrclib, true, |s, on| s.set_lrclib(on))),
         Row::LrclibSave => setting(narrow, title, desc(), switch("settings/lrclib-save", title, s.settings.lrclib_save, true, |s, on| s.set_lrclib_save(on))),
         Row::LrclibAll => lrclib_all(s, narrow, title, desc()),
@@ -1005,6 +1068,21 @@ const NOTIFICATIONS: &[Part] = &[
     R(Row::DiscordHidePaused),
     R(Row::DiscordHideTitle),
 ];
+const SOUND: &[Part] = &[
+    H("Volume levelling"),
+    R(Row::ReplayGain),
+    R(Row::RgPreamp),
+    R(Row::RgClipGuard),
+    H("Equalizer"),
+    R(Row::Equalizer),
+    R(Row::EqPreset),
+    R(Row::EqBands),
+    H("Between songs"),
+    R(Row::Gapless),
+    R(Row::Crossfade),
+    H("Speed"),
+    R(Row::Speed),
+];
 const ADVANCED: &[Part] = &[
     R(Row::CheckUpdates),
     R(Row::Tour),
@@ -1027,6 +1105,7 @@ fn layout(tab: Tab) -> &'static [Part] {
         Tab::NowPlaying => NOW_PLAYING,
         Tab::Notifications => NOTIFICATIONS,
         Tab::Advanced => ADVANCED,
+        Tab::Sound => SOUND,
         Tab::Local | Tab::Keyboard | Tab::About => &[],
     }
 }
@@ -1334,6 +1413,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, win: [f32; 2]) -> Option<El> {
             Tab::Advanced => advanced(&r),
             Tab::General | Tab::Account | Tab::Playback | Tab::Speakers | Tab::NowPlaying | Tab::Notifications => plain(&r, tab),
             Tab::Local => local(&r),
+            Tab::Sound => sound(&r),
             Tab::Keyboard => keyboard(&r),
             Tab::About => about(&r),
         };
@@ -1463,6 +1543,64 @@ fn strength(key: &'static str, narrow: bool, value: f32, set: fn(&mut State, f32
             }
         })))
         .child(text(format!("{}%", (value * 100.0).round())).font(SMALL13.features("'tnum' 1")).color(PAL.muted).w(36.0))
+}
+
+/// Settings → Sound: a line saying what it applies to, then its rows.
+fn sound(r: &Rx) -> Vec<El> {
+    let mut v = vec![
+        row().key("settings/sound/scope").w_full().gap(10.0).mt(6.0).px(14.0).py(10.0).radius(10.0).fill(PAL.chip).center_y()
+            .child(icon(&icons::LOCAL_FILES, 16.0).color(PAL.accent))
+            .child(text("Applies to files on this computer. Apple Music songs always play as Apple sends them.").font(SMALL13).color(PAL.text2).wrap().grow(1.0).min_w(0.0)),
+    ];
+    v.extend(page(r, Tab::Sound, |_| None));
+    v
+}
+
+/// A horizontal slider with its value beside it. `set` gets the fraction and whether to save
+/// (at the end of a drag).
+fn value_slider(key: &'static str, narrow: bool, frac: f32, label: String, set: impl Fn(&mut State, f32, bool) + 'static) -> El {
+    row().w(if narrow { 260.0 } else { 220.0 }).gap(12.0).center_y()
+        .child(el().grow(1.0).child(slider(key, frac, PAL.accent, move |s, f, phase, cancelled, _tx| {
+            if !(phase == rune::Phase::Up && cancelled) {
+                set(s, f, phase == rune::Phase::Up);
+            } else {
+                s.save_settings();
+            }
+        })))
+        .child(text(label).font(SMALL13.features("'tnum' 1")).color(PAL.muted).w(52.0))
+}
+
+/// The ten bands: a vertical slider each, its gain above and its frequency below.
+fn eq_bands(s: &State) -> El {
+    let gains = s.settings.sound.shown_gains();
+    let mut r = row().key("settings/eq/bands").w_full().gap(4.0).justify_between();
+    for (i, g) in gains.iter().copied().enumerate() {
+        let frac = ((g + dsp::MAX_DB) / (2.0 * dsp::MAX_DB)).clamp(0.0, 1.0);
+        let label = if g == 0.0 { "0".to_string() } else { format!("{g:+.1}").replace(".0", "") };
+        let knob = el().size(14.0, 14.0).radius(7.0).fill(PAL.accent);
+        let lane = col().w(28.0).h(120.0).items_center()
+            .child(el().w(4.0).grow(1.0 - frac).radius(2.0).fill(PAL.track))
+            .child(knob)
+            .child(el().w(4.0).grow(frac).radius(2.0).fill(PAL.accent.alpha(0.6)));
+        let hit = col().key(format!("settings/eq/band/{i}")).role("slider").label(format!("{} Hz", dsp::BAND_LABELS[i])).focusable(true)
+            .w(32.0).h(120.0).items_center().cursor(Cursor::Pointer)
+            .range_value(f64::from(frac), 0.0, 1.0)
+            .on_drag(move |s: &mut State, d: &mut rune::Drag, _tx: &mut Tx| {
+                if d.phase == rune::Phase::Up && d.cancelled() {
+                    return s.save_settings();
+                }
+                let f = if d.h > 0.0 { 1.0 - (d.y / d.h).clamp(0.0, 1.0) } else { 0.5 };
+                s.set_eq_band_opt(i, -dsp::MAX_DB + f * 2.0 * dsp::MAX_DB, d.phase == rune::Phase::Up);
+            })
+            .child(lane);
+        r = r.child(
+            col().gap(6.0).items_center()
+                .child(text(label).font(SMALL13.features("'tnum' 1")).color(PAL.muted))
+                .child(hit)
+                .child(text(dsp::BAND_LABELS[i]).font(SMALL13).color(PAL.dim)),
+        );
+    }
+    r
 }
 
 /// A titled block with an optional muted description, then full-width content (effect chips).

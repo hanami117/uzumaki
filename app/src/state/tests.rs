@@ -623,8 +623,9 @@ pub(super) fn local(name: &str) -> Song {
     Song { id: format!("file:///music/{name}.flac"), title: name.into(), ..song(name) }
 }
 
+/// What the local player was told, without the next songs named ahead (`state/sound.rs`).
 fn local_sent(s: &State) -> Vec<String> {
-    s.local_sent.borrow().clone()
+    s.local_sent.borrow().iter().filter(|x| !x.starts_with("next ")).cloned().collect()
 }
 
 /// The local player reports `event` about the song it was last given.

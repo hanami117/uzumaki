@@ -353,6 +353,9 @@ pub struct Settings {
     /// Keep the listening history (Settings → Advanced; `listening.rs`): on by default, kept on
     /// this computer only. Off pauses it.
     pub listening_log: bool,
+    /// Settings → Sound: ReplayGain, equalizer, crossfade, gapless and speed for local files
+    /// (`local::dsp`). Apple Music songs are never affected.
+    pub sound: crate::local::dsp::Sound,
 }
 
 /// `$XDG_DATA_HOME/uzumaki/playlist-art`, else `~/.local/share/uzumaki/playlist-art`: kept
@@ -415,6 +418,7 @@ impl Default for Settings {
             onboarded: None,
             storefront: None,
             listening_log: true,
+            sound: Default::default(),
         }
     }
 }

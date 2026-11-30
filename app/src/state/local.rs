@@ -66,12 +66,17 @@ impl State {
             }
             self.playback.local = true;
         }
-        self.local_gen += 1;
+        self.local_gen = self.new_local_gen();
         #[cfg(test)]
         self.local_sent.borrow_mut().push(if at > 0.0 { format!("play {} at {at}", song.title) } else { format!("play {}", song.title) });
+        let album = self.album_in_order(song);
         if let Some(p) = &self.local {
-            p.play(self.local_gen, song, at, self.playback.volume);
+            p.play(self.local_gen, song, at, self.playback.volume, album);
         }
+        // The player forgot the song named after the last one.
+        self.local_next = None;
+        self.sync_rate();
+        self.sync_local_next();
         self.want_lyrics(song);
     }
 
@@ -79,7 +84,9 @@ impl State {
     pub(super) fn stop_local(&mut self) {
         if self.playback.local {
             self.playback.local = false;
-            self.local_gen += 1; // whatever it still sends is stale
+            self.local_gen = self.new_local_gen(); // whatever it still sends is stale
+            self.local_next = None;
+            self.sync_rate();
             #[cfg(test)]
             self.local_sent.borrow_mut().push("stop".into());
             if let Some(p) = &self.local {
@@ -91,8 +98,22 @@ impl State {
     /// An event of the local player. Returns whether the view must redraw.
     pub(super) fn apply_local(&mut self, generation: u64, event: Event) -> bool {
         if generation != self.local_gen || !self.playback.local {
-            return false; // about a song that was replaced since
+            // The player moved on to the song named ahead (gapless, crossfade)?
+            let followed = match &event {
+                Event::NowPlaying(Some(song)) => self.local_followed(generation, song),
+                _ => false,
+            };
+            if !followed || generation != self.local_gen {
+                return followed; // else about a song that was replaced since
+            }
         }
+        let redraw = self.apply_local_current(event);
+        // A queue edit, shuffle or repeat changes what follows: the player hears within a tick.
+        self.sync_local_next();
+        redraw
+    }
+
+    fn apply_local_current(&mut self, event: Event) -> bool {
         match event {
             Event::NowPlaying(Some(song)) => {
                 self.history.heard(&song);

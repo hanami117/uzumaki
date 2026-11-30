@@ -230,6 +230,31 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     // One per page, with every row that can show showing (`settings_page`), plus the pages whose
     // rows hide behind a switch with that switch off.
     ("settings-page-general", |s| settings_page(s, crate::ui::settings::Tab::General)),
+    ("settings-sound", |s| settings_page(s, crate::ui::settings::Tab::Sound)),
+    ("settings-sound-on", |s| {
+        settings_page(s, crate::ui::settings::Tab::Sound);
+        s.settings.sound = crate::local::dsp::Sound { replaygain: crate::local::dsp::RgMode::Album, rg_preamp: 3.0, eq: true, eq_preset: crate::local::dsp::Preset::Loudness, crossfade: 4.0, speed: 1.25, ..Default::default() };
+    }),
+    ("settings-sound-custom", |s| {
+        settings_page(s, crate::ui::settings::Tab::Sound);
+        s.settings.sound = crate::local::dsp::Sound { eq: true, eq_preset: crate::local::dsp::Preset::Custom, eq_custom: [4.0, 3.0, 1.5, 0.0, -2.0, -3.5, -1.0, 2.0, 5.5, 8.0], ..Default::default() };
+        s.ui.settings.flash = None;
+    }),
+    ("settings-search-eq", |s| {
+        settings_page(s, crate::ui::settings::Tab::Sound);
+        s.settings.sound = crate::local::dsp::Sound { eq: true, eq_preset: crate::local::dsp::Preset::Custom, eq_custom: [4.0, 3.0, 1.5, 0.0, -2.0, -3.5, -1.0, 2.0, 5.5, 8.0], ..Default::default() };
+        crate::ui::settings::set_query(s, "equalizer")
+    }),
+    ("settings-search-speed", |s| {
+        settings_page(s, crate::ui::settings::Tab::Sound);
+        s.settings.sound = crate::local::dsp::Sound { crossfade: 4.0, speed: 1.25, ..Default::default() };
+        crate::ui::settings::set_query(s, "speed")
+    }),
+    ("settings-search-crossfade", |s| {
+        settings_page(s, crate::ui::settings::Tab::Sound);
+        s.settings.sound = crate::local::dsp::Sound { crossfade: 4.0, speed: 1.25, ..Default::default() };
+        crate::ui::settings::set_query(s, "fade")
+    }),
     ("settings-page-general-off", |s| { settings_page(s, crate::ui::settings::Tab::General); s.login.on = false; s.settings.tray_icon = false }),
     ("settings-page-account", |s| settings_page(s, crate::ui::settings::Tab::Account)),
     ("settings-page-playback", |s| settings_page(s, crate::ui::settings::Tab::Playback)),

@@ -72,6 +72,19 @@ pub enum Row {
     LrclibSave,
     /// Download lyrics for all local songs (the batch, its progress and Stop).
     LrclibAll,
+    /// Settings → Sound (local files only): ReplayGain mode, its preamp and clipping guard.
+    ReplayGain,
+    RgPreamp,
+    RgClipGuard,
+    /// The equalizer's switch, its presets and its ten bands.
+    Equalizer,
+    EqPreset,
+    EqBands,
+    /// Between two local files: gapless and crossfade.
+    Gapless,
+    Crossfade,
+    /// Playback speed of local files.
+    Speed,
     NumberKeys,
     /// The version and copyright (Settings → About).
     About,
@@ -136,6 +149,15 @@ impl Row {
             Row::Lrclib => "lrclib",
             Row::LrclibSave => "lrclib-save",
             Row::LrclibAll => "lrclib-all",
+            Row::ReplayGain => "replaygain",
+            Row::RgPreamp => "rg-preamp",
+            Row::RgClipGuard => "rg-clip-guard",
+            Row::Equalizer => "equalizer",
+            Row::EqPreset => "eq-preset",
+            Row::EqBands => "eq-bands",
+            Row::Gapless => "gapless",
+            Row::Crossfade => "crossfade",
+            Row::Speed => "speed",
             Row::NumberKeys => "number-keys",
             Row::About => "about",
             Row::Licences => "licences",
@@ -267,6 +289,16 @@ const SPECS: &[Spec] = &[
     spec(Row::Lrclib, Tab::Local, "Download lyrics from LRCLIB", "For songs without lyrics of their own. Sends the title, artist, album and length to lrclib.net.", "lyrics lrclib lrc synced karaoke download internet online words"),
     spec(Row::LrclibSave, Tab::Local, "Save .lrc files next to the songs", "Writes what LRCLIB finds into your music folders (.txt when not time-synced), never over an existing file. Off: kept in Uzumaki\u{2019}s cache only.", "lyrics lrclib lrc txt save write sidecar file folder"),
     spec(Row::LrclibAll, Tab::Local, "Download lyrics for all local songs", "Asks LRCLIB about every song without lyrics, one at a time. Songs already asked are skipped.", "lyrics lrclib download all library batch fetch"),
+    // ---- Sound (files on this computer) ----
+    spec(Row::ReplayGain, Tab::Sound, "ReplayGain", "Plays every file at the loudness its tags give. Track: each song alike. Album: an album played in order keeps its own dynamics. Files without tags play as they are.", "replaygain replay gain loudness normalize normalise volume level sound check r128 quiet loud"),
+    spec(Row::RgPreamp, Tab::Sound, "Preamp", "Added to the ReplayGain value. Most tagged files play 5\u{2013}9 dB quieter than Apple Music songs.", "replaygain preamp pre-amp gain boost db louder"),
+    spec(Row::RgClipGuard, Tab::Sound, "Prevent clipping", "Never raises a song above its peak, so a positive gain doesn\u{2019}t distort.", "replaygain clipping clip peak distortion limiter protect"),
+    spec(Row::Equalizer, Tab::Sound, "Equalizer", "Ten bands, also on AirPlay and Chromecast speakers. Boosts lower the whole song a little first, so nothing clips.", "equalizer equaliser eq bass treble tone sound bands"),
+    spec(Row::EqPreset, Tab::Sound, "Preset", "Moving a band below makes your own Custom preset.", "equalizer eq preset flat bass boost treble vocal loudness rock electronic acoustic custom"),
+    spec(Row::EqBands, Tab::Sound, "Bands", "31 Hz to 16 kHz, \u{b1}12 dB. Drag a band up or down.", "equalizer eq bands sliders frequency hz khz db"),
+    spec(Row::Gapless, Tab::Sound, "Gapless playback", "Opens the next file ahead, so live albums and mixes play without a pause between songs.", "gapless gap pause silence between songs seamless continuous live album"),
+    spec(Row::Crossfade, Tab::Sound, "Crossfade", "Fades one song into the next when they follow each other.", "crossfade cross fade blend overlap transition mix seconds dj"),
+    spec(Row::Speed, Tab::Sound, "Speed", "Faster or slower; the pitch moves with the speed, as on a turntable.", "speed tempo rate faster slower playback pitch 0.5x 1.5x 2x audiobook podcast"),
     // ---- Keyboard ----
     spec(Row::NumberKeys, Tab::Keyboard, "Number keys 1\u{2013}9", "Your sidebar pins or pages.", "shortcuts keys hotkeys keybindings pins pages ctrl alt digits"),
     // ---- Advanced ----

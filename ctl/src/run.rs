@@ -690,6 +690,10 @@ pub fn run(inv: &Invocation, be: &mut dyn Backend, env: &Env, out: &mut dyn Writ
             let Reply::Cast { lines } = call(be, Request::Cast { to: to.clone() })? else { return Err(unexpected()) };
             lines.iter().try_for_each(|l| put(out, l))
         }
+        Command::Eq(set) => {
+            let Reply::Cast { lines } = call(be, Request::Eq { set: set.clone() })? else { return Err(unexpected()) };
+            lines.iter().try_for_each(|l| put(out, l))
+        }
         Command::Shuffle(on) => act(be, env, out, Request::Shuffle { on: *on }, false, q),
         Command::Repeat(mode) => act(be, env, out, Request::Repeat { mode: *mode }, false, q),
         Command::Autoplay(on) => autoplay(be, out, *on, q),

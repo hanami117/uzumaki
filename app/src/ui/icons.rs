@@ -55,6 +55,7 @@ stroke_icon!(
 );
 // Volume: one speaker for every level, so only the waves change as the volume moves.
 // The waves are arcs round (10, 12), 45° either side of horizontal.
+stroke_icon!(EQUALIZER, "cad-equalizer", "M6 4v3M6 11v9M12 4v9M12 17v3M18 4v1M18 9v11M4 9h4M10 15h4M16 7h4");
 stroke_icon!(VOLUME_MUTE, "cad-volume-mute", "M9.5 5.5 5 9H1.5v6H5l4.5 3.5zM14.5 9.5l5 5M19.5 9.5l-5 5");
 stroke_icon!(VOLUME_LOW, "cad-volume-low", "M9.5 5.5 5 9H1.5v6H5l4.5 3.5zM13.18 8.82a4.5 4.5 0 0 1 0 6.36");
 stroke_icon!(

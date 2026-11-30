@@ -195,6 +195,7 @@ impl Ctl {
                 }
                 Ok(Reply::Cast { lines })
             }
+            R::Eq { set } => self.on_ui(false, move |s| s.eq_command(set.as_deref()).map(|line| Reply::Cast { lines: vec![line] }))?,
             R::Cast { to } => self.on_ui(false, move |s| s.ctl_cast(to).map(|lines| Reply::Cast { lines }))?,
             R::Quit => {
                 let reply = self.read(|s| Reply::Status(s.ctl_status()));

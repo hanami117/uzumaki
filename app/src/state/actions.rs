@@ -221,6 +221,12 @@ impl State {
 
     /// `begin_current`, starting `at` seconds in (a resumed song).
     pub(super) fn begin_current_at(&mut self, song: Song, at: f64) {
+        self.begin_current_with(song, at, false);
+    }
+
+    /// `begin_current`; `followed`: the local player already moved on to `song` by itself
+    /// (gapless or a crossfade): nothing is started, and the speakers' audio isn't cut.
+    pub(super) fn begin_current_with(&mut self, song: Song, at: f64, followed: bool) {
         // Local only mode: an Apple song (from the history, say) can't play.
         if self.local_only() && !song.is_local() {
             self.toast = Some("That song is on Apple Music, which is off in local only mode.".into());
@@ -228,7 +234,9 @@ impl State {
         }
         self.resume = None;
         self.pending_play = None; // a newer click than the album or playlist still loading
-        self.airplay_song_change();
+        if !followed {
+            self.airplay_song_change();
+        }
         self.cast_song_change(&song, at);
         self.playback.song = Some(song.clone());
         self.playback.state = PlayState::Loading;
@@ -251,7 +259,9 @@ impl State {
         }
         self.discord_sync();
         self.media_sync(false);
-        if song.is_local() {
+        if followed {
+            self.sync_local_next();
+        } else if song.is_local() {
             self.start_local(&song, at);
         } else {
             self.stop_local();
