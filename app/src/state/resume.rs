@@ -332,7 +332,7 @@ mod tests {
         assert!(s.local_sent.borrow().is_empty());
         assert_eq!(s.playback.position, 42.0);
         s.play();
-        assert_eq!(s.local_sent.borrow().as_slice(), ["play Song file:///m/x.flac at 42"]);
+        assert_eq!(s.local_sent.borrow().first().map(String::as_str), Some("play Song file:///m/x.flac at 42"));
         assert!(s.resume.is_none());
         assert_eq!(s.playback.position, 42.0);
     }

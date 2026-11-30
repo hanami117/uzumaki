@@ -24,6 +24,14 @@
 //!   session and silences this computer while a speaker takes it
 //!   (the volume setting stays as it is). The thread tells the session whether a song is loaded,
 //!   so one speaker session follows the hand-overs between this player and the bridge.
+//! - Sound (Settings → Sound, `dsp`/`chain`): each song plays through
+//!   `Track → Deck → Fx → Tap`, so ReplayGain, the equalizer, the speed and crossfades reach the
+//!   speakers too. `SetNext` names the song after this one (the app keeps it up to date): near
+//!   the end of the current song (`PRELOAD_S` + the crossfade) the thread opens it and either
+//!   appends its chain to the sink (gapless: the sink's queue moves on without a gap) or offers
+//!   it to the current deck (crossfade). When the player moves on by itself it sends the next
+//!   song's generation: `NowPlaying(Some(next))`, `PlayState(Playing)`, `Time` (no `Ended`).
+//! - The position is the song's clock (`TrackCtl`): song seconds, whatever the speed.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -35,6 +43,8 @@ use std::time::{Duration, Instant};
 
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 
+use super::chain::{BoxSource, Deck, DeckCtl, Fx, Track, TrackCtl};
+use super::dsp::{self, RgTags, Shared, Sound};
 use super::tap::{CastSink, Gain, Tap};
 use crate::bridge::{Event, PlayState};
 use crate::models::Song;
@@ -43,7 +53,13 @@ use crate::models::Song;
 #[derive(Debug)]
 pub enum Cmd {
     /// Start `path` from `start_at` seconds at `volume` (0..1), replacing whatever plays.
-    Play { generation: u64, song: Song, path: PathBuf, start_at: f64, volume: f64 },
+    /// `album`: the queue plays the song's album in order (album ReplayGain).
+    Play { generation: u64, song: Song, path: PathBuf, start_at: f64, volume: f64, album: bool },
+    /// The song after the current one, to open ahead (gapless, crossfade); `None`: nothing
+    /// follows by itself (the app decides at `Ended`).
+    SetNext(Option<NextSong>),
+    /// Settings → Sound changed.
+    Sound(Sound),
     Pause,
     Resume,
     /// Seconds from the start.
@@ -52,6 +68,15 @@ pub enum Cmd {
     Volume(f64),
     /// Stop and close the output device.
     Stop,
+}
+
+/// The song to play after the current one, under its own generation.
+#[derive(Clone, Debug)]
+pub struct NextSong {
+    pub generation: u64,
+    pub song: Song,
+    pub path: PathBuf,
+    pub album: bool,
 }
 
 /// Handle to the player thread. Cheap to clone.
@@ -76,10 +101,20 @@ impl LocalPlayer {
         Self { tx, active, gain }
     }
 
-    pub fn play(&self, generation: u64, song: &Song, start_at: f64, volume: f64) {
+    pub fn play(&self, generation: u64, song: &Song, start_at: f64, volume: f64, album: bool) {
         let Some(path) = song.local_path() else { return };
         self.active.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(Cmd::Play { generation, song: song.clone(), path: path.to_path_buf(), start_at, volume });
+        let _ = self.tx.send(Cmd::Play { generation, song: song.clone(), path: path.to_path_buf(), start_at, volume, album });
+    }
+
+    /// The song that follows the current one by itself (`None`: none).
+    pub fn set_next(&self, next: Option<(u64, &Song, bool)>) {
+        let next = next.and_then(|(generation, song, album)| Some(NextSong { generation, path: song.local_path()?.to_path_buf(), song: song.clone(), album }));
+        let _ = self.tx.send(Cmd::SetNext(next));
+    }
+
+    pub fn set_sound(&self, sound: &Sound) {
+        let _ = self.tx.send(Cmd::Sound(sound.clone()));
     }
 
     pub fn pause(&self) {
@@ -122,6 +157,8 @@ const DEVICE_TICKS: u32 = 8;
 const STALL_TICKS: u32 = 12;
 /// Reopens for a stall before giving up (paused, `Session::lost`).
 const MAX_STALLS: u32 = 2;
+/// The next song is opened this long (seconds) before the current one ends, plus the crossfade.
+const PRELOAD_S: f64 = 10.0;
 
 /// Where sinks come from: the real sound card, or (in tests) a device-less queue.
 trait Output {
@@ -172,14 +209,43 @@ impl Output for DeviceOutput {
     }
 }
 
+/// How the next song was set up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ahead {
+    /// Its own chain, after the current one in the sink's queue.
+    Queued,
+    /// Offered to the current deck for a crossfade.
+    Mixed,
+}
+
+/// The next song, opened.
+struct Next {
+    generation: u64,
+    song: Song,
+    path: PathBuf,
+    album: bool,
+    rg: RgTags,
+    track: Arc<TrackCtl>,
+    /// Its own deck (queued) or the current one (mixed).
+    deck: Arc<DeckCtl>,
+    duration: f64,
+    ahead: Ahead,
+}
+
 /// The song that is loaded.
 struct Session {
     generation: u64,
     sink: Sink,
     duration: f64,
     ended: bool,
-    /// Where the decoder was seeked before it joined the sink (the sink counts from there).
-    offset: f64,
+    /// The song's clock and ReplayGain; the deck it plays in, and its switches seen so far.
+    track: Arc<TrackCtl>,
+    deck: Arc<DeckCtl>,
+    switched: u64,
+    rg: RgTags,
+    album: bool,
+    /// The next song, once opened.
+    next: Option<Next>,
     /// What plays, to open it again on another device.
     song: Song,
     path: PathBuf,
@@ -194,7 +260,7 @@ struct Session {
 
 impl Session {
     fn position(&self) -> f64 {
-        let current = self.offset + self.sink.get_pos().as_secs_f64();
+        let current = self.track.position();
         if self.duration > 0.0 { current.min(self.duration) } else { current }
     }
 }
@@ -211,6 +277,20 @@ struct Engine<O: Output, E: Fn(u64, Event)> {
     tap_gain: Gain,
     /// Ticks since the default device was last looked at.
     device_ticks: u32,
+    /// Settings → Sound, and what the audio thread reads of it.
+    sound: Sound,
+    shared: Arc<Shared>,
+    /// The song the app wants after the current one.
+    want: Option<NextSong>,
+}
+
+/// A file opened for the chain: its track, the track's handle and ReplayGain values, and its
+/// length (the song's when it has one, else the decoder's).
+struct Opened {
+    track: Track,
+    ctl: Arc<TrackCtl>,
+    rg: RgTags,
+    duration: f64,
 }
 
 /// Opens `path` for rodio: byte length and extension hint help seeking and m4a.
@@ -226,7 +306,9 @@ fn open_decoder(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
 
 impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
     fn new(output: O, emit: E, mute: bool) -> Self {
-        Self { output, emit, session: None, volume: 1.0, mute, tap: None, tap_gain: Gain::new(1.0), device_ticks: 0 }
+        let sound = Sound::default();
+        let shared = Arc::new(Shared::new(&sound));
+        Self { output, emit, session: None, volume: 1.0, mute, tap: None, tap_gain: Gain::new(1.0), device_ticks: 0, sound, shared, want: None }
     }
 
     fn with_tap(mut self, tap: Option<Arc<dyn CastSink>>) -> Self {
@@ -248,7 +330,12 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
 
     fn handle_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Play { generation, song, path, start_at, volume } => self.play(generation, song, &path, start_at, volume),
+            Cmd::Play { generation, song, path, start_at, volume, album } => {
+                self.want = None;
+                self.play(generation, song, &path, start_at, volume, album)
+            }
+            Cmd::SetNext(next) => self.set_next(next),
+            Cmd::Sound(sound) => self.set_sound(sound),
             Cmd::Pause => {
                 if let Some(s) = self.session.as_ref().filter(|s| !s.ended) {
                     s.sink.pause();
@@ -268,12 +355,13 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
                 }
             }
             Cmd::Seek(secs) => {
+                // A fade that has begun belongs to the next song now: say so before the seek
+                // (which lands in it, `Deck::try_seek`).
+                self.follow();
                 if let Some(s) = self.session.as_mut().filter(|s| !s.ended) {
                     let target = if s.duration > 0.0 { secs.min(s.duration) } else { secs }.max(0.0);
-                    // The sink's position is absolute after its own seek.
-                    if s.sink.try_seek(Duration::from_secs_f64(target)).is_ok() {
-                        s.offset = 0.0;
-                    }
+                    // The track's clock follows its seek.
+                    let _ = s.sink.try_seek(Duration::from_secs_f64(target));
                     s.last_pos = target;
                     s.still = 0;
                 }
@@ -289,19 +377,20 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             }
             Cmd::Stop => {
                 self.session = None;
+                self.want = None;
                 self.output.close();
             }
         }
     }
 
-    fn play(&mut self, generation: u64, song: Song, path: &Path, start_at: f64, volume: f64) {
+    fn play(&mut self, generation: u64, song: Song, path: &Path, start_at: f64, volume: f64, album: bool) {
         if let Some(old) = self.session.take() {
             old.sink.stop();
         }
         self.volume = volume;
         (self.emit)(generation, Event::NowPlaying(Some(song.clone())));
         (self.emit)(generation, Event::PlayState(PlayState::Loading));
-        match self.load(generation, &song, path, start_at) {
+        match self.load(generation, &song, path, start_at, album) {
             Ok(session) => {
                 self.session = Some(session);
                 (self.emit)(generation, Event::PlayState(PlayState::Playing));
@@ -314,28 +403,189 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         }
     }
 
-    fn load(&mut self, generation: u64, song: &Song, path: &Path, start_at: f64) -> Result<Session, String> {
+    /// Opens `path` from `start_at` seconds as a track at its ReplayGain.
+    fn open(&self, song: &Song, path: &Path, start_at: f64, album: bool) -> Result<Opened, String> {
         let mut decoder = open_decoder(path)?;
-        let duration = if song.duration > 0.0 {
-            song.duration
-        } else {
-            decoder.total_duration().map_or(0.0, |d| d.as_secs_f64())
-        };
-        let sink = self.output.sink()?;
-        sink.pause(); // no blip from the start while we seek
-        sink.set_volume(self.gain());
         // Seek the decoder itself: `Sink::try_seek` waits for the audio thread.
-        let offset = if start_at > 0.0 && decoder.try_seek(Duration::from_secs_f64(start_at)).is_ok() { start_at } else { 0.0 };
+        let start = if start_at > 0.0 && decoder.try_seek(Duration::from_secs_f64(start_at)).is_ok() { start_at } else { 0.0 };
+        let rg = if self.sound.replaygain == dsp::RgMode::Off { RgTags::default() } else { super::replaygain::read(path) };
+        let gain = dsp::rg_gain(&rg, &self.sound, album);
+        let (track, ctl) = Track::new(Box::new(decoder) as BoxSource, start, gain);
+        let duration = if song.duration > 0.0 { song.duration } else { ctl.duration().unwrap_or(0.0) };
+        Ok(Opened { track, ctl, rg, duration })
+    }
+
+    /// A deck's chain as the sink plays it: the EQ and speed, then the tap.
+    fn chain(&self, deck: Deck) -> BoxSource {
+        let fx = Fx::new(deck, self.shared.clone());
         match &self.tap {
             Some(t) => {
                 self.tap_gain.set(self.volume as f32);
-                sink.append(Tap::new(decoder, t.clone(), self.tap_gain.clone()));
+                Box::new(Tap::new(fx, t.clone(), self.tap_gain.clone()))
             }
-            None => sink.append(decoder),
+            None => Box::new(fx),
         }
+    }
+
+    fn load(&mut self, generation: u64, song: &Song, path: &Path, start_at: f64, album: bool) -> Result<Session, String> {
+        let o = self.open(song, path, start_at, album)?;
+        let sink = self.output.sink()?;
+        sink.pause(); // no blip from the start while we seek
+        sink.set_volume(self.gain());
+        let (deck, deck_ctl) = Deck::new(o.track);
+        sink.append(self.chain(deck));
         sink.play();
-        let song = song.clone();
-        Ok(Session { generation, sink, duration, ended: false, offset, song, path: path.to_path_buf(), last_pos: offset, still: 0, stalls: 0, lost: false })
+        let at = o.ctl.position();
+        Ok(Session {
+            generation,
+            sink,
+            duration: o.duration,
+            ended: false,
+            track: o.ctl,
+            deck: deck_ctl,
+            switched: 0,
+            rg: o.rg,
+            album,
+            next: None,
+            song: song.clone(),
+            path: path.to_path_buf(),
+            last_pos: at,
+            still: 0,
+            stalls: 0,
+            lost: false,
+        })
+    }
+
+    /// The app named the song after this one.
+    fn set_next(&mut self, next: Option<NextSong>) {
+        if self.want.as_ref().map(|n| n.generation) == next.as_ref().map(|n| n.generation) {
+            return;
+        }
+        self.want = next;
+        self.drop_next();
+    }
+
+    /// Lets go of the next song opened for another one. A fade that has begun stays (the tick
+    /// moves on to it; the app then corrects).
+    fn drop_next(&mut self) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(n) = s.next.as_ref() else { return };
+        let gone = match n.ahead {
+            Ahead::Mixed => n.deck.withdraw(),
+            // Already playing once the current file gave its last sample.
+            Ahead::Queued => !s.track.done() && {
+                n.deck.cancel();
+                true
+            },
+        };
+        if gone {
+            s.next = None;
+        }
+    }
+
+    fn set_sound(&mut self, sound: Sound) {
+        let sound = sound.clamped();
+        let rg_was_off = self.sound.replaygain == dsp::RgMode::Off;
+        let ahead_was = (self.sound.crossfade > 0.0, self.sound.gapless);
+        self.sound = sound;
+        self.shared.set(&self.sound);
+        let sound = &self.sound;
+        if let Some(s) = self.session.as_mut() {
+            // Tags weren't read while ReplayGain was off.
+            if rg_was_off && sound.replaygain != dsp::RgMode::Off {
+                s.rg = super::replaygain::read(&s.path);
+                if let Some(n) = s.next.as_mut() {
+                    n.rg = super::replaygain::read(&n.path);
+                }
+            }
+            s.track.set_gain(dsp::rg_gain(&s.rg, sound, s.album));
+            if let Some(n) = &s.next {
+                n.track.set_gain(dsp::rg_gain(&n.rg, sound, n.album));
+            }
+        }
+        // Crossfade or gapless switched: the next song is set up again the new way.
+        if ahead_was != (self.sound.crossfade > 0.0, self.sound.gapless) {
+            self.drop_next();
+        }
+    }
+
+    /// Opens the next song when the current one is close enough to its end.
+    fn preload(&mut self) {
+        let fade = f64::from(self.sound.crossfade);
+        if fade <= 0.0 && !self.sound.gapless {
+            return;
+        }
+        let Some(want) = self.want.clone() else { return };
+        let Some(s) = self.session.as_ref() else { return };
+        if s.next.is_some() || s.ended || s.lost {
+            return;
+        }
+        let known = s.track.duration().filter(|d| *d > 0.0);
+        let left = known.or((s.duration > 0.0).then_some(s.duration)).map(|d| d - s.position());
+        if left.is_some_and(|l| l > PRELOAD_S + fade) {
+            return;
+        }
+        let o = match self.open(&want.song, &want.path, 0.0, want.album) {
+            Ok(o) => o,
+            // It can't be opened: the app finds out when it plays it (`Ended` first).
+            Err(_) => {
+                self.want = None;
+                return;
+            }
+        };
+        let s = self.session.as_ref().expect("checked");
+        // A crossfade needs the current file's length (the fade starts that far from its end),
+        // and takes at most half of either song.
+        let (ahead, deck) = match known {
+            Some(cur) if fade > 0.0 => {
+                let secs = fade.min(cur / 2.0).min(if o.duration > 0.0 { o.duration / 2.0 } else { fade });
+                s.deck.offer(o.track, secs as f32, s.track.rate);
+                (Ahead::Mixed, s.deck.clone())
+            }
+            _ if self.sound.gapless || fade > 0.0 => {
+                let (deck, ctl) = Deck::new(o.track);
+                s.sink.append(self.chain(deck));
+                (Ahead::Queued, ctl)
+            }
+            _ => return,
+        };
+        let s = self.session.as_mut().expect("checked");
+        s.next = Some(Next { generation: want.generation, song: want.song, path: want.path, album: want.album, rg: o.rg, track: o.ctl, deck, duration: o.duration, ahead });
+    }
+
+    /// The player moved on to the next song by itself (gapless, or a fade began): it is the
+    /// current song now, and the app hears so under its generation.
+    fn follow(&mut self) {
+        let Some(s) = self.session.as_mut() else { return };
+        let moved = match s.next.as_ref().map(|n| n.ahead) {
+            Some(Ahead::Mixed) => s.deck.switched() != s.switched,
+            Some(Ahead::Queued) => s.track.done(),
+            None => false,
+        };
+        if !moved {
+            return;
+        }
+        let n = s.next.take().expect("checked");
+        if n.ahead == Ahead::Queued {
+            s.deck = n.deck;
+        }
+        s.switched = s.deck.switched();
+        s.generation = n.generation;
+        s.song = n.song;
+        s.path = n.path;
+        s.track = n.track;
+        s.rg = n.rg;
+        s.album = n.album;
+        s.duration = n.duration;
+        s.ended = false;
+        s.last_pos = s.track.position();
+        s.still = 0;
+        s.stalls = 0;
+        self.want = None;
+        let (generation, song) = (s.generation, s.song.clone());
+        (self.emit)(generation, Event::NowPlaying(Some(song)));
+        (self.emit)(generation, Event::PlayState(PlayState::Playing));
+        self.send_time();
     }
 
     fn send_time(&self) {
@@ -352,7 +602,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         let paused = keep_paused && old.sink.is_paused();
         old.sink.stop();
         self.output.close();
-        match self.load(old.generation, &old.song, &old.path, at) {
+        match self.load(old.generation, &old.song, &old.path, at, old.album) {
             Ok(mut s) => {
                 // The new decoder starts at `at` (or at 0 when it can't seek: then it says so).
                 if paused {
@@ -369,7 +619,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             Err(_) => {
                 let generation = old.generation;
                 let was_lost = old.lost;
-                self.session = Some(Session { lost: true, last_pos: at, still: 0, ..old });
+                self.session = Some(Session { lost: true, last_pos: at, still: 0, next: None, ..old });
                 if !was_lost || !keep_paused {
                     (self.emit)(generation, Event::PlayState(PlayState::Paused));
                 }
@@ -379,6 +629,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
 
     /// Periodic work: the position, `Ended` (once) when the sink ran dry, and the device.
     fn tick(&mut self) {
+        self.follow();
         let Some(s) = self.session.as_mut() else { return };
         if s.ended || s.lost || s.sink.is_paused() {
             return;
@@ -416,6 +667,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             return self.reopen(true, stalls);
         }
         self.send_time();
+        self.preload();
     }
 
     fn run(&mut self, rx: mpsc::Receiver<Cmd>) {
@@ -613,7 +865,7 @@ mod tests {
     }
 
     fn play_cmd(generation: u64, title: &str, duration: f64, path: &Path, start_at: f64) -> Cmd {
-        Cmd::Play { generation, song: song(title, duration), path: path.to_path_buf(), start_at, volume: 0.5 }
+        Cmd::Play { generation, song: song(title, duration), path: path.to_path_buf(), start_at, volume: 0.5, album: false }
     }
 
     fn states(log: &Log) -> Vec<PlayState> {
@@ -1002,6 +1254,168 @@ mod tests {
         }
         assert_eq!(out.queues.lock().unwrap().len(), before + MAX_STALLS as usize);
         assert_eq!(states(&log).last(), Some(&PlayState::Paused));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn next_cmd(generation: u64, title: &str, path: &Path) -> Cmd {
+        Cmd::SetNext(Some(NextSong { generation, song: song(title, 0.0), path: path.to_path_buf(), album: false }))
+    }
+
+    fn events_of(log: &Log, generation: u64) -> Vec<String> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|(g, _)| *g == generation)
+            .filter_map(|(_, e)| match e {
+                Event::NowPlaying(Some(s)) => Some(format!("now {}", s.title)),
+                Event::PlayState(p) => Some(format!("{p:?}")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Pulls everything the newest fake device would play.
+    fn drain(out: &FakeOutput, max: usize) -> usize {
+        let mut q = out.queues.lock().unwrap();
+        q.last_mut().unwrap().by_ref().take(max).count()
+    }
+
+    #[test]
+    fn gapless_the_next_file_follows_in_the_same_sink_and_the_app_hears_its_generation() {
+        let dir = tmp_dir("gapless");
+        let (a, b) = (dir.join("a.flac"), dir.join("b.flac"));
+        std::fs::write(&a, flac_bytes(1)).unwrap();
+        std::fs::write(&b, flac_bytes(2)).unwrap();
+        let out = FakeOutput::default();
+        let (mut e, log) = engine(out.clone());
+        e.handle(play_cmd(1, "A", 0.0, &a, 0.0));
+        e.handle(next_cmd(2, "B", &b));
+        e.tick(); // 1 s left: opened and queued
+        assert!(matches!(e.session.as_ref().unwrap().next.as_ref().map(|n| n.ahead), Some(Ahead::Queued)));
+        assert_eq!(out.queues.lock().unwrap().len(), 1, "the same sink, no new device");
+        // A's 8000 samples and the first half second of B, back to back.
+        assert_eq!(drain(&out, 8000 + 4000), 12000);
+        e.tick();
+        assert_eq!(events_of(&log, 1), ["now A", "Loading", "Playing"], "no Ended for A");
+        assert_eq!(events_of(&log, 2), ["now B", "Playing"]);
+        let Event::Time { current, duration } = log.lock().unwrap().last().unwrap().1 else { panic!() };
+        assert!((current - 0.5).abs() < 0.01 && (duration - 2.0).abs() < 0.01, "{current} / {duration}");
+        // B to its end: Ended under B's generation.
+        drain(&out, 100_000);
+        e.tick();
+        assert_eq!(events_of(&log, 2).last().map(String::as_str), Some("Ended"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_next_song_renamed_before_it_starts_is_never_heard() {
+        let dir = tmp_dir("renamed");
+        let (a, b) = (dir.join("a.flac"), dir.join("b.flac"));
+        std::fs::write(&a, flac_bytes(1)).unwrap();
+        std::fs::write(&b, flac_bytes(1)).unwrap();
+        let out = FakeOutput::default();
+        let (mut e, log) = engine(out.clone());
+        e.handle(play_cmd(1, "A", 0.0, &a, 0.0));
+        e.handle(next_cmd(2, "B", &b));
+        e.tick();
+        e.handle(Cmd::SetNext(None));
+        assert!(e.session.as_ref().unwrap().next.is_none());
+        // (The fake device pads with silence after the end, so the end is told by `Ended`.)
+        drain(&out, 100_000);
+        e.tick();
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Ended"));
+        assert!(events_of(&log, 2).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crossfade_overlaps_the_songs_and_moves_on_at_the_fade() {
+        let dir = tmp_dir("xfade");
+        let (a, b) = (dir.join("a.flac"), dir.join("b.flac"));
+        std::fs::write(&a, flac_bytes(4)).unwrap();
+        std::fs::write(&b, flac_bytes(4)).unwrap();
+        let out = FakeOutput::default();
+        let (mut e, log) = engine(out.clone());
+        e.handle(Cmd::Sound(Sound { crossfade: 1.0, ..Sound::default() }));
+        e.handle(play_cmd(1, "A", 0.0, &a, 0.0));
+        e.handle(next_cmd(2, "B", &b));
+        e.tick();
+        assert!(matches!(e.session.as_ref().unwrap().next.as_ref().map(|n| n.ahead), Some(Ahead::Mixed)));
+        // Up to the fade (3 s of A): still A.
+        drain(&out, 3 * 8000 - 10);
+        e.tick();
+        assert!(events_of(&log, 2).is_empty());
+        drain(&out, 20);
+        e.tick();
+        assert_eq!(events_of(&log, 2), ["now B", "Playing"], "B is current from the fade's start");
+        // 4 s + 4 s − 1 s overlap: B ends 7 s in.
+        drain(&out, 7 * 8000 - 3 * 8000 - 10 - 80);
+        e.tick();
+        assert_ne!(events_of(&log, 2).last().map(String::as_str), Some("Ended"));
+        drain(&out, 200);
+        e.tick();
+        assert_eq!(events_of(&log, 2).last().map(String::as_str), Some("Ended"));
+        assert_ne!(events_of(&log, 1).last().map(String::as_str), Some("Ended"), "A never ends on its own");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crossfade_without_gapless_still_fades_and_off_means_the_old_way() {
+        let dir = tmp_dir("oldway");
+        let (a, b) = (dir.join("a.flac"), dir.join("b.flac"));
+        std::fs::write(&a, flac_bytes(1)).unwrap();
+        std::fs::write(&b, flac_bytes(1)).unwrap();
+        let out = FakeOutput::default();
+        let (mut e, log) = engine(out.clone());
+        e.handle(Cmd::Sound(Sound { gapless: false, ..Sound::default() }));
+        e.handle(play_cmd(1, "A", 0.0, &a, 0.0));
+        e.handle(next_cmd(2, "B", &b));
+        e.tick();
+        assert!(e.session.as_ref().unwrap().next.is_none(), "gapless off, no crossfade: not opened ahead");
+        drain(&out, 100_000);
+        e.tick();
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Ended"), "the app starts B itself");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_equalizer_reaches_the_speakers_too() {
+        use crate::local::tap::tests::Recorder;
+        let dir = tmp_dir("eqtap");
+        let path = dir.join("a.wav");
+        std::fs::write(&path, sine_wav(1)).unwrap();
+        let rms_of = |eq: bool| {
+            let out = FakeOutput::default();
+            let rec = Recorder::casting();
+            let mut e = Engine::new(out.clone(), |_, _| {}, false).with_tap(Some(rec.clone()));
+            let mut custom = [0.0; 10];
+            custom[5] = -12.0; // 1 kHz, the test tone
+            e.handle(Cmd::Sound(Sound { eq, eq_preset: dsp::Preset::Custom, eq_custom: custom, ..Sound::default() }));
+            e.handle(play_cmd(1, "A", 0.0, &path, 0.0));
+            let _: Vec<f32> = out.queues.lock().unwrap()[0].by_ref().take(96000).collect();
+            let got = rec.samples();
+            let tail = &got[got.len() / 2..];
+            (tail.iter().map(|&v| (v as f64 / 32768.0).powi(2)).sum::<f64>() / tail.len() as f64).sqrt()
+        };
+        let (flat, cut) = (rms_of(false), rms_of(true));
+        let db = 20.0 * (cut / flat).log10();
+        assert!((db + 12.0).abs() < 0.5, "the speaker copy is 12 dB down: {db}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn speed_keeps_the_reported_time_in_song_seconds() {
+        let dir = tmp_dir("speed");
+        let path = dir.join("a.flac");
+        std::fs::write(&path, flac_bytes(4)).unwrap();
+        let out = FakeOutput::default();
+        let (mut e, log) = engine(out.clone());
+        e.handle(Cmd::Sound(Sound { speed: 2.0, ..Sound::default() }));
+        e.handle(play_cmd(1, "A", 0.0, &path, 0.0));
+        drain(&out, 16000); // 2 s of song (1 s heard at 2×)
+        e.tick();
+        let Event::Time { current, .. } = log.lock().unwrap().last().unwrap().1 else { panic!() };
+        assert!((current - 2.0).abs() < 0.01, "{current}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -45,6 +45,7 @@ pub mod restricted;
 mod resume;
 mod signin;
 mod source;
+pub mod sound;
 pub mod tray_modes;
 mod update;
 
@@ -270,6 +271,9 @@ pub struct Playback {
     /// The in-process player (local files) is in charge, not the bridge: its events drive
     /// this struct and the bridge's playback events are ignored.
     pub local: bool,
+    /// How fast the song's clock runs while playing (Settings → Sound → Speed for local files);
+    /// 0 counts as 1.
+    pub rate: f64,
 }
 
 /// How long the playback clock takes to work off a difference from the player's reported time.
@@ -305,7 +309,7 @@ impl Playback {
     pub fn position_now(&self) -> f64 {
         match (self.state, self.position_at) {
             (PlayState::Playing, Some(at)) => {
-                let e = crate::clock::since(at).as_secs_f64();
+                let e = crate::clock::since(at).as_secs_f64() * if self.rate > 0.0 { self.rate } else { 1.0 };
                 let t = self.position + e - self.slew * (e / SLEW_SECS).min(1.0);
                 t.min(self.duration.max(self.position))
             }
@@ -345,6 +349,7 @@ impl Default for Playback {
             output_delay: 0.0,
             seek_target: None,
             local: false,
+            rate: 1.0,
         }
     }
 }
@@ -488,6 +493,10 @@ pub struct State {
     pub local: Option<LocalPlayer>,
     /// Generation of the last song given to `local` (its events carry it; older ones are dropped).
     local_gen: u64,
+    /// The highest generation handed out (plays and next songs share the count).
+    local_gen_top: u64,
+    /// The song named to `local` to follow the current one (`sound.rs`).
+    local_next: Option<sound::LocalNext>,
     /// Songs in the music folders.
     pub local_lib: LocalLibrary,
     /// Commands for the local player, for tests (there is no player to record them).
@@ -682,6 +691,9 @@ impl State {
             _ => Route::Home,
         };
         let playback = Playback { shuffle: settings.shuffle, repeat: settings.repeat, ..Playback::default() };
+        if let Some(p) = &local {
+            p.set_sound(&settings.sound);
+        }
         let mut ui = crate::ui::UiState::default();
         if settings.music_source == crate::settings::MusicSource::LocalOnly {
             ui.search_tab = crate::ui::SearchTab::Local;
@@ -699,6 +711,8 @@ impl State {
             engine: None,
             local,
             local_gen: 0,
+            local_gen_top: 0,
+            local_next: None,
             local_lib: LocalLibrary::default(),
             #[cfg(test)]
             local_sent: Default::default(),
