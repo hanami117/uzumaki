@@ -32,6 +32,7 @@ mod discord;
 mod hooks;
 mod local;
 mod legacy;
+mod listening;
 #[cfg(target_os = "macos")]
 mod logfile;
 mod login;
@@ -477,6 +478,8 @@ fn main() {
         s.start_update_timer();
         // The last run's song, paused where it was left (`resume.rs`); also arms saving it.
         s.start_resume();
+        // The listening history (Stats, the recap): written as songs play, read on a thread.
+        s.start_listening();
         // Settings → Speakers → "Reconnect to the last speaker" (off unless chosen).
         s.airplay_reconnect();
         s
@@ -490,6 +493,7 @@ fn main() {
 
     // The playback to resume, before Electron goes (the atexit handler writes it too).
     resume::flush();
+    listening::flush(); // the song playing at quit (the atexit handler writes it too)
     engine.shutdown();
     airplay::shutdown(); // stop the speaker and its helper
     discord::shutdown(); // clear the card on Discord

@@ -22,12 +22,12 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm"]
 # No `chafa` (it links libchafa); `image` decodes the cached JPEG (PNG comes with ratatui-image).
 ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Local time for the listening history (localtime_r / localtime_s), and signals on Unix.
+libc = "0.2"
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 
 # Terminal size (TIOCGWINSZ), signal handling for `uzu watch`, getuid and confstr for the socket's
 # folder. Already in the lock file.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 # Windows: the named pipe (`pipe.rs`), Ctrl+C and the console (`winterm.rs`). The same windows-sys
 # Rune already builds.

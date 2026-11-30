@@ -30,6 +30,7 @@ pub mod ctl;
 mod edits;
 mod favourites;
 mod library;
+pub mod listening;
 mod local;
 pub mod lrclib;
 mod lyrics;
@@ -99,6 +100,8 @@ pub enum Route {
     LocalArtists,
     /// Local only mode: the music folders as on disk; `None` lists the music folders.
     Folders { path: Option<std::path::PathBuf> },
+    /// Listening stats (`ui/stats.rs`), in both modes.
+    Stats,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -532,6 +535,8 @@ pub struct State {
     /// The play order (what's playing, Up Next, shuffle). See `queue.rs`.
     pub queue: PlayQueue,
     pub history: queue::History,
+    /// The listening history: time actually played (`state/listening.rs`).
+    pub listening: listening::Listening,
     /// Lyrics by catalog song id.
     pub lyrics: HashMap<String, Load<Option<Lyrics>>>,
     /// Lyrics requests in flight and retries (`state/lyrics.rs`).
@@ -776,6 +781,7 @@ impl State {
             cache_sizes: None,
             queue: PlayQueue::default(),
             history: queue::History::default(),
+            listening: Default::default(),
             lyrics: HashMap::new(),
             lyrics_fetch: HashMap::new(),
             lrclib: (persist && !rune::is_headless()).then(|| std::sync::Arc::new(crate::local::lrclib::Lrclib::for_app())),
@@ -811,6 +817,7 @@ impl State {
     pub fn apply(&mut self, msg: Msg, tx: &mut Tx) -> bool {
         let time = matches!(msg, Msg::Bridge(Event::Time { .. }) | Msg::Local { event: Event::Time { .. }, .. });
         let changed = self.apply_msg(msg);
+        self.listening_sync();
         if let (true, Some(song)) = (self.hooks.observe(self.playback.song.as_ref(), self.playback.state), self.playback.song.as_ref()) {
             self.notifier.song_changed(song, self.playback.state);
         }

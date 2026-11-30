@@ -58,6 +58,8 @@ pub enum Command {
     /// `uzu config`: where `uzu.toml` is and what is wrong in it; `--default` prints a commented
     /// one, `--path` just its path. No app needed.
     Config(ConfigShow),
+    /// `uzu stats [week|month|year|all|<year>]`: the listening history (no app needed).
+    Stats(uzumaki_ctl::listening::Period),
     Help,
     /// `uzu --version`: the version, no app needed.
     Version,
@@ -276,6 +278,11 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             [a] if a == "--path" => ConfigShow::Path,
             _ => return Err("'config' takes --default or --path".into()),
         }),
+        "stats" => Command::Stats(match p {
+            [] => uzumaki_ctl::listening::Period::Month,
+            [a] => uzumaki_ctl::listening::Period::parse(a).ok_or_else(|| format!("'stats' takes week, month, year, all or a year like 2025 (got '{a}')"))?,
+            _ => return Err("'stats' takes one of week, month, year, all or a year".into()),
+        }),
         "help" | "-h" | "--help" => Command::Help,
         "version" | "-V" | "--version" => none(name, p).map(|_| Command::Version)?,
         other => return Err(format!("unknown command '{other}'")),
@@ -329,6 +336,8 @@ pause and a bare vol don't (nothing plays without it).
   start                       start Uzumaki in the background (as a systemd user service when it can)
   quit                        quit Uzumaki (does nothing if it isn't running)
   restart                     quit and start again (the queue starts empty)
+  stats [week|month|year|all] what you listened to: time actually played, plays, top songs,
+                              artists and albums (also 'stats 2025'); kept on this computer only
   cover-info                  how the cover is drawn in this terminal (for bug reports)
   config [--default|--path]   check ~/.config/uzumaki/uzu.toml and list its problems; --default prints a
                               commented file to start from; --path prints where it is
@@ -415,6 +424,11 @@ mod tests {
         assert_eq!(p("config --path"), Ok(Command::Config(ConfigShow::Path)));
         assert!(p("config --now").is_err() && p("config --default --path").is_err());
         assert_eq!(p("--version"), Ok(Command::Version));
+        use uzumaki_ctl::listening::Period;
+        assert_eq!(p("stats"), Ok(Command::Stats(Period::Month)));
+        assert_eq!(p("stats all"), Ok(Command::Stats(Period::All)));
+        assert_eq!(p("stats 2025"), Ok(Command::Stats(Period::YearOf(2025))));
+        assert!(p("stats soon").is_err());
         assert_eq!(p("-V"), Ok(Command::Version));
     }
 

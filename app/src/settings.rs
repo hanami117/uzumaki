@@ -350,6 +350,9 @@ pub struct Settings {
     pub onboarded: Option<u32>,
     /// The signed-in account's storefront; `None` signed out or not known yet.
     pub storefront: Option<Storefront>,
+    /// Keep the listening history (Settings → Advanced; `listening.rs`): on by default, kept on
+    /// this computer only. Off pauses it.
+    pub listening_log: bool,
 }
 
 /// `$XDG_DATA_HOME/uzumaki/playlist-art`, else `~/.local/share/uzumaki/playlist-art`: kept
@@ -411,6 +414,7 @@ impl Default for Settings {
             music_source: MusicSource::Apple,
             onboarded: None,
             storefront: None,
+            listening_log: true,
         }
     }
 }

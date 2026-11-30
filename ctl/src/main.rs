@@ -103,6 +103,14 @@ fn execute(inv: &Invocation) -> Result<(), Fail> {
         println!("{}", tui::cover_info()?);
         return Ok(());
     }
+    if let Command::Stats(period) = inv.cmd {
+        use uzumaki_ctl::listening as l;
+        let (records, _) = l::read(&l::dir());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let sum = l::summarize(&records, period, now, &l::local);
+        print!("{}", l::report(&sum, &l::local(now), 10));
+        return Ok(());
+    }
     if let Command::Config(show) = inv.cmd {
         return show_config(show);
     }
