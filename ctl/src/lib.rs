@@ -299,6 +299,13 @@ pub enum Request {
     /// Chromecast (only while Settings → Speakers → Chromecast is on): replies `Cast`
     /// with lines of text. An app without it answers "Chromecast is off"; an older one "bad request".
     Cast { to: CastTo },
+    /// Settings → Sound's equalizer (local files only): `set` is a preset name ("bass-boost"),
+    /// "on", "off", "toggle", or `None` to only ask. Replies `Cast` with lines of text. An older
+    /// app answers "bad request".
+    Eq {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<String>,
+    },
     /// Shows the app's window. Replies `Status`.
     Show,
     /// Quits the app (as the tray's Quit does). Replies `Status`, then the app goes away.
@@ -446,7 +453,7 @@ pub enum Reply {
         #[serde(default)]
         devices: Vec<AirPlayDevice>,
     },
-    /// Chromecast: what to print.
+    /// Chromecast and the equalizer: what to print.
     Cast { lines: Vec<String> },
     Error { message: String },
 }
@@ -1079,6 +1086,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&Request::Cast { to: CastTo::Name("Smart TV Pro".into()) }).unwrap(), r#"{"cmd":"cast","to":{"name":"Smart TV Pro"}}"#);
         assert_eq!(serde_json::to_string(&Request::Cast { to: CastTo::Volume(30) }).unwrap(), r#"{"cmd":"cast","to":{"volume":30}}"#);
         assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"cast","to":"off"}"#).unwrap(), Request::Cast { to: CastTo::Off });
+        assert_eq!(serde_json::to_string(&Request::Eq { set: None }).unwrap(), r#"{"cmd":"eq"}"#);
+        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"eq","set":"rock"}"#).unwrap(), Request::Eq { set: Some("rock".into()) });
         let r = Reply::Cast { lines: vec!["state: off".into()] };
         assert_eq!(serde_json::from_str::<Reply>(&serde_json::to_string(&r).unwrap()).unwrap(), r);
     }

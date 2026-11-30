@@ -41,7 +41,6 @@ pub struct TrackCtl {
     /// The file gave its last sample.
     done: AtomicBool,
     pub rate: u32,
-    pub channels: u16,
     /// Frames in the whole file, when the decoder knows.
     pub total: Option<u64>,
 }
@@ -93,7 +92,7 @@ impl Track {
         let rate = inner.sample_rate().max(1);
         let total = inner.total_duration().map(|d| (d.as_secs_f64() * f64::from(rate)).round() as u64);
         let frames = (start.max(0.0) * f64::from(rate)).round() as u64;
-        let ctl = Arc::new(TrackCtl { gain: AtomicU32::new(gain.to_bits()), frames: AtomicU64::new(frames), done: AtomicBool::new(false), rate, channels, total });
+        let ctl = Arc::new(TrackCtl { gain: AtomicU32::new(gain.to_bits()), frames: AtomicU64::new(frames), done: AtomicBool::new(false), rate, total });
         (Self { inner, ctl: ctl.clone(), channels, pos: 0, out: 0, base: frames, num: 1, den: 1, gain }, ctl)
     }
 
@@ -238,10 +237,6 @@ impl Deck {
         let channels = track.channels;
         let rate = track.ctl.rate;
         (Self { cur: Some(track), inc: None, ctl: ctl.clone(), channels, rate, pos: 0, fade_len: 0, fade_at: 0, g: (1.0, 0.0) }, ctl)
-    }
-
-    pub fn rate(&self) -> u32 {
-        self.rate
     }
 
     /// The incoming track becomes the current one.

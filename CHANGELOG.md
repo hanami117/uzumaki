@@ -5,6 +5,22 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Settings → Sound, for files on this computer** (Apple Music songs always play as Apple sends them):
+  - **ReplayGain:** Off, Track or Album (album gain when an album plays in order, track gain otherwise), with a
+    preamp (−12 to +12 dB) and Prevent clipping (never above the file's peak). Reads the tags of MP3 (ID3), FLAC and
+    Ogg (Vorbis comments), M4A (iTunes freeform) and Opus R128 values. Off by default: tagged files usually play
+    5–9 dB quieter than the Apple Music songs around them.
+  - **A 10-band equalizer** (31 Hz to 16 kHz, ±12 dB) with presets (Flat, Bass boost, Treble, Vocal, Loudness, Rock,
+    Electronic, Acoustic) and your own Custom bands. Boosts lower the whole song a little first, so it never clips.
+    Off by default; `uzu eq [<preset>|on|off]` sets it from the terminal.
+  - **Gapless playback** (on by default): the next file is opened ahead and follows without a pause, also between
+    files of different formats.
+  - **Crossfade** between consecutive files, up to 12 s (off by default).
+  - **Speed** from 0.5× to 2×. The pitch moves with the speed, as on a turntable; the song's time and lyrics stay in
+    step.
+  - All of it also reaches AirPlay and Chromecast speakers.
+
 ## [0.4.6] - 2026-11-29
 
 AirPlay stereo pairs, and the HomePods of an Apple TV's home theater, now play on every HomePod instead of only one, also together with another speaker such as a Bedroom HomePod. You need an Apple Music subscription to stream; local files play without one.

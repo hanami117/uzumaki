@@ -108,16 +108,26 @@ impl State {
 
     /// Changes Settings → Sound (and tells the player).
     pub fn set_sound(&mut self, change: impl FnOnce(&mut Sound)) {
+        self.set_sound_opt(change, true);
+    }
+
+    /// `set_sound`, saving the settings file only when `save` (sliders save at the end of a drag).
+    pub fn set_sound_opt(&mut self, change: impl FnOnce(&mut Sound), save: bool) {
         let mut s = self.settings.sound.clone();
         change(&mut s);
         let s = s.clamped();
         if s == self.settings.sound {
+            if save {
+                self.save_settings();
+            }
             return;
         }
         // Keep the clock continuous across a speed change.
         self.playback.set_state(self.playback.state);
         self.settings.sound = s;
-        self.save_settings();
+        if save {
+            self.save_settings();
+        }
         if let Some(p) = &self.local {
             p.set_sound(&self.settings.sound);
         }
@@ -125,8 +135,13 @@ impl State {
     }
 
     /// A slider of the equalizer moved: from a preset, the bands become Custom.
+    #[cfg(test)]
     pub fn set_eq_band(&mut self, band: usize, db: f32) {
-        self.set_sound(|s| {
+        self.set_eq_band_opt(band, db, true);
+    }
+
+    pub fn set_eq_band_opt(&mut self, band: usize, db: f32, save: bool) {
+        self.set_sound_opt(|s| {
             if s.eq_preset != Preset::Custom {
                 s.eq_custom = s.shown_gains();
                 s.eq_preset = Preset::Custom;
@@ -135,7 +150,7 @@ impl State {
                 *g = (db * 2.0).round() / 2.0;
             }
             s.eq = true;
-        });
+        }, save);
     }
 
     /// `uzu eq`: a preset name, "on", "off" or "toggle". Returns what is set now.
