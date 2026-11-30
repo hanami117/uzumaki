@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-11-30
+
+Listening stats with a yearly recap, romaji and translations for lyrics, and sound tools for the files on your computer: ReplayGain, an equalizer, gapless playback, crossfade and speed. You need an Apple Music subscription to stream; local files play without one.
+
 ### Added
 - **Stats: how much you really listened.** A new Stats page (in the sidebar under Library, in local only mode too)
   counts the time songs actually play: pauses, skipped parts and seeks don't count, music on AirPlay and
