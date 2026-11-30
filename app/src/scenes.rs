@@ -130,6 +130,45 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("radio", radio),
     ("made-for-you", made_for_you),
     ("recently-added", recently_added),
+    // Listening stats (`ui/stats.rs`) and the yearly recap (`ui/recap.rs`), on a fake history.
+    ("stats", stats),
+    ("stats-narrow", stats),
+    ("stats-year", |s| {
+        stats(s);
+        s.ui.stats_period = uzumaki_ctl::listening::Period::Year;
+    }),
+    ("stats-empty", |s| {
+        base(s);
+        s.route = Route::Stats;
+        s.listening_for_scene(Vec::new(), STATS_NOW);
+    }),
+    ("stats-paused", |s| {
+        stats(s);
+        s.settings.listening_log = false;
+    }),
+    ("recap-total", |s| recap(s, 0)),
+    ("recap-artist", |s| recap(s, 1)),
+    ("recap-songs", |s| recap(s, 2)),
+    ("recap-album", |s| recap(s, 3)),
+    ("recap-clock", |s| recap(s, 4)),
+    ("recap-streak", |s| recap(s, 5)),
+    ("recap-summary", |s| recap(s, 6)),
+    // Save as image's render (`recap::share_scene`): the payload it was given, else this fake year.
+    ("recap-share", |s| {
+        crate::ui::recap::share_scene(s, |s| {
+            s.listening_for_scene(fake_listening(STATS_NOW), STATS_NOW + 3 * 86_400);
+            2026
+        })
+    }),
+    ("settings-listening", |s| {
+        stats(s);
+        crate::ui::settings::open_tab(s, crate::ui::settings::Tab::Advanced);
+    }),
+    ("settings-listening-confirm", |s| {
+        stats(s);
+        s.listening.confirm_clear = true;
+        crate::ui::settings::open_tab(s, crate::ui::settings::Tab::Advanced);
+    }),
     ("artists", artists),
     ("artist", artist),
     ("artist-full", artist_full),
@@ -1265,6 +1304,77 @@ fn radio(s: &mut State) {
     s.radio[1] = Load::Ready(vec![shelf("Your station", vec![], vec![], vec![station(20, "Mana's Station", false)])]);
 }
 
+/// The stats scenes' "now": 2026-11-30 21:00 UTC.
+const STATS_NOW: i64 = 1_796_072_400;
+
+/// A deterministic listening history from June 2025 to `now`: most days, evenings mostly, a
+/// few favourite songs heard far more than the rest (the scene albums' songs, tile covers with
+/// Apple-style colours for the recap's backgrounds).
+fn fake_listening(now: i64) -> Vec<uzumaki_ctl::listening::Record> {
+    const BG: [&str; 8] = ["7a2e3b", "1f4e6b", "3d2a6e", "2f5d3a", "6b4a1f", "234a4a", "5a1f4e", "4a4a1f"];
+    const HOURS: [i64; 12] = [7, 8, 12, 13, 17, 18, 19, 20, 21, 22, 22, 23];
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n.max(1)
+    };
+    let start = uzumaki_ctl::listening::days_from_civil(2025, 6, 1);
+    let end = now.div_euclid(86_400);
+    let mut out = Vec::new();
+    for day in start..=end {
+        // A few days off, more of them in 2025.
+        let off = if day < uzumaki_ctl::listening::days_from_civil(2026, 1, 1) { 4 } else { 8 };
+        if next(off) == 0 {
+            continue;
+        }
+        for _ in 0..(1 + next(4)) {
+            let mut t = day * 86_400 + HOURS[next(12) as usize] * 3600 + next(3000) as i64;
+            for _ in 0..(2 + next(9)) {
+                // Zipf-ish: low album and track numbers come up far more often.
+                let album = (next(8) * next(8) / 7) as usize;
+                let k = (next(9) * next(9) / 8) as u32;
+                let song = song(album, k);
+                let heard = if next(6) == 0 { 10.0 + next(20) as f64 } else { song.duration };
+                if t + heard as i64 > now {
+                    break;
+                }
+                out.push(uzumaki_ctl::listening::Record {
+                    v: 1,
+                    t,
+                    s: heard,
+                    p: u8::from(heard >= 30.0),
+                    src: "apple".into(),
+                    id: song.id.clone(),
+                    cid: None,
+                    ti: song.title.clone(),
+                    ar: song.artist.clone(),
+                    al: song.album.clone(),
+                    dur: song.duration,
+                    art: None,
+                    bg: Some(BG[album % 8].into()),
+                });
+                t += heard as i64 + 2;
+            }
+        }
+    }
+    out
+}
+
+fn stats(s: &mut State) {
+    base(s);
+    s.route = Route::Stats;
+    s.listening_for_scene(fake_listening(STATS_NOW), STATS_NOW);
+}
+
+/// The 2026 recap on slide `slide`, seen on 3 December (this year's recap opens on the 1st).
+fn recap(s: &mut State, slide: usize) {
+    stats(s);
+    s.listening.now_override = Some(STATS_NOW + 3 * 86_400);
+    crate::ui::recap::scene(s, 2026, slide);
+}
+
 fn recently_added(s: &mut State) {
     base(s);
     s.route = Route::RecentlyAdded;
@@ -1450,7 +1560,7 @@ fn sidebar_collapsed_playlists(s: &mut State) {
 fn drag_songs_rail(s: &mut State) {
     sidebar_collapsed_playlists(s);
     crate::ui::scene_select(s, &["pl-4", "pl-5"], None);
-    crate::ui::scene_drag_songs(s, [38.0, 805.0], Some("p.1"));
+    crate::ui::scene_drag_songs(s, [38.0, 849.0], Some("p.1"));
 }
 
 /// Meant for `--size 900x700`.

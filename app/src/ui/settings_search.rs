@@ -61,6 +61,10 @@ pub enum Row {
     Tour,
     ArtCache,
     LibraryCache,
+    /// Keep listening history (Settings → Advanced → Listening history; `listening.rs`).
+    ListeningLog,
+    /// Clear listening history (asks first).
+    ListeningClear,
     MusicFolders,
     /// Download lyrics from LRCLIB for local songs without their own (Settings → Local Files).
     Lrclib,
@@ -126,6 +130,8 @@ impl Row {
             Row::Tour => "tour",
             Row::ArtCache => "art-cache",
             Row::LibraryCache => "library-cache",
+            Row::ListeningLog => "listening-log",
+            Row::ListeningClear => "listening-clear",
             Row::MusicFolders => "music-folders",
             Row::Lrclib => "lrclib",
             Row::LrclibSave => "lrclib-save",
@@ -266,6 +272,8 @@ const SPECS: &[Spec] = &[
     // ---- Advanced ----
     spec(Row::CheckUpdates, Tab::Advanced, "Check for updates daily", "Sends only the app version and system details. Nothing is downloaded.", "update updates upgrade new version release download check now last checked"),
     spec(Row::Tour, Tab::Advanced, "Welcome tour", "The welcome and the shortcuts tour.", "onboarding intro help tutorial shortcuts keys keyboard show again"),
+    spec(Row::ListeningLog, Tab::Advanced, "Keep listening history", "Counts the time songs actually play, for Stats and your yearly recap. Kept on this computer only, never sent anywhere. Off pauses it.", "stats statistics history listening log recap wrapped year plays played time privacy pause track tracking"),
+    spec(Row::ListeningClear, Tab::Advanced, "Clear listening history", "Deletes every play counted so far. Stats and the recap start again from nothing.", "stats statistics history listening log recap delete remove erase reset privacy"),
     spec(Row::ArtCache, Tab::Advanced, "Artwork cache", "The downloaded covers.", "cache caches clear disk storage space covers images"),
     spec(Row::LibraryCache, Tab::Advanced, "Library copy", "The copy of your Apple Music library.", "library cache caches clear disk storage space offline"),
     // ---- About ----

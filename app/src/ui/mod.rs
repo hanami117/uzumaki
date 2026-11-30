@@ -41,12 +41,14 @@ pub mod onboarding;
 mod player_bar;
 pub mod playlist_file;
 mod right_panel;
+pub mod recap;
 mod search;
 mod select;
 pub mod settings;
 pub(crate) mod settings_search;
 mod sidebar;
 mod songs_table;
+mod stats;
 pub use songs_table::TableView;
 #[cfg(test)]
 pub use songs_table::Which;
@@ -68,6 +70,10 @@ use widgets::{Grid, small_button};
 /// View-only state.
 #[derive(Default)]
 pub struct UiState {
+    /// The Stats page's period chips.
+    pub stats_period: uzumaki_ctl::listening::Period,
+    /// The yearly recap, while open (`recap.rs`).
+    pub recap: Option<recap::Recap>,
     /// The Search page's field (Apple Music and Library tabs share it).
     pub search: TextEdit,
     /// The Search page's tab (kept while the app runs).
@@ -266,6 +272,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Route::ArtistShelf { id, name, shelf } => artist::shelf_page(s, id, name, *shelf, grid),
         Route::LocalAlbums => local_lib::albums_page(s, grid),
         Route::Folders { path } => local_lib::folder_page(s, path.as_deref(), avail),
+        Route::Stats => stats::page(s, avail),
     };
 
     // No fill: the root's background (and the background picture, behind everything) shows.
@@ -357,6 +364,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(m);
     }
     if let Some(m) = new_playlist::overlay(s, win) {
+        root = root.child(m);
+    }
+    if let Some(m) = crate::theme::dark_scope(|| recap::overlay(s, win, reduced)) {
         root = root.child(m);
     }
     // The intro sits beside the app, not in it, since it folds and twists the whole app root;
@@ -583,6 +593,10 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // The onboarding is a Rune modal: the app's shortcuts wait; its tour has its own keys.
     if onboarding::active(s) {
         return onboarding::key(s, ev, tx);
+    }
+    // The recap is full-window: its own keys (Cmd/Ctrl chords still reach the app).
+    if recap::active(s) && recap::key(s, ev, tx) {
+        return true;
     }
     // Every shortcut lives in `keys::BINDINGS` (Settings → Keyboard lists the same table).
     keys::handle(s, ev, tx)

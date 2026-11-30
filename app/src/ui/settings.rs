@@ -761,6 +761,8 @@ fn row_el(r: &Rx, id: Row) -> El {
         Row::Tour => setting(narrow, title, desc(), small_button("settings/tour", "Show again").on_press(|s: &mut State| super::onboarding::replay(s))),
         Row::ArtCache => cache_row(s, narrow, CacheKind::Art, title, "settings/clear/art"),
         Row::LibraryCache => cache_row(s, narrow, CacheKind::Library, title, "settings/clear/library"),
+        Row::ListeningLog => setting(narrow, title, desc(), switch("settings/listening-log", title, s.settings.listening_log, true, |s, on| s.set_listening_log(on))),
+        Row::ListeningClear => listening_clear(s, narrow, title, desc()),
         Row::MusicFolders => music_folders(s, narrow),
         Row::Lrclib => setting(narrow, title, desc(), switch("settings/lrclib", title, s.settings.lrclib, true, |s, on| s.set_lrclib(on))),
         Row::LrclibSave => setting(narrow, title, desc(), switch("settings/lrclib-save", title, s.settings.lrclib_save, true, |s, on| s.set_lrclib_save(on))),
@@ -1003,7 +1005,16 @@ const NOTIFICATIONS: &[Part] = &[
     R(Row::DiscordHidePaused),
     R(Row::DiscordHideTitle),
 ];
-const ADVANCED: &[Part] = &[R(Row::CheckUpdates), R(Row::Tour), H("Storage"), R(Row::ArtCache), R(Row::LibraryCache)];
+const ADVANCED: &[Part] = &[
+    R(Row::CheckUpdates),
+    R(Row::Tour),
+    H("Listening history"),
+    R(Row::ListeningLog),
+    R(Row::ListeningClear),
+    H("Storage"),
+    R(Row::ArtCache),
+    R(Row::LibraryCache),
+];
 
 /// The plain-row pages' layouts (the others are built by hand).
 fn layout(tab: Tab) -> &'static [Part] {
@@ -1089,6 +1100,27 @@ fn cache_row(s: &State, narrow: bool, kind: CacheKind, title: &str, key: &'stati
         .child(text(size).font(SMALL13.features("'tnum' 1")).color(PAL.muted))
         .child(small_button(key, "Clear").on_press(move |s: &mut State| s.clear_cache(kind)));
     setting(narrow, title, None, control)
+}
+
+/// Settings → Advanced → Clear listening history: how much is kept, then Clear (asks first).
+fn listening_clear(s: &State, narrow: bool, title: &str, desc: Option<String>) -> El {
+    let l = &s.listening;
+    let kept = if !l.loaded {
+        String::new()
+    } else if l.records.is_empty() {
+        "Empty".into()
+    } else {
+        format!("{} kept", uzumaki_ctl::listening::fmt_hm(l.records.iter().map(|r| r.s).sum()))
+    };
+    let mut control = row().gap(10.0).center_y().child(text(kept).font(SMALL13.features("'tnum' 1")).color(PAL.muted));
+    if l.confirm_clear {
+        control = control
+            .child(small_button("settings/listening-keep", "Keep").on_press(|s: &mut State| s.listening.confirm_clear = false))
+            .child(danger_button("settings/listening-clear", "Clear everything", true).on_press(|s: &mut State| s.clear_listening()));
+    } else {
+        control = control.child(danger_button("settings/listening-clear", "Clear", false).on_press(|s: &mut State| s.clear_listening()));
+    }
+    setting(narrow, title, desc, control)
 }
 
 /// Settings → About: the header card (icon, name, version, licence), the licences, the links, and

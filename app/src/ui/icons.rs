@@ -131,6 +131,7 @@ line_icon!(
 );
 line_icon!(PIN, "cad-pin", "M9 4.5h6l-.8 5.2 2.8 3.3H7l2.8-3.3z", "M12 13v6.5");
 line_icon!(CLOCK, "cad-clock", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.2l2.8 1.8");
+line_icon!(STATS, "uzu-stats", "M5 20V11M10 20V5M15 20v-7M20 20V9", "M3 20h18");
 line_icon!(ARROW_UP, "cad-arrow-up", "M12 19V5.5", "M6.5 11 12 5.5l5.5 5.5");
 line_icon!(
     ARTISTS,

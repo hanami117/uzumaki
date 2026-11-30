@@ -42,13 +42,14 @@ enum Nav {
     LocalAlbums,
     LocalSongs,
     Folders,
+    Stats,
 }
 
 const TOP: [Nav; 4] = [Nav::Search, Nav::Home, Nav::New, Nav::Radio];
 
 /// Every sidebar entry the user can hide (Settings → General → Sidebar), as (id, label), in sidebar
 /// order. Ids are stored in `Settings::hidden_nav`.
-pub const NAV_ITEMS: [(&str, &str); 17] = [
+pub const NAV_ITEMS: [(&str, &str); 18] = [
     ("nav-search", "Search"),
     ("nav-home", "Home"),
     ("nav-new", "New"),
@@ -63,13 +64,14 @@ pub const NAV_ITEMS: [(&str, &str); 17] = [
     ("nav-local-artists", "Artists"),
     ("nav-local-albums", "Albums"),
     ("nav-folders", "Folders"),
+    ("nav-stats", "Stats"),
     ("nav-playlists", "All Playlists"),
     ("favourites", "Favourite Songs"),
     ("playlists", "Your playlists"),
 ];
 
 /// The entries local only mode keeps; every other one is Apple Music's.
-pub const LOCAL_NAV: [&str; 5] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders"];
+pub const LOCAL_NAV: [&str; 6] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-stats"];
 /// The entries only local only mode has.
 const LOCAL_ONLY_NAV: [&str; 3] = ["nav-local-artists", "nav-local-albums", "nav-folders"];
 
@@ -92,8 +94,8 @@ pub fn nav_choices(local: bool) -> Vec<(&'static str, &'static str)> {
         NAV_ITEMS.into_iter().filter(|(id, _)| !LOCAL_ONLY_NAV.contains(id)).collect()
     }
 }
-const LIBRARY: [Nav; 6] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::Songs, Nav::MadeForYou, Nav::LocalFiles];
-const LOCAL_LIBRARY: [Nav; 4] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::LocalSongs, Nav::Folders];
+const LIBRARY: [Nav; 7] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::Songs, Nav::MadeForYou, Nav::LocalFiles, Nav::Stats];
+const LOCAL_LIBRARY: [Nav; 5] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::LocalSongs, Nav::Folders, Nav::Stats];
 
 /// The Library entries of the current mode.
 fn library(s: &State) -> &'static [Nav] {
@@ -118,6 +120,7 @@ impl Nav {
             Nav::LocalAlbums => ("nav-local-albums", &icons::ALBUMS, "Albums", Route::LocalAlbums),
             Nav::LocalSongs => ("nav-local", &icons::SONGS, "Songs", Route::LocalFiles),
             Nav::Folders => ("nav-folders", &icons::LOCAL_FILES, "Folders", Route::Folders { path: None }),
+            Nav::Stats => ("nav-stats", &icons::STATS, "Stats", Route::Stats),
         }
     }
 
@@ -294,7 +297,7 @@ struct Rows {
     pins: usize,
     pins_open: bool,
     /// The Library entries not hidden, in order (`lib[..lib_n]`).
-    lib: [Nav; 6],
+    lib: [Nav; 7],
     lib_n: usize,
     all_playlists: bool,
     /// Favourite Songs shows (`State::favourites_card`: Apple's, or the local favourites').
@@ -758,10 +761,10 @@ mod hide_tests {
         s.set_nav_hidden("nav-radio", true);
         s.set_music_source(crate::settings::MusicSource::LocalOnly);
         // Favourite Songs is the local favourites' page (Apple's stays hidden with the rest).
-        assert_eq!(keys(&s), ["h-Library", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "h-Playlists", "pl-local-favourites"]);
-        // The rail lists the same four, and Local Files is called Songs there.
-        assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders"]);
-        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders"]);
+        assert_eq!(keys(&s), ["h-Library", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-stats", "h-Playlists", "pl-local-favourites"]);
+        // The rail lists the same ones, and Local Files is called Songs there.
+        assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders", "Stats"]);
+        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Stats"]);
         let top: Vec<_> = TOP.iter().filter(|n| shown(&s, n.info().0)).map(|n| n.info().0).collect();
         assert_eq!(top, ["nav-search"]);
         assert_eq!(s.settings.pins.len(), 1, "pins stay in the settings");
@@ -776,10 +779,10 @@ mod hide_tests {
         s.library_playlists.items = vec![pl("p.a", false)];
         let k = keys(&s);
         let lib: Vec<&str> = k.iter().map(String::as_str).filter(|k| k.starts_with("nav-")).collect();
-        assert_eq!(lib, ["nav-recent", "nav-artists", "nav-albums", "nav-songs", "nav-mfy", "nav-local", "nav-playlists"]);
+        assert_eq!(lib, ["nav-recent", "nav-artists", "nav-albums", "nav-songs", "nav-mfy", "nav-local", "nav-stats", "nav-playlists"]);
         assert_eq!(Nav::LocalFiles.info().2, "Local Files");
         let chips: Vec<&str> = nav_choices(false).iter().map(|c| c.0).collect();
-        assert_eq!(chips.len(), 14, "the same choices as before");
+        assert_eq!(chips.len(), 15, "the choices before, and Stats");
         assert!(!chips.contains(&"nav-folders") && !chips.contains(&"nav-local-albums"));
     }
 
@@ -808,7 +811,8 @@ mod hide_tests {
     fn a_rail_playlist_opens_on_click_and_shows_active() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "sidebar-collapsed-playlists").unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
+        // Tall enough that the rail's playlists clear the player bar (the rail scrolls otherwise).
+        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 1000.0), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
