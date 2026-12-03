@@ -143,6 +143,9 @@ fn authed(q: &HashMap<String, String>) -> bool {
     }
 }
 
+/// The song `sopus`'s file: 3 s of Ogg Opus (see `local::opus`).
+pub const OPUS: &[u8] = include_bytes!("../../fixtures/audio/tone-gap-tone.opus");
+
 fn serve(mut c: TcpStream, audio: &[u8], log: &Mutex<Vec<String>>, streams: &AtomicUsize, faults: &Faults) {
     let mut r = BufReader::new(c.try_clone().expect("clone"));
     loop {
@@ -212,10 +215,12 @@ fn serve(mut c: TcpStream, audio: &[u8], log: &Mutex<Vec<String>>, streams: &Ato
                 let _ = c.write_all(head.as_bytes()).and_then(|_| c.write_all(&body[..body.len().min(limit)]));
                 return;
             }
+            // `sopus`: an Ogg Opus original (served as Navidrome does, `audio/ogg`).
+            let (audio, ctype) = if q.get("id").is_some_and(|id| id == "sopus") { (OPUS, "audio/ogg") } else { (audio, "audio/wav") };
             let from = range.unwrap_or(0).min(audio.len() as u64);
             log.lock().unwrap().push(format!("{endpoint} bytes={from}- format={format}"));
             let body = &audio[from as usize..];
-            let cr = format!("Content-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{}\r\n", audio.len().saturating_sub(1), audio.len());
+            let cr = format!("Content-Type: {ctype}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{}\r\n", audio.len().saturating_sub(1), audio.len());
             if cut {
                 // The whole length announced, part of it sent, then the connection is gone.
                 let head = format!("HTTP/1.1 206 Partial Content\r\n{cr}Content-Length: {}\r\n\r\n", body.len());

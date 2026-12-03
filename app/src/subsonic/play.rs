@@ -3,7 +3,7 @@
 //!
 //! - Original: the file as it is (`format=raw`), unless its type is one this build can't decode
 //!   (`decodes`), which is asked for as MP3 320 instead. The player also falls back to that
-//!   transcode when the original won't decode after all (an Opus file named `.ogg`).
+//!   transcode when the original won't decode after all (a surround Opus file, a mislabelled one).
 //! - High / Data saver: MP3 at 320 / 128 kbps. A transcode has no length, so it can't seek by
 //!   bytes: the player opens it again at the new time (`timeOffset`, OpenSubsonic
 //!   `transcodeOffset`; without it, from the start).
@@ -136,6 +136,7 @@ fn hint_of(content_type: Option<&str>) -> Option<&'static str> {
         "audio/flac" | "audio/x-flac" => "flac",
         "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac" | "audio/aacp" => "m4a",
         "audio/ogg" | "audio/vorbis" | "application/ogg" => "ogg",
+        "audio/opus" | "audio/x-opus" => "opus",
         "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
         "audio/aiff" | "audio/x-aiff" => "aiff",
         _ => return None,
@@ -190,7 +191,8 @@ mod tests {
     #[test]
     fn plans() {
         assert_eq!(r(Quality::Original, "flac").plan(), None);
-        assert_eq!(r(Quality::Original, "opus").plan(), Some(("mp3", 320)));
+        assert_eq!(r(Quality::Original, "opus").plan(), None);
+        assert_eq!(r(Quality::Original, "wma").plan(), Some(("mp3", 320)));
         assert_eq!(r(Quality::DataSaver, "flac").plan(), Some(("mp3", 128)));
         assert_eq!(r(Quality::Original, "").plan(), None);
     }
@@ -200,6 +202,7 @@ mod tests {
         assert_eq!(hint_of(Some("audio/mpeg")), Some("mp3"));
         assert_eq!(hint_of(Some("audio/flac; charset=binary")), Some("flac"));
         assert_eq!(hint_of(Some("audio/mp4")), Some("m4a"));
+        assert_eq!(hint_of(Some("audio/opus")), Some("opus"));
         assert_eq!(hint_of(Some("text/html")), None);
         assert_eq!(hint_of(None), None);
     }

@@ -30,6 +30,11 @@ roxmltree = "0.20"
 # pipewire-alsa) and decodes with symphonia; lofty reads tags and embedded covers.
 rodio = { version = "0.21", default-features = false, features = ["playback", "symphonia-flac", "symphonia-mp3", "symphonia-aac", "symphonia-isomp4", "symphonia-alac", "symphonia-vorbis", "symphonia-ogg", "symphonia-wav", "symphonia-pcm"] }
 lofty = "0.25"
+# Opus (local/opus.rs): symphonia 0.5 has no Opus decoder, so its Ogg demuxer (the one rodio
+# already builds for Vorbis; nothing new) feeds opuscule, a pure-Rust Opus decoder (MPL-2.0, no
+# dependencies; Rune already builds it on macOS).
+symphonia = { version = "0.5.5", default-features = false, features = ["ogg"] }
+opuscule = "0.2.2"
 # Subsonic / OpenSubsonic servers (subsonic/): the token scheme's md5 and the random salt.
 md-5 = "0.11"
 getrandom = "0.3"

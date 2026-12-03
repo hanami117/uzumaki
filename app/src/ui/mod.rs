@@ -49,7 +49,7 @@ pub mod settings;
 pub(crate) mod settings_search;
 mod sidebar;
 mod songs_table;
-mod stats;
+pub(crate) mod stats;
 mod subsonic;
 pub use songs_table::TableView;
 pub use songs_table::Which;

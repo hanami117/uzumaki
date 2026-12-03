@@ -16,9 +16,9 @@ takes each release's notes from its section here.
   library is kept on disk, so it opens at once and browses offline; it is read again only when the server's library
   changed. Songs stream as they play (no download first) into Uzumaki's own player, so they go in the same queue as
   everything else, with shuffle, repeat, media keys, Now Playing, Discord, AirPlay, Chromecast, the equalizer and
-  crossfade. **Streaming quality:** Original (the file as it is; formats Uzumaki can't decode, such as Opus, are
-  converted to MP3 by the server), High (MP3 320 kbps) or Data saver (MP3 128 kbps). A song starts after a fraction
-  of a second of it has arrived, with a few megabytes read ahead (never the whole file in memory); seeking asks the
+  crossfade. **Streaming quality:** Original (the file as it is, Opus included; the rare formats Uzumaki can't
+  decode, such as WMA, are converted to MP3 by the server), High (MP3 320 kbps) or Data saver (MP3 128 kbps). A
+  song starts after a fraction of a second of it has arrived, with a few megabytes read ahead (never the whole file in memory); seeking asks the
   server for that part of the file, or for the conversion from that time. A slow connection pauses the song (the
   clock waits with it) instead of stopping it; a dropped connection is picked up where it broke. A song missing on
   the server is skipped; a server that is down, or a password it no longer takes, stops playback with the reason
@@ -30,6 +30,11 @@ takes each release's notes from its section here.
   playlists, which keep Apple Music songs, files and Subsonic songs together on this computer. They play, shuffle,
   move up and down, leave the playlist and go to Play Next or Add to Queue like any song. A song the server re-numbers
   after a re-scan is found again by its title, artist, album and length.
+- **Opus.** Opus files play as they are: local `.opus` files (and Opus inside `.ogg`/`.oga`, which didn't play
+  before) are now found by the library scan, and Subsonic songs in Opus stream in Original quality instead of being
+  converted to MP3 by the server (a 128 kbps Opus turned into MP3 lost quality twice). Decoded in-process by a small
+  pure-Rust Opus decoder, sample-accurate against the reference decoder, with exact seeking, gapless ends and the
+  file's own output gain. Mono and stereo; a surround Opus file on a Subsonic server is still converted.
 
 ### Fixed
 - **Songs that can't play say why, and the queue goes on.** In playlists, a song that can't play right now is greyed
@@ -38,6 +43,10 @@ takes each release's notes from its section here.
   "Not available" (an Apple song Apple Music couldn't play, now greyed in Uzumaki playlists too). Playing the list
   passes over them. When the Subsonic server goes down in the middle of a queue that still has Apple Music songs or
   files after it, playback skips to the next of those instead of stopping.
+- **Stats and the yearly recap keep their covers** when the newest play of an album, a song or an artist's top song
+  had none (a local file without a cover, a Subsonic song without one): the tile now shows the cover from an earlier
+  play instead of initials, and an artist's tile prefers their most played song that has a cover. Plays from Apple
+  Music, local files and Subsonic all count alike in the sums, the rankings and the recap (now covered by tests).
 
 ## [0.4.8] - 2026-12-03
 
