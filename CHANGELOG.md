@@ -11,7 +11,14 @@ takes each release's notes from its section here.
   Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists
   sit with their album. For local files it is the album artist tag; for Apple Music library songs it is the artist
   of the library album they are on (Apple doesn't send it with the song); without one it is the song's artist. The
-  column shows when the window is wide enough (it goes before Year and Genre when narrowing).
+  column is hidden by default, as in Apple Music: right-click the column headers to show it.
+- **Choose the songs table's columns,** as in Apple Music: right-click (or Control-click) the column headers for a
+  menu of the columns with checkmarks, and click one to show or hide it: Artist, Album Artist, Album, Track Number
+  (new), Genre, Year and Time. Title always shows. The choice applies to every songs table (Library → Songs,
+  playlists as Songs, Favourite Songs, Local Files, local artists and folders) and is remembered. By default the
+  table shows what it showed in 0.4.7 (Title, Artist, Album, Genre, Year, Time). Hiding the column a list is
+  sorted by puts that list back to its usual sort, and a message says so. In a narrow window the columns you chose
+  still make room for the title, the least important first.
 - **Scroll bars on long lists:** songs tables, album and artist lists, playlists, search, Home and Stats have a thin
   scroll bar at the right edge that shows while you scroll or when the pointer nears the edge (always, if your system
   is set to show scroll bars always). Drag its thumb to go anywhere at once, even in a list of 20,000 songs, or click

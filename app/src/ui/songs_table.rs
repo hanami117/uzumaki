@@ -27,6 +27,71 @@ pub enum Col {
     Genre,
     Year,
     Time,
+    /// Track number on its album (hidden by default, as in Apple Music).
+    Track,
+}
+
+/// The columns the user chose to show (header right-click), Title always among them. A set of
+/// `Col`s, saved in settings.json as a list of names (`["Artist", "Album", ...]`); unknown names
+/// are skipped, so an older build reads a newer list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Shown(u16);
+
+impl Shown {
+    const fn bit(c: Col) -> u16 {
+        1 << c as u16
+    }
+
+    pub const fn of(cols: &[Col]) -> Shown {
+        let mut m = Self::bit(Col::Title);
+        let mut i = 0;
+        while i < cols.len() {
+            m |= Self::bit(cols[i]);
+            i += 1;
+        }
+        Shown(m)
+    }
+
+    /// Out of the box: Apple Music's Songs list (Title, Artist, Album, Genre, Time) plus Year, which
+    /// Uzumaki always showed; Album Artist and Track Number are in the header menu.
+    pub const DEFAULT: Shown = Shown::of(&[Col::Artist, Col::Album, Col::Genre, Col::Year, Col::Time]);
+    pub const ALL: Shown = Shown::of(&[Col::Artist, Col::AlbumArtist, Col::Album, Col::Track, Col::Genre, Col::Year, Col::Time]);
+
+    pub fn has(self, c: Col) -> bool {
+        self.0 & Self::bit(c) != 0
+    }
+
+    /// Shows or hides `c`; Title stays.
+    pub fn set(&mut self, c: Col, on: bool) {
+        if c == Col::Title {
+            return;
+        }
+        if on { self.0 |= Self::bit(c) } else { self.0 &= !Self::bit(c) }
+    }
+
+    fn list(self) -> Vec<Col> {
+        COLUMNS.iter().map(|&(c, _)| c).filter(|&c| self.has(c)).collect()
+    }
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown::DEFAULT
+    }
+}
+
+impl serde::Serialize for Shown {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.list().serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Shown {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let names = Vec::<serde_json::Value>::deserialize(d)?;
+        let cols: Vec<Col> = names.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
+        Ok(Shown::of(&cols))
+    }
 }
 
 /// Active sort. `col: None` is date added: the list's own order, which is the order songs were
@@ -38,7 +103,8 @@ pub struct Sort {
     pub asc: bool,
 }
 
-/// The table choices that persist (`Settings::table`): playlists as Songs, and each table's sort.
+/// The table choices that persist (`Settings::table`): playlists as Songs, each table's sort, and
+/// the columns shown (one choice for every songs table).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct TableView {
@@ -46,6 +112,7 @@ pub struct TableView {
     pub library: Sort,
     pub playlist: Sort,
     pub local: Sort,
+    pub columns: Shown,
 }
 
 impl Default for TableView {
@@ -57,6 +124,7 @@ impl Default for TableView {
             library: Sort { col: Some(Col::Title), asc: true },
             playlist: Sort { col: None, asc: false },
             local: Sort { col: None, asc: true },
+            columns: Shown::DEFAULT,
         }
     }
 }
@@ -94,6 +162,8 @@ pub struct TableState {
     pub lib_sort: Sort,
     pub local_sort: Sort,
     pub group_sort: Sort,
+    /// The columns the user chose (header right-click).
+    pub shown: Shown,
     cache: [RefCell<Option<Cached>>; 4],
     keys: [RefCell<Option<KeysCached>>; 4],
     /// The columns shown at the last layout, for the hysteresis in `Cols::pick`.
@@ -103,14 +173,14 @@ pub struct TableState {
 impl Default for TableState {
     fn default() -> Self {
         let v = TableView::default();
-        Self { songs_view: v.songs_view, pl_sort: v.playlist, lib_sort: v.library, local_sort: v.local, group_sort: Sort { col: None, asc: true }, cache: Default::default(), keys: Default::default(), cols: Cell::new(Cols::ALL) }
+        Self { songs_view: v.songs_view, pl_sort: v.playlist, lib_sort: v.library, local_sort: v.local, group_sort: Sort { col: None, asc: true }, shown: v.columns, cache: Default::default(), keys: Default::default(), cols: Cell::new(Cols::ALL) }
     }
 }
 
 impl TableState {
     /// What to save.
     pub fn view(&self) -> TableView {
-        TableView { songs_view: self.songs_view, library: self.lib_sort, playlist: self.pl_sort, local: self.local_sort }
+        TableView { songs_view: self.songs_view, library: self.lib_sort, playlist: self.pl_sort, local: self.local_sort, columns: self.shown }
     }
 
     /// Restores a saved view (at startup).
@@ -119,13 +189,51 @@ impl TableState {
         self.lib_sort = v.library;
         self.pl_sort = v.playlist;
         self.local_sort = v.local;
+        self.shown = v.columns;
+        self.drop_hidden_sorts();
     }
 
     /// The columns to show for a table `avail` points wide (remembers the choice).
     pub fn cols(&self, avail: f32) -> Cols {
-        let c = Cols::pick(avail, self.cols.get());
+        let c = Cols::pick(avail, self.cols.get(), self.shown);
         self.cols.set(c);
         c
+    }
+
+    /// Shows or hides column `c` everywhere. Tables sorted by a column that goes away go back to
+    /// their default sort; returns whether `w`'s did (the caller says so).
+    pub fn show(&mut self, w: Which, c: Col, on: bool) -> bool {
+        self.shown.set(c, on);
+        let before = self.sort(w);
+        self.drop_hidden_sorts();
+        self.sort(w) != before
+    }
+
+    /// Each table sorted by a hidden column goes back to its default sort (the arrow has to stay
+    /// on a column that shows).
+    fn drop_hidden_sorts(&mut self) {
+        let shown = self.shown;
+        for (w, sort) in [
+            (Which::Library, &mut self.lib_sort),
+            (Which::Playlist, &mut self.pl_sort),
+            (Which::Local, &mut self.local_sort),
+            (Which::Group, &mut self.group_sort),
+        ] {
+            if sort.col.is_some_and(|c| !shown.has(c)) {
+                *sort = Self::default_sort(w);
+            }
+        }
+    }
+
+    /// The default sort of table `w`, which a hidden sort column falls back to.
+    pub fn default_sort(w: Which) -> Sort {
+        let d = TableView::default();
+        match w {
+            Which::Library => d.library,
+            Which::Playlist => d.playlist,
+            Which::Local => d.local,
+            Which::Group => Sort { col: None, asc: true },
+        }
     }
 
     pub fn sort(&self, w: Which) -> Sort {
@@ -259,6 +367,8 @@ fn compare(col: Option<Col>, asc: bool, a: &Keys, b: &Keys) -> Ordering {
         Some(Col::Genre) => cmp_str(&a.genre, &b.genre, asc),
         Some(Col::Year) => cmp_opt(a.year, b.year, asc),
         Some(Col::Time) => dir(a.dur.total_cmp(&b.dur), asc),
+        // By track number: all the first tracks, then the seconds (Apple Music's order).
+        Some(Col::Track) => cmp_opt(a.track.map(|t| t.1), b.track.map(|t| t.1), asc),
     };
     primary
         .then_with(|| cmp_str(&a.artist, &b.artist, true))
@@ -282,68 +392,83 @@ fn sorted_indices(keys: &[Keys], len: usize, sort: Sort) -> Vec<usize> {
 
 // ---- layout ----
 
-/// Which optional columns are shown. Title and Time always are.
+/// The columns on screen: the user's choice (`Shown`) minus what doesn't fit the width. Title, and
+/// Time when chosen, always show; the number column shows when it fits.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Cols {
-    pub artist: bool,
     pub num: bool,
-    pub album: bool,
-    pub album_artist: bool,
-    pub year: bool,
-    pub genre: bool,
+    set: Shown,
 }
 
 const NUM_W: f32 = 60.0; // fits the "ADDED ▲" header
+const TRACK_W: f32 = 60.0; // "TRACK ▲"
 const GENRE_W: f32 = 150.0;
 const YEAR_W: f32 = 56.0;
 const TIME_W: f32 = 56.0;
-/// The last column: the favourite star slot, then the time.
+/// The last column: the favourite star slot, then the time (when shown).
 const END_W: f32 = STAR_W + GAP + TIME_W;
 const GAP: f32 = 12.0;
 const TITLE_MIN: f32 = 220.0;
-const FLEX_MIN: f32 = 120.0; // Artist and Album
+const FLEX_MIN: f32 = 120.0; // Artist, Album Artist and Album
 /// A shown column stays until the width is this far below the width that showed it.
 const HYSTERESIS: f32 = 16.0;
 /// Column collapse/expand: width and fade on one spring, the same for header and rows.
 const COL_MOTION: Spring = Spring::new(0.2, 0.0);
 
-/// Width needed for each optional column to show, in order of importance (last to go first):
-/// Artist, number, Album, Album Artist, Year, Genre. Each is the sum of everything ranking above it: Title at
-/// its minimum, the star and Time, and every column's own width plus the gap before it.
-const NEEDS: [f32; 6] = {
-    let base = TITLE_MIN + GAP + END_W; // 328
-    let artist = base + GAP + FLEX_MIN; // 460
-    let num = artist + GAP + NUM_W; // 532
-    let album = num + GAP + FLEX_MIN; // 664
-    let album_artist = album + GAP + FLEX_MIN; // 796
-    let year = album_artist + GAP + YEAR_W; // 864
-    let genre = year + GAP + GENRE_W; // 1026
-    [artist, num, album, album_artist, year, genre]
-};
+/// The columns that give way to a narrow window, in order of importance (the last goes first), with
+/// their widths; `None` is the number column. Hidden columns take no room, so the others stay longer.
+const RANK: [(Option<Col>, f32); 7] = [
+    (Some(Col::Artist), FLEX_MIN),
+    (None, NUM_W),
+    (Some(Col::Album), FLEX_MIN),
+    (Some(Col::AlbumArtist), FLEX_MIN),
+    (Some(Col::Track), TRACK_W),
+    (Some(Col::Year), YEAR_W),
+    (Some(Col::Genre), GENRE_W),
+];
 
 impl Cols {
     #[cfg(test)]
-    const NONE: Cols = Cols { artist: false, num: false, album: false, album_artist: false, year: false, genre: false };
-    pub const ALL: Cols = Cols { artist: true, num: true, album: true, album_artist: true, year: true, genre: true };
+    const NONE: Cols = Cols { num: false, set: Shown::of(&[Col::Time]) };
+    pub const ALL: Cols = Cols { num: true, set: Shown::ALL };
 
-    fn flags(self) -> [bool; 6] {
-        [self.artist, self.num, self.album, self.album_artist, self.year, self.genre]
+    fn has(self, slot: Option<Col>) -> bool {
+        slot.map_or(self.num, |c| self.set.has(c))
     }
 
-    /// The visible columns for `avail` points, given the previous set (for hysteresis: a column
-    /// already shown stays until `avail` drops `HYSTERESIS` below its threshold). A column only
-    /// shows when all those ranking above it do.
-    pub fn pick(avail: f32, prev: Cols) -> Cols {
-        let was = prev.flags();
-        let mut f = [false; 6];
-        for i in 0..6 {
-            let need = if was[i] { NEEDS[i] - HYSTERESIS } else { NEEDS[i] };
+    /// The width each chosen column needs to show (`None` for those not chosen): Title at its
+    /// minimum, the star and Time, and every chosen column ranking above it, each with its gap.
+    fn needs(want: Shown) -> [Option<f32>; 7] {
+        let end = if want.has(Col::Time) { END_W } else { STAR_W };
+        let mut need = TITLE_MIN + GAP + end;
+        RANK.map(|(slot, w)| {
+            if slot.is_some_and(|c| !want.has(c)) {
+                return None;
+            }
+            need += GAP + w;
+            Some(need)
+        })
+    }
+
+    /// The visible columns for `avail` points out of `want`, given the previous set (for
+    /// hysteresis: a column already shown stays until `avail` drops `HYSTERESIS` below its
+    /// threshold). A column only shows when all chosen ones ranking above it do.
+    pub fn pick(avail: f32, prev: Cols, want: Shown) -> Cols {
+        let mut set = Shown::of(&[]);
+        set.set(Col::Time, want.has(Col::Time));
+        let mut out = Cols { num: false, set };
+        for ((slot, _), need) in RANK.iter().zip(Self::needs(want)) {
+            let Some(need) = need else { continue };
+            let need = if prev.has(*slot) { need - HYSTERESIS } else { need };
             if avail < need {
                 break;
             }
-            f[i] = true;
+            match slot {
+                None => out.num = true,
+                Some(c) => out.set.set(*c, true),
+            }
         }
-        Cols { artist: f[0], num: f[1], album: f[2], album_artist: f[3], year: f[4], genre: f[5] }
+        out
     }
 }
 
@@ -363,8 +488,16 @@ fn cell(col: Col, shown: bool, inner: El) -> El {
         }
         Col::Genre => fixed(outer, GENRE_W, inner),
         Col::Year => fixed(outer, YEAR_W, inner),
-        Col::Time => outer.w(END_W + GAP).child(row().w(END_W).ml(GAP).justify_end().child(inner)),
+        Col::Track => fixed(outer, TRACK_W, inner),
+        Col::Time => unreachable!("the end cell is `end_cell`"),
     }
+}
+
+/// The last box: the favourite star, then the time when the Time column shows. Always there, so
+/// rows keep their star with Time hidden.
+fn end_cell(time: bool, inner: El) -> El {
+    let w = if time { END_W } else { STAR_W };
+    row().center_y().clip_rounded(0.0).motion(COL_MOTION).w(w + GAP).child(row().w(w).ml(GAP).justify_end().child(inner))
 }
 
 /// The number column's box (before Title, so the gap trails).
@@ -375,26 +508,59 @@ fn num_cell(shown: bool, inner: El) -> El {
 }
 
 fn is_shown(cols: Cols, col: Col) -> bool {
-    match col {
-        Col::Title | Col::Time => true,
-        Col::Artist => cols.artist,
-        Col::Album => cols.album,
-        Col::AlbumArtist => cols.album_artist,
-        Col::Genre => cols.genre,
-        Col::Year => cols.year,
-    }
+    cols.set.has(col)
 }
 
-/// All seven columns in display order, with their header labels (the number column is separate).
-const COLUMNS: [(Col, &str); 7] = [
+/// All eight columns in display order, with their header labels (the number column is separate).
+const COLUMNS: [(Col, &str); 8] = [
     (Col::Title, "Title"),
     (Col::Artist, "Artist"),
     (Col::AlbumArtist, "Album Artist"),
     (Col::Album, "Album"),
+    (Col::Track, "Track"),
     (Col::Genre, "Genre"),
     (Col::Year, "Year"),
     (Col::Time, "Time"),
 ];
+
+/// A column's name in the header menu and messages.
+pub fn col_name(c: Col) -> &'static str {
+    match c {
+        Col::Track => "Track Number",
+        _ => COLUMNS.iter().find(|x| x.0 == c).map_or("", |x| x.1),
+    }
+}
+
+/// The header menu (right-click on the headers, as in Apple Music): a checkmark per column,
+/// Title greyed out (always shown). A click shows or hides that column in every songs table.
+pub fn column_items(s: &State, w: Which) -> Vec<super::ctx_menu::CtxItem> {
+    use super::ctx_menu::CtxItem;
+    COLUMNS.iter().map(|&(c, _)| {
+        if c == Col::Title {
+            return CtxItem::check(col_name(c), true, None);
+        }
+        let on = s.ui.table.shown.has(c);
+        CtxItem::check(col_name(c), on, Some(Rc::new(move |s: &mut State| toggle_col(s, w, c, !on))))
+    }).collect()
+}
+
+/// Shows or hides column `c` (from the header menu of table `w`), and saves it.
+pub fn toggle_col(s: &mut State, w: Which, c: Col, on: bool) {
+    if s.ui.table.show(w, c, on) {
+        let now = s.ui.table.sort(w);
+        let by = now.col.map_or(if matches!(w, Which::Local | Which::Group) { "folder order" } else { "date added" }, col_name);
+        s.toast = Some(format!("{} is hidden, so this list is sorted by {by} now.", col_name(c)));
+    }
+    s.remember_table();
+}
+
+/// Right-click on a table's headers opens the column menu there.
+fn with_column_menu(w: Which, e: El) -> El {
+    e.on_secondary_press(move |s: &mut State, p, _tx: &mut rune::Tx| {
+        let items = column_items(s, w);
+        super::ctx_menu::open(s, [p.x, p.y], items);
+    })
+}
 
 fn head_cell(w: Which, sort: Sort, col: Option<Col>, label: &'static str, base: El, shown: bool) -> El {
     let active = sort.col == col;
@@ -418,13 +584,13 @@ pub fn head(w: Which, sort: Sort, cols: Cols) -> El {
     let mut r = row().w_full().min_h(32.0).px(12.0).center_y().mb(6.0).animate_layout().child(num_cell(cols.num, num));
     for (col, label) in COLUMNS {
         let shown = is_shown(cols, col);
-        let base = match col {
-            Col::Time => row().center_y().justify_end(),
-            _ => row().center_y(),
-        };
-        r = r.child(cell(col, shown, head_cell(w, sort, Some(col), label, base, shown)));
+        r = r.child(match col {
+            // The star has no header; the time's sits over the time, faded out when hidden.
+            Col::Time => end_cell(shown, if shown { head_cell(w, sort, Some(col), label, row().center_y().justify_end(), shown) } else { el() }),
+            _ => cell(col, shown, head_cell(w, sort, Some(col), label, row().center_y(), shown)),
+        });
     }
-    row().w_full().px(super::PAGE_PX - 12.0).child(r)
+    with_column_menu(w, row().key("table-head").w_full().px(super::PAGE_PX - 12.0).child(r))
 }
 
 /// One table row of list `list`. `n` is the 1-based position, `rk` the row's key in the list
@@ -450,6 +616,7 @@ pub fn song_row_with(s: &State, song: &Song, n: usize, cols: Cols, key: String, 
     let row_key = key.clone();
     let mut r = row().key(key).role("button").label(song.title.clone()).focusable(true).w_full().min_h(48.0).px(12.0)
         .center_y().radius(8.0).animate_layout().hover(PAL.row_hover).hover_group().cursor(Cursor::Pointer).child(num_cell(cols.num, num));
+    let artist_col = is_shown(cols, Col::Artist);
     for (col, _) in COLUMNS {
         let shown = is_shown(cols, col);
         let inner = match col {
@@ -459,8 +626,8 @@ pub fn song_row_with(s: &State, song: &Song, n: usize, cols: Cols, key: String, 
                 .child(vstack().grow(1.0).min_w(0.0).shrink()
                     // Playlists mark their local songs (mixed playlists); the other lists are one kind.
                     .child(super::tracks::title_line(song, cur, list.strip_prefix("coll:").is_some_and(|id| !crate::local::view::is_album_id(id))))
-                    .child(row().h(if cols.artist { 0.0 } else { 16.0 }).clip_rounded(0.0).motion(COL_MOTION)
-                        .opacity_motion(COL_MOTION).opacity(if cols.artist { 0.0 } else { 1.0 })
+                    .child(row().h(if artist_col { 0.0 } else { 16.0 }).clip_rounded(0.0).motion(COL_MOTION)
+                        .opacity_motion(COL_MOTION).opacity(if artist_col { 0.0 } else { 1.0 })
                         .child(artist_link::link(
                             format!("{row_key}-subartist"),
                             text(song.artist.clone()).font(TextStyle::new(12.0, 400.0)).color(PAL.muted).truncate().min_w(0.0),
@@ -472,9 +639,15 @@ pub fn song_row_with(s: &State, song: &Song, n: usize, cols: Cols, key: String, 
             Col::Album => dim(&song.album),
             Col::Genre => dim(song.genre.as_deref().unwrap_or("")),
             Col::Year => dim(song.year.as_deref().unwrap_or("")),
+            Col::Track => text(song.track_number.map(|t| t.to_string()).unwrap_or_default()).font(TIME14).color(PAL.muted),
             // The time has a fixed box so the star never shifts with its width.
-            Col::Time => row().gap(GAP).center_y().child(star.take().unwrap_or_else(el))
-                .child(row().w(TIME_W).justify_end().child(text(fmt_time(song.duration)).font(TIME14).color(PAL.muted))),
+            Col::Time => {
+                let time = row().w(if shown { TIME_W } else { 0.0 }).justify_end().clip_rounded(0.0).motion(COL_MOTION)
+                    .opacity_motion(COL_MOTION).opacity(if shown { 1.0 } else { 0.0 })
+                    .child(text(fmt_time(song.duration)).font(TIME14).color(PAL.muted));
+                r = r.child(end_cell(shown, row().gap(if shown { GAP } else { 0.0 }).center_y().child(star.take().unwrap_or_else(el)).child(time)));
+                continue;
+            }
         };
         r = r.child(cell(col, shown, inner));
     }
@@ -503,18 +676,24 @@ pub fn segmented(songs_view: bool) -> El {
 mod tests {
     use super::*;
 
+    const ORDER: [Option<Col>; 7] = [Some(Col::Artist), None, Some(Col::Album), Some(Col::AlbumArtist), Some(Col::Track), Some(Col::Year), Some(Col::Genre)];
+
     fn n(c: Cols) -> usize {
-        c.flags().iter().filter(|&&b| b).count()
+        ORDER.iter().filter(|&&x| c.has(x)).count()
+    }
+
+    fn pick(avail: f32, prev: Cols) -> Cols {
+        Cols::pick(avail, prev, Shown::ALL)
     }
 
     /// The set at `w` after reaching it from `from` in steps of 1 pt (as a resize would).
     fn walk(from: f32, to: f32) -> Cols {
-        let mut c = Cols::pick(from, Cols::NONE);
+        let mut c = pick(from, Cols::NONE);
         let step = if to > from { 1.0 } else { -1.0 };
         let mut w = from;
         while (w - to).abs() > 0.5 {
             w += step;
-            c = Cols::pick(w, c);
+            c = pick(w, c);
         }
         c
     }
@@ -581,62 +760,202 @@ mod tests {
 
     #[test]
     fn priority_order_when_narrowing() {
-        let none = Cols::NONE;
-        assert_eq!(Cols::pick(1400.0, Cols::ALL), Cols::ALL);
-        assert_eq!(Cols::pick(300.0, Cols::ALL), none);
-        // Narrowing drops Genre, Year, Album Artist, Album, number, Artist, in that order.
+        assert_eq!(pick(1400.0, Cols::ALL), Cols::ALL);
+        assert_eq!(pick(300.0, Cols::ALL), Cols::NONE);
+        // Narrowing drops Genre, Year, Track, Album Artist, Album, number, Artist, in that order.
         let mut c = Cols::ALL;
         let mut order = vec![];
-        let mut w = 1200.0;
+        let mut w = 1300.0;
         while w >= 280.0 {
-            let next = Cols::pick(w, c);
-            for (name, was, now) in [
-                ("genre", c.genre, next.genre),
-                ("year", c.year, next.year),
-                ("album_artist", c.album_artist, next.album_artist),
-                ("album", c.album, next.album),
-                ("num", c.num, next.num),
-                ("artist", c.artist, next.artist),
-            ] {
-                if was && !now {
-                    order.push(name);
+            let next = pick(w, c);
+            for x in ORDER {
+                if c.has(x) && !next.has(x) {
+                    order.push(x);
                 }
             }
             c = next;
             w -= 1.0;
         }
-        assert_eq!(order, ["genre", "year", "album_artist", "album", "num", "artist"]);
+        let mut want = ORDER.to_vec();
+        want.reverse();
+        assert_eq!(order, want);
     }
 
     #[test]
     fn thresholds_and_widening() {
-        for (i, need) in NEEDS.iter().enumerate() {
-            let prev = Cols::pick(*need - 1.0, Cols::NONE);
+        let needs = Cols::needs(Shown::ALL).map(Option::unwrap);
+        for (i, need) in needs.iter().enumerate() {
+            let prev = pick(*need - 1.0, Cols::NONE);
             assert_eq!(n(prev), i, "just under {need}");
-            assert_eq!(n(Cols::pick(*need, prev)), i + 1, "at {need}");
+            assert_eq!(n(pick(*need, prev)), i + 1, "at {need}");
         }
-        assert_eq!(NEEDS, [460.0, 532.0, 664.0, 796.0, 864.0, 1026.0]);
+        assert_eq!(needs, [460.0, 532.0, 664.0, 796.0, 868.0, 936.0, 1098.0]);
         // Everything ranking above fits: a wide window shows all, never a lower rank alone.
         for w in 280..1400 {
-            let f = Cols::pick(w as f32, Cols::ALL).flags();
+            let c = pick(w as f32, Cols::ALL);
+            let f = ORDER.map(|x| c.has(x));
             assert!(f.windows(2).all(|p| p[0] || !p[1]));
         }
     }
 
     #[test]
+    fn hidden_columns_take_no_room() {
+        // The defaults (no Album Artist, no Track): Genre shows from 664 + 12 + 56 + 12 + 150.
+        let d = Cols::needs(Shown::DEFAULT);
+        assert_eq!(d, [Some(460.0), Some(532.0), Some(664.0), None, None, Some(732.0), Some(894.0)]);
+        let c = Cols::pick(900.0, Cols::NONE, Shown::DEFAULT);
+        assert!(c.num && c.set.has(Col::Genre) && !c.set.has(Col::AlbumArtist) && !c.set.has(Col::Track));
+        // Only Album chosen, Time hidden: Album shows once Title, star, number and Album fit.
+        let few = Shown::of(&[Col::Album]);
+        assert_eq!(Cols::needs(few)[2], Some(220.0 + 12.0 + STAR_W + 12.0 + 60.0 + 12.0 + 120.0));
+        let c = Cols::pick(700.0, Cols::NONE, few);
+        assert!(c.num && c.set.has(Col::Album) && !c.set.has(Col::Artist) && !c.set.has(Col::Time));
+        // A narrow window still drops the chosen ones in rank order.
+        let c = Cols::pick(470.0, Cols::NONE, Shown::DEFAULT);
+        assert!(c.set.has(Col::Artist) && !c.num && !c.set.has(Col::Album) && c.set.has(Col::Time));
+    }
+
+    #[test]
     fn hysteresis_stops_flicker() {
         // Widening to just under the threshold keeps it hidden; narrowing from above keeps it shown.
-        let need = NEEDS[5]; // genre
-        assert!(walk(800.0, need + 1.0).genre);
-        assert!(!walk(800.0, need - 1.0).genre);
-        assert!(walk(1200.0, need - HYSTERESIS + 1.0).genre);
-        assert!(!walk(1200.0, need - HYSTERESIS - 1.0).genre);
+        let need = Cols::needs(Shown::ALL)[6].unwrap(); // genre
+        let genre = |c: Cols| c.set.has(Col::Genre);
+        assert!(genre(walk(800.0, need + 1.0)));
+        assert!(!genre(walk(800.0, need - 1.0)));
+        assert!(genre(walk(1300.0, need - HYSTERESIS + 1.0)));
+        assert!(!genre(walk(1300.0, need - HYSTERESIS - 1.0)));
         // Wobbling inside the band changes nothing.
-        let mut c = walk(1200.0, need);
+        let mut c = walk(1300.0, need);
         let before = c;
         for w in [need - 5.0, need + 3.0, need - 12.0, need - 1.0] {
-            c = Cols::pick(w, c);
+            c = pick(w, c);
             assert_eq!(c, before);
         }
+    }
+
+    #[test]
+    fn columns_save_as_names_and_default_like_apple_music() {
+        // An older settings file (no `columns`): the defaults, Album Artist and Track in the menu only.
+        let v: TableView = serde_json::from_str(r#"{"songs_view": true}"#).unwrap();
+        assert_eq!(v.columns, Shown::DEFAULT);
+        assert!(!v.columns.has(Col::AlbumArtist) && !v.columns.has(Col::Track));
+        for c in [Col::Title, Col::Artist, Col::Album, Col::Genre, Col::Year, Col::Time] {
+            assert!(v.columns.has(c), "{c:?}");
+        }
+        let json = serde_json::to_value(TableView { columns: Shown::of(&[Col::AlbumArtist, Col::Time]), ..v }).unwrap();
+        assert_eq!(json["columns"], serde_json::json!(["Title", "AlbumArtist", "Time"]));
+        // Unknown names (a newer build's) are skipped; Title is always there.
+        let v: TableView = serde_json::from_str(r#"{"columns": ["Plays", "Album"]}"#).unwrap();
+        assert_eq!(v.columns, Shown::of(&[Col::Album]));
+        assert!(v.columns.has(Col::Title));
+    }
+
+    #[test]
+    fn hiding_the_sort_column_falls_back_to_the_default_sort() {
+        let mut t = TableState::default();
+        t.click(Which::Library, Some(Col::Genre));
+        t.click(Which::Playlist, Some(Col::Genre));
+        t.click(Which::Local, Some(Col::Year));
+        // Hiding Genre from the library's menu: both tables sorted by it go back; Local stays.
+        assert!(t.show(Which::Library, Col::Genre, false));
+        assert_eq!(t.lib_sort, Sort { col: Some(Col::Title), asc: true });
+        assert_eq!(t.pl_sort, Sort { col: None, asc: false });
+        assert_eq!(t.local_sort.col, Some(Col::Year));
+        // Hiding another column keeps the sort; showing never changes it.
+        assert!(!t.show(Which::Library, Col::Artist, false));
+        assert!(!t.show(Which::Library, Col::Genre, true));
+        assert_eq!(t.lib_sort.col, Some(Col::Title));
+        // Title can't be hidden.
+        assert!(!t.show(Which::Library, Col::Title, false));
+        assert!(t.shown.has(Col::Title));
+        // A saved sort on a hidden column (an edited file) is dropped at startup.
+        let mut u = TableState::default();
+        u.apply(TableView { library: Sort { col: Some(Col::Track), asc: true }, ..TableView::default() });
+        assert_eq!(u.lib_sort.col, Some(Col::Title));
+    }
+
+    #[test]
+    fn track_number_sorts_first_tracks_first() {
+        let songs = vec![
+            song("1", "B2", "B", None, "Bee", 2),
+            song("2", "A1", "A", None, "Ay", 1),
+            song("3", "A2", "A", None, "Ay", 2),
+            song("4", "B1", "B", None, "Bee", 1),
+        ];
+        let t = TableState { lib_sort: Sort { col: Some(Col::Track), asc: true }, shown: Shown::ALL, ..Default::default() };
+        assert_eq!(titles(&t, Which::Library, &songs), ["A1", "B1", "A2", "B2"]);
+    }
+
+    fn window(scene: &str, size: (f32, f32)) -> rune::Runtime<State> {
+        let mut s = State::offline();
+        (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
+        let mut rt = rune::Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        rt.frame(0.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt
+    }
+
+    fn settle(rt: &mut rune::Runtime<State>) {
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn read<T>(rt: &mut rune::Runtime<State>, f: impl FnOnce(&State) -> T) -> T {
+        let mut out = None;
+        rt.update(|s, _| out = Some(f(s)));
+        out.unwrap()
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str, secondary: bool) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
+        rt.pointer_move(x + 8.0, y + 8.0);
+        if secondary {
+            rt.secondary_down(x + 8.0, y + 8.0);
+            rt.secondary_up(x + 8.0, y + 8.0);
+        } else {
+            rt.pointer_down(x + 8.0, y + 8.0);
+            rt.pointer_up(x + 8.0, y + 8.0);
+        }
+        settle(rt);
+    }
+
+    /// The menu item labelled `label` (its key is `ctx-<index>`).
+    fn item_key(rt: &mut rune::Runtime<State>, label: &str) -> String {
+        let i = read(rt, |s| column_items(s, Which::Library).iter().position(|it| it.label() == label)).unwrap();
+        format!("ctx-{i}")
+    }
+
+    #[test]
+    fn right_click_on_the_headers_shows_and_hides_columns() {
+        let mut rt = window("library-songs", (1360.0, 860.0));
+        assert!(rt.find("h-album-artist").is_some(), "collapsed headers stay in the tree");
+        // A right-click on a header (even a sortable one) opens the column menu, not a sort.
+        click(&mut rt, "h-genre", true);
+        assert!(read(&mut rt, |s| s.ui.ctx.is_some()), "menu open");
+        assert_eq!(read(&mut rt, |s| s.ui.table.lib_sort.col), Some(Col::Title));
+        let k = item_key(&mut rt, "Album Artist");
+        click(&mut rt, &k, false);
+        assert!(read(&mut rt, |s| s.ui.ctx.is_none() && s.ui.table.shown.has(Col::AlbumArtist) && s.settings.table.columns.has(Col::AlbumArtist)));
+        // Title is greyed out: a click does nothing and the menu stays.
+        click(&mut rt, "h-artist", true);
+        let k = item_key(&mut rt, "Title");
+        click(&mut rt, &k, false);
+        assert!(read(&mut rt, |s| s.ui.ctx.is_some() && s.ui.table.shown.has(Col::Title)));
+        // Hiding the sort column: back to the default sort, and a message says so.
+        rt.update(|s, _| {
+            s.ui.ctx = None;
+            s.ui.table.click(Which::Library, Some(Col::Year));
+        });
+        settle(&mut rt);
+        click(&mut rt, "h-year", true);
+        let k = item_key(&mut rt, "Year");
+        click(&mut rt, &k, false);
+        let (sort, toast, saved) = read(&mut rt, |s| (s.ui.table.lib_sort, s.toast.clone(), s.settings.table.library));
+        assert_eq!(sort, Sort { col: Some(Col::Title), asc: true });
+        assert_eq!(saved, sort);
+        assert!(toast.is_some_and(|t| t.contains("Year is hidden") && t.contains("sorted by Title")));
     }
 }
