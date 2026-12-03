@@ -233,6 +233,14 @@ pub struct Extra {
     pub suffix: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rg: Option<[Option<f32>; 4]>,
+    /// The file's size in bytes (0: the server didn't say). Tells the file itself from a
+    /// conversion when the server answers a transcode with a whole file (`play::Remote::open`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub size: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Extra {
@@ -240,7 +248,7 @@ impl Extra {
         let r = &v["replayGain"];
         let f = |k: &str| r[k].as_f64().map(|x| x as f32);
         let rg = [f("trackGain"), f("trackPeak"), f("albumGain"), f("albumPeak")];
-        Self { suffix: text(&v["suffix"]), rg: rg.iter().any(Option::is_some).then_some(rg) }
+        Self { suffix: text(&v["suffix"]), rg: rg.iter().any(Option::is_some).then_some(rg), size: v["size"].as_u64().unwrap_or(0) }
     }
 
     pub fn replaygain(&self) -> crate::local::dsp::RgTags {

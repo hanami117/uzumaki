@@ -534,6 +534,12 @@ impl State {
                     p.resume();
                 }
             } else if let Some(song) = self.playback.song.clone().filter(|s| s.is_local()) {
+                // A Subsonic song stopped by the server (it was down, the stream broke) goes on
+                // where it stopped; one that ended plays again from the start.
+                let at = self.playback.position;
+                if song.is_subsonic() && self.playback.state == PlayState::Stopped && at >= 1.0 {
+                    return self.begin_current_at(song, at);
+                }
                 self.begin_current(song);
             }
         } else if let Some(b) = &self.bridge {

@@ -18,6 +18,7 @@
 
 pub mod chain;
 pub mod dsp;
+pub mod feed;
 pub mod favourites;
 pub mod lrclib;
 pub mod lyrics;

@@ -20,7 +20,8 @@ const PAGE: usize = 500;
 /// Stop paging after this many songs or albums (a runaway server).
 const MAX_ITEMS: usize = 400_000;
 /// Bump when the snapshot changes shape.
-const VERSION: u32 = 1;
+/// 2: `Extra::size` (a snapshot without it is read again from the server).
+const VERSION: u32 = 2;
 
 /// The server's library state: when it changes, the snapshot is read again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

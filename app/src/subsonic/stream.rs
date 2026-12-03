@@ -7,23 +7,37 @@
 //! wanted byte. Bodies without a length (transcodes) are read front to back only (`seekable`
 //! false); the player seeks those with a new stream at a time offset instead.
 //!
+//! A connection that drops (or ends before the length the server announced) is opened again
+//! from the byte where it stopped, `RETRIES` times with a growing pause, when the server takes
+//! ranges. Otherwise, or once those tries are spent, the stream fails for good: `Health::error`
+//! says why (the player then opens the song again at the time it had reached).
+//!
 //! Reads wait for the thread at most `STALL` without progress, then fail (the player then says
-//! it couldn't play, instead of hanging).
+//! it couldn't play, instead of hanging). Memory is bounded: at most `AHEAD + BEHIND` bytes per
+//! stream (12 MB), about a minute of a 16-bit FLAC ahead of the decoder and more for anything
+//! smaller. The decoder runs on its own thread (`local::feed`), never on the audio callback.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Read ahead of the decoder at most this much.
-const AHEAD: u64 = 32 << 20;
+const AHEAD: u64 = 8 << 20;
 /// Bytes kept behind the decoder for cheap backward seeks; trimmed down to `BEHIND_KEEP`.
-const BEHIND: u64 = 24 << 20;
-const BEHIND_KEEP: u64 = 8 << 20;
+const BEHIND: u64 = 4 << 20;
+const BEHIND_KEEP: u64 = 1 << 20;
 /// A seek up to this far past the downloaded end waits for the download instead of a new request.
 const JUMP: u64 = 512 << 10;
 const CHUNK: usize = 64 << 10;
 /// A read waits this long without any progress, then fails.
 const STALL: Duration = Duration::from_secs(25);
+/// A dropped connection is opened again from where it stopped this many times (ranges only).
+const RETRIES: u32 = 4;
+/// Pause before retry `n` (1-based): 0.5 s, 1 s, 2 s, 4 s.
+fn backoff(n: u32) -> Duration {
+    let unit = if cfg!(test) { 5 } else { 250 };
+    Duration::from_millis(unit << n.min(6))
+}
 
 /// A body opened at some byte.
 pub struct Opened {
@@ -34,6 +48,8 @@ pub struct Opened {
     pub total: Option<u64>,
     /// The server takes byte ranges (206, or `Accept-Ranges: bytes`).
     pub ranges: bool,
+    /// The body's `Content-Type`, lower case ("audio/mpeg").
+    pub content_type: Option<String>,
 }
 
 /// Where bodies come from (HTTP in the app, memory in tests).
@@ -56,6 +72,8 @@ struct Buf {
     closed: bool,
     /// Bytes ever received (progress, for the stall check).
     received: u64,
+    /// The download gave up for good (no more retries): why. Kept across seeks.
+    failed: Option<String>,
 }
 
 struct Shared {
@@ -76,6 +94,25 @@ pub struct HttpStream {
     pos: u64,
     total: Option<u64>,
     seekable: bool,
+    content_type: Option<String>,
+}
+
+/// A look at a stream from outside (the decoder owns the stream itself).
+#[derive(Clone)]
+pub struct Health(Arc<Shared>);
+
+impl Health {
+    /// Why the stream failed for good, if it did.
+    pub fn error(&self) -> Option<String> {
+        self.0.lock().failed.clone()
+    }
+
+    /// Stops the stream: a read waiting for data returns at once, the download stops.
+    pub fn cancel(&self) {
+        let mut b = self.0.lock();
+        b.closed = true;
+        self.0.cv.notify_all();
+    }
 }
 
 impl HttpStream {
@@ -84,14 +121,24 @@ impl HttpStream {
         let first = src.open(0)?;
         let total = first.total;
         let seekable = total.is_some() && first.ranges;
+        let content_type = first.content_type.clone();
         let sh = Arc::new(Shared {
-            buf: Mutex::new(Buf { generation: 0, start: 0, data: Vec::new(), done: false, err: None, read_at: 0, closed: false, received: 0 }),
+            buf: Mutex::new(Buf { generation: 0, start: 0, data: Vec::new(), done: false, err: None, read_at: 0, closed: false, received: 0, failed: None }),
             cv: Condvar::new(),
             src,
         });
         let s2 = sh.clone();
         spawn(move || download(&s2, 0, first, 0));
-        Ok(Self { sh, pos: 0, total, seekable })
+        Ok(Self { sh, pos: 0, total, seekable, content_type })
+    }
+
+    pub fn health(&self) -> Health {
+        Health(self.sh.clone())
+    }
+
+    /// The first answer's `Content-Type`, lower case.
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
     }
 
     pub fn len(&self) -> Option<u64> {
@@ -109,20 +156,12 @@ impl HttpStream {
         b.data = Vec::new();
         b.done = false;
         b.err = None;
+        b.failed = None;
         let generation = b.generation;
         let sh = self.sh.clone();
-        spawn(move || {
-            match sh.src.open(pos) {
-                Ok(o) => download(&sh, generation, o, pos),
-                Err(e) => {
-                    let mut b = sh.lock();
-                    if b.generation == generation {
-                        b.err = Some(e);
-                        b.done = true;
-                    }
-                    sh.cv.notify_all();
-                }
-            }
+        spawn(move || match sh.src.open(pos) {
+            Ok(o) => download(&sh, generation, o, pos),
+            Err(e) => fail(&sh, generation, e),
         });
     }
 }
@@ -131,10 +170,23 @@ fn spawn(f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name("subsonic-stream".into()).spawn(f);
 }
 
-/// The download thread of one request: reads `o` into the window while it is current.
+/// The download of one request has ended for good: the reader gets `e` at the end of the data.
+fn fail(sh: &Shared, generation: u64, e: String) {
+    let mut b = sh.lock();
+    if b.generation == generation {
+        b.err = Some(e.clone());
+        b.failed = Some(e);
+        b.done = true;
+    }
+    sh.cv.notify_all();
+}
+
+/// The download thread of one request: reads `o` into the window while it is current. A
+/// connection that breaks is opened again from where it stopped (see the module docs).
 fn download(sh: &Shared, generation: u64, mut o: Opened, want: u64) {
     let mut skip = want.saturating_sub(o.start);
     let mut chunk = vec![0u8; CHUNK];
+    let mut tries = 0u32;
     loop {
         {
             let mut b = sh.lock();
@@ -149,44 +201,85 @@ fn download(sh: &Shared, generation: u64, mut o: Opened, want: u64) {
                 b = sh.cv.wait_timeout(b, Duration::from_millis(500)).unwrap_or_else(PoisonError::into_inner).0;
             }
         }
-        let n = match o.reader.read(&mut chunk) {
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
+        let broke = match o.reader.read(&mut chunk) {
+            Ok(0) => {
+                // The end, unless the server had announced more.
+                let b = sh.lock();
+                let end = b.start + b.data.len() as u64;
+                match o.total {
+                    Some(t) if end < t => Some(format!("the connection closed at byte {end} of {t}")),
+                    _ => None,
+                }
+            }
+            Ok(n) => {
                 let mut b = sh.lock();
-                if b.generation == generation {
-                    b.err = Some(e.to_string());
-                    b.done = true;
+                if b.closed || b.generation != generation {
+                    return;
+                }
+                let mut part = &chunk[..n];
+                if skip > 0 {
+                    let k = skip.min(n as u64) as usize;
+                    skip -= k as u64;
+                    part = &part[k..];
+                }
+                b.data.extend_from_slice(part);
+                b.received += part.len() as u64;
+                // Keep a little behind the reader for small backward seeks, not the whole song.
+                let behind = b.read_at.saturating_sub(b.start);
+                if behind > BEHIND {
+                    let drop = (behind - BEHIND_KEEP) as usize;
+                    b.data.drain(..drop);
+                    b.start += drop as u64;
+                }
+                if !part.is_empty() {
+                    tries = 0;
                 }
                 sh.cv.notify_all();
-                return;
+                continue;
             }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => Some(super::client::short_io(&e.to_string())),
         };
-        let mut b = sh.lock();
-        if b.closed || b.generation != generation {
-            return;
-        }
-        if n == 0 {
-            b.done = true;
+        let Some(why) = broke else {
+            let mut b = sh.lock();
+            if b.generation == generation {
+                b.done = true;
+            }
             sh.cv.notify_all();
             return;
+        };
+        // Broken: open it again from where it stopped, when the server can.
+        if !o.ranges || o.total.is_none() || tries >= RETRIES {
+            return fail(sh, generation, why);
         }
-        let mut part = &chunk[..n];
-        if skip > 0 {
-            let k = skip.min(n as u64) as usize;
-            skip -= k as u64;
-            part = &part[k..];
+        tries += 1;
+        let deadline = Instant::now() + backoff(tries);
+        loop {
+            let b = sh.lock();
+            if b.closed || b.generation != generation {
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            drop(sh.cv.wait_timeout(b, left).unwrap_or_else(PoisonError::into_inner));
         }
-        b.data.extend_from_slice(part);
-        b.received += part.len() as u64;
-        // Keep a little behind the reader for small backward seeks, not the whole song.
-        let behind = b.read_at.saturating_sub(b.start);
-        if behind > BEHIND {
-            let drop = (behind - BEHIND_KEEP) as usize;
-            b.data.drain(..drop);
-            b.start += drop as u64;
+        // The next byte the window needs is its end; whatever the new answer sends before that
+        // (all of it when the server ignored the range) is skipped.
+        let from = {
+            let b = sh.lock();
+            b.start + b.data.len() as u64
+        };
+        match sh.src.open(from) {
+            Ok(again) if again.start <= from => {
+                skip = from - again.start;
+                o = again;
+            }
+            Ok(_) => return fail(sh, generation, "the server sent the wrong part of the song".into()),
+            Err(e) if tries >= RETRIES => return fail(sh, generation, e),
+            Err(_) => {}
         }
-        sh.cv.notify_all();
     }
 }
 
@@ -204,6 +297,10 @@ impl Read for HttpStream {
         let mut waited_from = Instant::now();
         let mut progress = b.received;
         loop {
+            if b.closed {
+                // Not `Interrupted`: `read_exact` would try again for ever.
+                return Err(io::Error::other("stream closed"));
+            }
             let end = b.start + b.data.len() as u64;
             if self.pos >= b.start && self.pos < end {
                 let at = (self.pos - b.start) as usize;
@@ -229,7 +326,9 @@ impl Read for HttpStream {
                 waited_from = Instant::now();
             }
             if waited_from.elapsed() >= STALL {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "the server stopped sending"));
+                let why = super::Error::Network("the server stopped sending".into()).to_string();
+                b.failed = Some(why.clone());
+                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
             }
             b = sh.cv.wait_timeout(b, Duration::from_millis(250)).unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -283,9 +382,15 @@ pub fn parse_content_range(v: &str) -> Option<(u64, Option<u64>)> {
     Some((start, total.trim().parse().ok()))
 }
 
+/// A transport error (no answer) in the words of `client::Error::Network`, so the player and the
+/// app know the server, not the song, is the problem.
+fn network(e: &str) -> String {
+    super::Error::Network(super::client::short_io(e)).to_string()
+}
+
 impl Source for HttpSource {
     fn open(&self, from: u64) -> Result<Opened, String> {
-        let resp = self.agent.get(&self.url).header("Range", format!("bytes={from}-")).call().map_err(|e| e.to_string())?;
+        let resp = self.agent.get(&self.url).header("Range", format!("bytes={from}-")).call().map_err(|e| network(&e.to_string()))?;
         let status = resp.status().as_u16();
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
@@ -293,6 +398,9 @@ impl Source for HttpSource {
         if content_type.contains("json") || content_type.contains("xml") || status >= 400 {
             let body = resp.into_body().with_config().limit(1 << 20).read_to_vec().unwrap_or_default();
             return Err(match super::client::parse_response(status, &body) {
+                // A proxy in front of a server that is down, restarting or overloaded.
+                Err(super::Error::Protocol(_)) if matches!(status, 502..=504) => network(&format!("HTTP {status}")),
+                Err(super::Error::Protocol(_)) if status == 404 => "Not found on the server (HTTP 404)".into(),
                 Err(e) => e.to_string(),
                 Ok(_) => format!("the server sent {content_type} instead of audio"),
             });
@@ -305,7 +413,8 @@ impl Source for HttpSource {
             let accepts = header("accept-ranges").is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
             (0, length, accepts)
         };
-        Ok(Opened { reader: Box::new(resp.into_body().into_reader()), start, total, ranges })
+        let content_type = (!content_type.is_empty()).then_some(content_type);
+        Ok(Opened { reader: Box::new(resp.into_body().into_reader()), start, total, ranges, content_type })
     }
 }
 
@@ -332,6 +441,7 @@ pub(crate) mod tests {
                 start,
                 total: self.sized.then_some(self.data.len() as u64),
                 ranges: self.ranges,
+                content_type: None,
             })
         }
     }

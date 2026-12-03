@@ -211,7 +211,7 @@ impl Client {
 }
 
 /// Short wording for transport errors (ureq's are long and technical).
-fn short_io(e: &str) -> String {
+pub(crate) fn short_io(e: &str) -> String {
     let l = e.to_ascii_lowercase();
     if l.contains("timed out") || l.contains("timeout") {
         "timed out".into()

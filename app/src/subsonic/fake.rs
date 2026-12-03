@@ -1,6 +1,14 @@
 //! A tiny fake Subsonic server for tests: HTTP/1.1 on 127.0.0.1 (never the network), canned
 //! JSON answers, and `stream` serving a WAV with byte ranges. Checks the token like a real
 //! server (password "sesame").
+//!
+//! `stream` behaves like Navidrome: `format=raw` (or none, or the file's own `wav`) is the file
+//! with ranges (206, a length); any other format is a "transcode": 200, no length, no ranges
+//! (`Accept-Ranges: none`), closed at the end, starting at `timeOffset` seconds. The song `s404`
+//! is missing (Subsonic error 70). Switches on `Fake` make it misbehave: `drops` connections cut
+//! after `cut_after` bytes, `delay_ms` before the first byte, `down` (every connection closed),
+//! and act like Navidrome's other answers to a transcode: `passthrough` (the file itself,
+//! `timeOffset` ignored) or `kept` (a conversion from the offset, with a length and ranges).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,6 +25,27 @@ pub struct Fake {
     /// Requests seen, as "endpoint" or "stream bytes=N-".
     pub log: Arc<Mutex<Vec<String>>>,
     pub streams: Arc<AtomicUsize>,
+    pub faults: Arc<Faults>,
+}
+
+/// See the module docs.
+#[derive(Default)]
+pub struct Faults {
+    /// The next this many stream answers are cut after `cut_after` body bytes.
+    pub drops: AtomicUsize,
+    pub cut_after: AtomicUsize,
+    pub delay_ms: AtomicUsize,
+    pub down: std::sync::atomic::AtomicBool,
+    pub passthrough: std::sync::atomic::AtomicBool,
+    pub kept: std::sync::atomic::AtomicBool,
+}
+
+/// A WAV header for `bytes` of 8 kHz mono 16-bit data.
+fn wav_header(bytes: u32) -> Vec<u8> {
+    let mut v = wav(0);
+    v[4..8].copy_from_slice(&(36 + bytes).to_le_bytes());
+    v[40..44].copy_from_slice(&bytes.to_le_bytes());
+    v
 }
 
 fn ok(extra: Value) -> Value {
@@ -114,9 +143,12 @@ fn authed(q: &HashMap<String, String>) -> bool {
     }
 }
 
-fn serve(mut c: TcpStream, audio: &[u8], log: &Mutex<Vec<String>>, streams: &AtomicUsize) {
+fn serve(mut c: TcpStream, audio: &[u8], log: &Mutex<Vec<String>>, streams: &AtomicUsize, faults: &Faults) {
     let mut r = BufReader::new(c.try_clone().expect("clone"));
     loop {
+        if faults.down.load(Ordering::SeqCst) {
+            return;
+        }
         let mut line = String::new();
         if r.read_line(&mut line).unwrap_or(0) == 0 {
             return;
@@ -140,12 +172,56 @@ fn serve(mut c: TcpStream, audio: &[u8], log: &Mutex<Vec<String>>, streams: &Ato
         let res = if !authed(&q) {
             log.lock().unwrap().push(format!("{endpoint} refused"));
             write(&mut c, "200 OK", "Content-Type: application/json\r\n", failed(40, "Wrong username or password").to_string().as_bytes())
+        } else if (endpoint == "stream" || endpoint == "download") && q.get("id").is_some_and(|id| id == "s404") {
+            log.lock().unwrap().push(format!("{endpoint} missing"));
+            write(&mut c, "200 OK", "Content-Type: application/json\r\n", failed(70, "Song not found").to_string().as_bytes())
         } else if endpoint == "stream" || endpoint == "download" {
             streams.fetch_add(1, Ordering::SeqCst);
+            let format = q.get("format").map_or("", |s| s.as_str()).to_string();
+            let offset: u32 = q.get("timeOffset").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let transcode = !matches!(format.as_str(), "" | "raw" | "wav") && endpoint == "stream" && !faults.passthrough.load(Ordering::SeqCst);
+            let delay = faults.delay_ms.load(Ordering::SeqCst);
+            if delay > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay as u64));
+            }
+            let left = faults.drops.load(Ordering::SeqCst);
+            let cut = left > 0 && faults.drops.compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+            let limit = if cut { faults.cut_after.load(Ordering::SeqCst) } else { usize::MAX };
+            if transcode && faults.kept.load(Ordering::SeqCst) {
+                log.lock().unwrap().push(format!("{endpoint} kept format={format} timeOffset={offset}"));
+                let data = &audio[44..];
+                let skip = (offset as usize * 16000).min(data.len());
+                let mut kept = wav_header((data.len() - skip) as u32);
+                kept.extend_from_slice(&data[skip..]);
+                let from = range.unwrap_or(0).min(kept.len() as u64);
+                let cr = format!("Content-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{}\r\n", kept.len() - 1, kept.len());
+                let res = write(&mut c, if range.is_some() { "206 Partial Content" } else { "200 OK" }, &cr, &kept[from as usize..]);
+                if res.is_err() {
+                    return;
+                }
+                continue;
+            }
+            if transcode {
+                log.lock().unwrap().push(format!("{endpoint} transcode format={format} timeOffset={offset}"));
+                // From `offset` seconds: a new header, the rest of the samples, no length.
+                let data = &audio[44..];
+                let skip = (offset as usize * 16000).min(data.len());
+                let mut body = wav_header((data.len() - skip) as u32);
+                body.extend_from_slice(&data[skip..]);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n";
+                let _ = c.write_all(head.as_bytes()).and_then(|_| c.write_all(&body[..body.len().min(limit)]));
+                return;
+            }
             let from = range.unwrap_or(0).min(audio.len() as u64);
-            log.lock().unwrap().push(format!("{endpoint} bytes={from}- format={}", q.get("format").map_or("", |s| s.as_str())));
+            log.lock().unwrap().push(format!("{endpoint} bytes={from}- format={format}"));
             let body = &audio[from as usize..];
             let cr = format!("Content-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{}\r\n", audio.len().saturating_sub(1), audio.len());
+            if cut {
+                // The whole length announced, part of it sent, then the connection is gone.
+                let head = format!("HTTP/1.1 206 Partial Content\r\n{cr}Content-Length: {}\r\n\r\n", body.len());
+                let _ = c.write_all(head.as_bytes()).and_then(|_| c.write_all(&body[..body.len().min(limit)]));
+                return;
+            }
             write(&mut c, if range.is_some() { "206 Partial Content" } else { "200 OK" }, &cr, body)
         } else {
             log.lock().unwrap().push(endpoint.clone());
@@ -163,15 +239,16 @@ pub fn start() -> Fake {
     let url = format!("http://{}", l.local_addr().expect("addr"));
     let log = Arc::new(Mutex::new(Vec::new()));
     let streams = Arc::new(AtomicUsize::new(0));
-    let (l2, s2) = (log.clone(), streams.clone());
+    let faults = Arc::new(Faults::default());
+    let (l2, s2, f2) = (log.clone(), streams.clone(), faults.clone());
     let audio = Arc::new(wav(20));
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
-            let (log, streams, audio) = (l2.clone(), s2.clone(), audio.clone());
-            std::thread::spawn(move || serve(c, &audio, &log, &streams));
+            let (log, streams, audio, faults) = (l2.clone(), s2.clone(), audio.clone(), f2.clone());
+            std::thread::spawn(move || serve(c, &audio, &log, &streams, &faults));
         }
     });
-    Fake { url, log, streams }
+    Fake { url, log, streams, faults }
 }
 
 #[cfg(test)]
@@ -259,7 +336,7 @@ mod tests {
         let r = super::super::play::Remote {
             client: std::sync::Arc::new(client(&f, PASSWORD)),
             id: "s1".into(),
-            extra: Some(super::super::Extra { suffix: "wav".into(), rg: None }),
+            extra: Some(super::super::Extra { suffix: "wav".into(), rg: None, size: 0 }),
             quality: super::super::Quality::Original,
             time_offset: true,
         };
@@ -267,10 +344,80 @@ mod tests {
         assert!(!o.transcoded && o.hint.as_deref() == Some("wav"));
         let bad = super::super::play::Remote { client: std::sync::Arc::new(client(&f, "nope")), ..r.clone() };
         assert_eq!(bad.open(0.0, false).err().unwrap(), "Wrong username or password");
-        let high = super::super::play::Remote { quality: super::super::Quality::High, ..r };
-        let o = high.open(30.0, false).unwrap();
-        assert!(o.transcoded && o.starts_at == 30.0);
+        let high = super::super::play::Remote { quality: super::super::Quality::High, ..r.clone() };
+        let o = high.open(12.0, false).unwrap();
+        assert!(o.transcoded && o.starts_at == 12.0 && !o.stream.seekable());
+        assert_eq!(o.hint.as_deref(), Some("mp3"), "from the Content-Type");
         let log = f.log.lock().unwrap().clone();
-        assert!(log.iter().any(|e| e.ends_with("format=mp3")), "{log:?}");
+        assert!(log.iter().any(|e| e == "stream transcode format=mp3 timeOffset=12"), "{log:?}");
+        // The server sends the file itself for the transcode (already small enough): played as
+        // an original, from 0, whatever `timeOffset` said; told by its size.
+        let sized = super::super::play::Remote {
+            extra: Some(super::super::Extra { suffix: "wav".into(), rg: None, size: wav(20).len() as u64 }),
+            ..high.clone()
+        };
+        f.faults.passthrough.store(true, Ordering::SeqCst);
+        let o = sized.open(12.0, false).unwrap();
+        assert!(!o.transcoded && o.starts_at == 0.0, "the file, from 0");
+        f.faults.passthrough.store(false, Ordering::SeqCst);
+        // A conversion the server kept from an earlier play: a length and ranges, but it starts
+        // at the offset, so it is opened again to seek.
+        f.faults.kept.store(true, Ordering::SeqCst);
+        let o = sized.open(12.0, false).unwrap();
+        assert!(o.stream.seekable() && o.transcoded && o.starts_at == 12.0);
+        // …and a whole one kept from 0 seeks by bytes.
+        let o = sized.open(0.0, false).unwrap();
+        assert!(!o.transcoded && o.starts_at == 0.0);
+        f.faults.kept.store(false, Ordering::SeqCst);
+        // A song gone from the server.
+        let gone = super::super::play::Remote { id: "s404".into(), ..r };
+        assert_eq!(gone.open(0.0, false).err().unwrap(), "Not found on the server: Song not found");
+    }
+
+    #[test]
+    fn a_cut_connection_is_opened_again_from_where_it_stopped() {
+        use std::io::Read;
+        let f = start();
+        let c = client(&f, PASSWORD);
+        f.faults.cut_after.store(100_000, Ordering::SeqCst);
+        f.faults.drops.store(2, Ordering::SeqCst);
+        let url = c.url("stream", &[("id", "s1".into()), ("format", "raw".into())]);
+        let mut s = HttpStream::open(std::sync::Arc::new(HttpSource { agent: c.stream_agent().clone(), url })).unwrap();
+        let health = s.health();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).unwrap();
+        assert_eq!(all, wav(20), "every byte, in order, across the cuts");
+        assert!(health.error().is_none());
+        let log = f.log.lock().unwrap().clone();
+        assert!(log.iter().any(|e| e == "stream bytes=100000- format=raw"), "{log:?}");
+        assert!(log.iter().any(|e| e == "stream bytes=200000- format=raw"), "{log:?}");
+    }
+
+    #[test]
+    fn a_cut_transcode_fails_with_the_reason() {
+        use std::io::Read;
+        let f = start();
+        let c = client(&f, PASSWORD);
+        f.faults.cut_after.store(50_000, Ordering::SeqCst);
+        f.faults.drops.store(1, Ordering::SeqCst);
+        let url = c.url("stream", &[("id", "s1".into()), ("format", "mp3".into())]);
+        let mut s = HttpStream::open(std::sync::Arc::new(HttpSource { agent: c.stream_agent().clone(), url })).unwrap();
+        let health = s.health();
+        let mut all = Vec::new();
+        // A body closed without a length can't be told from its end by the stream itself; the
+        // player sees a song shorter than it is. A reset connection is an error, though.
+        let _ = s.read_to_end(&mut all);
+        assert_eq!(all.len(), 50_000);
+        assert!(health.error().is_none() || health.error().unwrap().starts_with("Couldn't reach the server"));
+    }
+
+    #[test]
+    fn a_server_that_is_down_fails_the_stream_as_a_server_problem() {
+        let f = start();
+        let c = client(&f, PASSWORD);
+        f.faults.down.store(true, Ordering::SeqCst);
+        let url = c.url("stream", &[("id", "s1".into()), ("format", "raw".into())]);
+        let e = HttpStream::open(std::sync::Arc::new(HttpSource { agent: c.stream_agent().clone(), url })).err().unwrap();
+        assert!(super::super::play::server_wide(&e), "{e}");
     }
 }

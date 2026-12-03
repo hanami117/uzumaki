@@ -83,6 +83,10 @@ pub struct Track {
     num: u64,
     den: u64,
     gain: f32,
+    /// A stream's silent frames (played while it waited for the network, `feed::Feed`), and
+    /// their count when `base` was set: they aren't song time.
+    gaps: Option<Arc<AtomicU64>>,
+    gap_base: u64,
 }
 
 impl Track {
@@ -93,7 +97,18 @@ impl Track {
         let total = inner.total_duration().map(|d| (d.as_secs_f64() * f64::from(rate)).round() as u64);
         let frames = (start.max(0.0) * f64::from(rate)).round() as u64;
         let ctl = Arc::new(TrackCtl { gain: AtomicU32::new(gain.to_bits()), frames: AtomicU64::new(frames), done: AtomicBool::new(false), rate, total });
-        (Self { inner, ctl: ctl.clone(), channels, pos: 0, out: 0, base: frames, num: 1, den: 1, gain }, ctl)
+        (Self { inner, ctl: ctl.clone(), channels, pos: 0, out: 0, base: frames, num: 1, den: 1, gain, gaps: None, gap_base: 0 }, ctl)
+    }
+
+    /// The clock leaves out the frames `gaps` counts (see the field).
+    pub fn with_gaps(mut self, gaps: Arc<AtomicU64>) -> Self {
+        self.gap_base = gaps.load(Ordering::Relaxed);
+        self.gaps = Some(gaps);
+        self
+    }
+
+    fn gap_frames(&self) -> u64 {
+        self.gaps.as_ref().map_or(0, |g| g.load(Ordering::Relaxed).saturating_sub(self.gap_base))
     }
 
     /// The same track in another format (crossfading into a deck of another format).
@@ -102,14 +117,15 @@ impl Track {
             return self;
         }
         let file = self.file_frames();
-        let Track { inner, ctl, gain, .. } = self;
+        let gap_base = self.gaps.as_ref().map_or(0, |g| g.load(Ordering::Relaxed));
+        let Track { inner, ctl, gain, gaps, .. } = self;
         let inner: BoxSource = Box::new(UniformSourceIterator::new(inner, channels, rate));
         let num = u64::from(ctl.rate);
-        Self { inner, ctl, channels: channels.max(1), pos: 0, out: 0, base: file, num, den: u64::from(rate.max(1)), gain }
+        Self { inner, ctl, channels: channels.max(1), pos: 0, out: 0, base: file, num, den: u64::from(rate.max(1)), gain, gaps, gap_base }
     }
 
     fn file_frames(&self) -> u64 {
-        self.base + self.out * self.num / self.den
+        (self.base + self.out * self.num / self.den).saturating_sub(self.gap_frames()).max(self.base)
     }
 
     /// Frames left, in the output's rate.
@@ -161,6 +177,7 @@ impl Source for Track {
         self.inner.try_seek(pos)?;
         self.pos = 0;
         self.out = 0;
+        self.gap_base = self.gaps.as_ref().map_or(0, |g| g.load(Ordering::Relaxed));
         self.base = (pos.as_secs_f64() * f64::from(self.ctl.rate)).round() as u64;
         self.ctl.frames.store(self.base, Ordering::Relaxed);
         self.ctl.done.store(false, Ordering::Release);

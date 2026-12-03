@@ -157,6 +157,13 @@ impl State {
         if song.local_path().is_some_and(|p| !p.exists()) {
             self.mark_unavailable(&song);
         }
+        // The Subsonic server is down or refuses the account: every next song would fail the
+        // same way, so stop here and say why (Play tries again). A missing song is skipped.
+        if song.is_subsonic() && crate::subsonic::play::server_wide(&error) {
+            self.toast = Some(error);
+            self.skipped_in_row = 0;
+            return;
+        }
         self.skipped_in_row += 1;
         let next = if self.skipped_in_row < MAX_SKIPS { self.queue.advance(self.playback.repeat) } else { None };
         match next {

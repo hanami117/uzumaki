@@ -3374,6 +3374,36 @@ fn review_edges_a_vanished_local_file_mid_queue_skips_to_the_next_song() {
     assert_eq!(local_sent(&s), ["play x", "play gone", "play z"], "the queue stopped at the missing file");
 }
 
+fn sub(name: &str) -> Song {
+    Song { id: format!("subsonic:{name}"), title: name.into(), ..song(name) }
+}
+
+/// A Subsonic song gone from the server is skipped like a missing file; the server down (or the
+/// account refused) stops the queue with the message instead of failing through every song.
+#[test]
+fn a_subsonic_song_missing_is_skipped_but_a_server_down_stops() {
+    let mut s = State::offline();
+    s.play_list(&[sub("a"), sub("b"), sub("c"), sub("d")], 0, "S");
+    from_local(&mut s, Event::Error("Couldn't play “a”: Not found on the server: Song not found".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"]);
+    assert!(s.toast.as_deref().is_some_and(|t| t.ends_with("Skipped.")), "{:?}", s.toast);
+    from_local(&mut s, Event::Error("Couldn't play “b”: Couldn't reach the server (connection refused)".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"], "no skip through the queue");
+    assert_eq!(s.toast.as_deref(), Some("Couldn't play “b”: Couldn't reach the server (connection refused)"));
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "b");
+    assert_eq!(s.playback.state, PlayState::Stopped);
+    // Play goes on where it stopped.
+    from_local(&mut s, Event::PlayState(PlayState::Playing));
+    from_local(&mut s, Event::Time { current: 42.0, duration: 200.0 });
+    from_local(&mut s, Event::Error("Lost the stream of “b”: Couldn't reach the server (timed out)".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"]);
+    s.play();
+    assert_eq!(local_sent(&s), ["play a", "play b", "play b at 42"]);
+}
+
 /// A mixed playlist row already known missing (greyed stand-in, `playable: false`) sits between
 /// two local files. Playing from the first, the app's own advance (after a local file) must pass
 /// over it like Apple's greyed songs, not hand it to the player.
