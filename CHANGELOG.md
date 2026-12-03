@@ -6,6 +6,19 @@ takes each release's notes from its section here.
 ## [Unreleased]
 
 ### Added
+- **Subsonic servers** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third source,
+  beside Apple Music and your own files, in either mode. Settings → Subsonic: the server's address, your user name
+  and password, or an OpenSubsonic API key; "Test connection" says what answered (or what went wrong). The password
+  or key is kept in the system keychain (Keychain on macOS, the Secret Service on Linux, Credential Manager on
+  Windows), never in Uzumaki's settings, and only a salted token goes over the network. The sidebar's **Subsonic**
+  page has the server's Albums, Artists, Songs and Playlists (albums and playlists open on the album page; artists
+  show their albums and songs), songs from the server carry a small server mark, and Search has a Subsonic tab. The
+  library is kept on disk, so it opens at once and browses offline; it is read again only when the server's library
+  changed. Songs stream as they play (no download first) into Uzumaki's own player, so they go in the same queue as
+  everything else, with shuffle, repeat, media keys, Now Playing, Discord, AirPlay, Chromecast, the equalizer and
+  crossfade. **Streaming quality:** Original (the file as it is; formats Uzumaki can't decode, such as Opus, are
+  converted to MP3 by the server), High (MP3 320 kbps) or Data saver (MP3 128 kbps). The star sets the server's star,
+  and plays are reported to the server ("scrobbled"), which you can turn off.
 - **Sort songs by Album Artist.** The songs tables (Library → Songs, playlists as Songs, Local Files, a local
   artist's or folder's songs) have an **Album Artist** column: click its header to sort by it, again to reverse.
   Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists

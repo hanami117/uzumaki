@@ -1,0 +1,25 @@
+# A local Navidrome for developing and testing Uzumaki's Subsonic source (see README.md here). Listens on
+# 127.0.0.1 only. The folder in UZUMAKI_SUBSONIC_DEV holds music/ (make-library.sh) and data/ (Navidrome's
+# database, made on the first start, which also makes the admin user "admin" with the throwaway password in
+# ND_DEVAUTOCREATEADMINPASSWORD):
+#   UZUMAKI_SUBSONIC_DEV=~/uzumaki-subsonic-dev ND_DEVAUTOCREATEADMINPASSWORD=... docker compose up -d
+name: uzumaki-subsonic-dev
+services:
+  navidrome:
+    image: deluan/navidrome:0.65.0
+    container_name: uzumaki-subsonic-dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4633:4533"
+    environment:
+      ND_SCANNER_SCHEDULE: "@every 1m"
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      # No artist pictures or bios from the internet: the test library is made up.
+      ND_AGENTS: ""
+      ND_LASTFM_ENABLED: "false"
+      ND_DEEZER_ENABLED: "false"
+      ND_LISTENBRAINZ_ENABLED: "false"
+      ND_DEVAUTOCREATEADMINPASSWORD: ${ND_DEVAUTOCREATEADMINPASSWORD:-}
+    volumes:
+      - ${UZUMAKI_SUBSONIC_DEV:?set it to the dev folder}/data:/data
+      - ${UZUMAKI_SUBSONIC_DEV}/music:/music:ro
