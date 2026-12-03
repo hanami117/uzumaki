@@ -137,7 +137,7 @@ impl State {
     fn lrclib_done(&mut self, note: String) {
         self.lrclib_batch = BatchView { running: None, note: Some(note), cancel: None };
         // The playing song may have just got lyrics.
-        if let Some(song) = self.playback.song.clone().filter(|s| s.is_local())
+        if let Some(song) = self.playback.song.clone().filter(|s| s.is_file())
             && matches!(self.lyrics_of(&song), Some(Load::Ready(None)))
         {
             self.want_lyrics(&song);

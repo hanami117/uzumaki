@@ -80,9 +80,9 @@ impl Event {
             // Whole seconds.
             ("UZUMAKI_DURATION", song.map(|s| format!("{}", s.duration.round() as u64)).unwrap_or_default()),
             ("UZUMAKI_ID", text(|s| s.id.clone())),
-            ("UZUMAKI_LOCAL", song.map(|s| if s.is_local() { "1" } else { "0" }.to_string()).unwrap_or_default()),
+            ("UZUMAKI_LOCAL", song.map(|s| if s.is_file() { "1" } else { "0" }.to_string()).unwrap_or_default()),
             ("UZUMAKI_FILE", text(|s| s.local_path().map(|p| p.display().to_string()).unwrap_or_default())),
-            ("UZUMAKI_SOURCE", song.map(|s| if s.is_local() { "local" } else { "apple" }.to_string()).unwrap_or_default()),
+            ("UZUMAKI_SOURCE", song.map(|s| s.source().to_string()).unwrap_or_default()),
             ("UZUMAKI_PREV_ID", prev_id.to_string()),
         ];
         Self { vars, cover: song.and_then(|s| s.artwork.clone()) }

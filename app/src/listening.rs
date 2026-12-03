@@ -65,7 +65,7 @@ fn record_of(song: &Song) -> Record {
         t: 0,
         s: 0.0,
         p: 0,
-        src: if song.is_local() { "local" } else { "apple" }.into(),
+        src: song.source().into(),
         id: song.id.clone(),
         cid: song.catalog_id.clone().filter(|c| *c != song.id),
         ti: song.title.clone(),

@@ -147,6 +147,11 @@ impl State {
     /// The song starts or shows: asks for its lyrics unless they are known, on their way, or a
     /// "none" still fresh. A failed song is asked again at once.
     pub(super) fn want_lyrics(&mut self, song: &Song) {
+        if song.is_subsonic() {
+            // The server's lyrics (getLyricsBySongId) come later; none for now.
+            self.lyrics.entry(song.id.clone()).or_insert(Load::Ready(None));
+            return;
+        }
         if song.is_local() {
             return self.read_local_lyrics(song);
         }

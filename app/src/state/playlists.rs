@@ -49,7 +49,7 @@ impl State {
         }
         let body = new_playlist_body(&name, description, songs);
         let apple: Vec<Song> = songs.iter().filter(|s| s.playable && !s.is_local()).cloned().collect();
-        self.new_playlist_locals = songs.iter().filter(|s| s.is_local()).cloned().collect();
+        self.new_playlist_locals = songs.iter().filter(|s| s.is_file()).cloned().collect();
         #[cfg(test)]
         self.sent.borrow_mut().push(format!("POST /v1/me/library/playlists {body}"));
         let Some(b) = &self.bridge else { return };

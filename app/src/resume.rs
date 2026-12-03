@@ -102,7 +102,15 @@ impl Snapshot {
         if self.version != VERSION {
             return None;
         }
-        let keep = |s: &Song| s.playable && if s.is_local() { s.local_path().is_some_and(&exists) } else { !local_only };
+        let keep = |s: &Song| {
+            s.playable
+                && if s.is_file() {
+                    s.local_path().is_some_and(&exists)
+                } else {
+                    // Subsonic songs stay (the server may be back); Apple songs need Apple Music.
+                    s.is_subsonic() || !local_only
+                }
+        };
         let song_ok = keep(&self.song);
         // The context, with the place re-counted over what is left.
         let pos = self.pos.min(self.context.len());

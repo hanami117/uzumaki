@@ -93,9 +93,17 @@ impl Shared {
             m.insert("xesam:artist".into(), Value::from(vec![s.artist.clone()]));
             m.insert("xesam:album".into(), Value::from(s.album.clone()));
             if let Some(a) = &s.artwork {
-                m.insert("mpris:artUrl".into(), Value::from(a.url(600)));
+                // A Subsonic cover's URL needs signing: the file the app cached instead.
+                let url = if a.template.starts_with(crate::subsonic::ART_SCHEME) {
+                    crate::art::cached_file(a).map(|p| format!("file://{}", p.display()))
+                } else {
+                    Some(a.url(600))
+                };
+                if let Some(url) = url {
+                    m.insert("mpris:artUrl".into(), Value::from(url));
+                }
             }
-            if s.is_local() {
+            if s.is_file() {
                 m.insert("xesam:url".into(), Value::from(s.id.clone()));
             }
         }

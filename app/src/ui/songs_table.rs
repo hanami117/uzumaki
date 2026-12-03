@@ -430,7 +430,7 @@ pub fn head(w: Which, sort: Sort, cols: Cols) -> El {
 /// One table row of list `list`. `n` is the 1-based position, `rk` the row's key in the list
 /// (`lists::row_key`).
 pub fn song_row(s: &State, song: &Song, n: usize, cols: Cols, key: String, list: &str, rk: &str) -> El {
-    if song.is_local() && s.local_only() {
+    if song.is_file() && s.local_only() {
         // Local only mode: a file's artist name opens that artist of the music folders.
         return song_row_with(s, song, n, cols, key, list, rk, &[crate::local::view::artist_of(song)]);
     }
