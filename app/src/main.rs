@@ -64,6 +64,7 @@ mod share;
 mod share_mac;
 mod symbols;
 mod state;
+mod subsonic;
 mod theme;
 mod tray;
 mod ui;
