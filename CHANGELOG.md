@@ -53,6 +53,14 @@ takes each release's notes from its section here.
   had none (a local file without a cover, a Subsonic song without one): the tile now shows the cover from an earlier
   play instead of initials, and an artist's tile prefers their most played song that has a cover. Plays from Apple
   Music, local files and Subsonic all count alike in the sums, the rankings and the recap (now covered by tests).
+- **Local files and Subsonic songs sound clean when the speakers run at another rate than the file** (the
+  usual case: most Macs and many PCs play at 48 kHz, most music is 44.1 kHz). The conversion was a plain straight
+  line between samples, and it lost its place every 23 ms: treble came out rough and smeared, as if with a little
+  reverb, next to the same file in another player. Uzumaki now converts with a proper filter (windowed sinc): in a
+  test tone the unwanted products went from as loud as the tone itself to about −125 dB, far below hearing and on
+  par with macOS's own converter. A file at the speakers' own rate is passed through untouched, bit for bit. Gapless
+  playback, crossfades, seeking, speed and switching speakers work as before; the cost is about 0.1 % of one CPU
+  core. AirPlay and Chromecast are not affected by this change.
 
 ## [0.4.8] - 2026-12-03
 

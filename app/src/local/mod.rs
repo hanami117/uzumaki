@@ -13,6 +13,7 @@
 //! - `m3u`: `.m3u8` export and import of playlists.
 //! - `dsp`, `chain`, `replaygain`: Settings → Sound (ReplayGain, the equalizer, crossfade and
 //!   gapless, speed), applied in the player's chain before the tap.
+//! - `resample`: the conversion to the output device's rate (instead of rodio's linear one).
 //! - `tap`: AirPlay's copy of the player's output, made only while a speaker takes the audio.
 //!
 //! Songs from here are ordinary `models::Song`s whose id is `file://` + path (`Song::is_local`).
@@ -28,6 +29,7 @@ pub mod m3u;
 pub mod opus;
 pub mod player;
 pub mod replaygain;
+pub mod resample;
 pub mod scan;
 pub mod tap;
 pub mod view;
