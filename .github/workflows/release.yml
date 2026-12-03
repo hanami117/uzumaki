@@ -254,7 +254,7 @@ jobs:
           echo "EVS_PYTHON=$RUNNER_TEMP/evs/bin/python" >> "$GITHUB_ENV"
           echo "EVS_CONFIG_FILE=$RUNNER_TEMP/evs-config/config.json" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { fetch-depth: 0 }
       - run: git fetch -f origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
       - name: Release name (Cargo.toml + BUILD; the check job validates the tag)
         run: |
