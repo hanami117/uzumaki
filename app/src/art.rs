@@ -616,10 +616,18 @@ fn fetch(agent: &ureq::Agent, dir: &Path, url: &str) -> Result<Vec<u8>, String> 
             return Ok(bytes);
         }
     }
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    // A Subsonic cover: cached under its stable `subsonic-art:` name, fetched signed.
+    let signed;
+    let fetch_url = if url.starts_with(crate::subsonic::ART_SCHEME) {
+        signed = crate::subsonic::cover_url(url).ok_or("the Subsonic server isn't connected")?;
+        signed.as_str()
+    } else {
+        url
+    };
+    if !(fetch_url.starts_with("https://") || fetch_url.starts_with("http://")) {
         return Err("not an http(s) URL".into());
     }
-    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    let resp = agent.get(fetch_url).call().map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
@@ -631,6 +639,10 @@ fn fetch(agent: &ureq::Agent, dir: &Path, url: &str) -> Result<Vec<u8>, String> 
         .map_err(|e| e.to_string())?;
     if bytes.is_empty() {
         return Err("empty body".into());
+    }
+    // Subsonic errors (no such cover) come back as a 200 with a JSON answer: never cache that.
+    if fetch_url != url && matches!(bytes.first(), Some(b'{' | b'<')) {
+        return Err("HTTP 404 (the server has no such cover)".into());
     }
     if let Err(e) = write_atomic(&path, &bytes) {
         eprintln!("uzumaki: artwork cache write {}: {e}", path.display());
