@@ -1,0 +1,375 @@
+# Uzumaki
+
+Source: https://getuzumaki.app/
+Licence: GPL-3.0-or-later
+Repository: https://github.com/hanami117/uzumaki
+Last updated: 2026-12-03
+
+Uzumaki is a free, open source desktop app for Apple Music, and for the music files on
+your computer. It runs on Linux, macOS and Windows. It is written in Rust and draws its
+own interface on the GPU, so it opens quickly and scrolls smoothly through a large
+library. Streaming Apple Music needs your own Apple Music subscription. Your own music
+files play without one.
+
+Uzumaki is an independent project. It is not made by Apple and is not affiliated with or
+endorsed by Apple. Apple Music is a trademark of Apple Inc.
+
+
+## How it plays Apple Music
+
+Uzumaki runs Apple's own Apple Music web player in a hidden window, inside a standard
+licensed browser engine (castLabs Electron, which ships Widevine), and tells it what to
+play. The audio is played by that official player. Uzumaki's own window shows everything
+else.
+
+You sign in once on Apple's own sign-in page, in a separate window. Uzumaki never sees
+your password. The login stays in that player's profile on your computer, the way a
+browser keeps a sign-in. Settings, Account, Sign out removes it.
+
+Because the sound comes from Apple's web player, the quality is what Apple offers on the
+web: 256 kbps AAC, with a 64 kbps data saver. Lossless and Dolby Atmos are not available
+this way; they need Apple's own apps. Uzumaki streams the same way music.apple.com does.
+It never saves, converts or decrypts the audio, so songs cannot be kept after a
+subscription ends.
+
+
+## Platforms
+
+- Linux on x86_64, Wayland or X11, with a GPU that has Vulkan drivers.
+  Arch Linux and derivatives through the AUR; most other distros through the AppImage
+  (glibc 2.35 or newer, so Ubuntu 22.04 and later, Debian 12 and later, current Fedora,
+  openSUSE Tumbleweed and similar).
+- macOS 13 Ventura or later, on Apple silicon or on an Intel Mac. Separate disk images
+  are built for each.
+- Windows 10 or 11 on x64.
+
+Differences between systems:
+
+- Linux: everything below. AirPlay and Chromecast are included. Animated artwork needs
+  ffmpeg installed.
+- macOS: everything below, plus a menu bar icon with the whole menu and a volume slider,
+  and the macOS share sheet.
+- Windows: everything below except AirPlay, Chromecast and hook scripts. Animated
+  artwork needs ffmpeg.exe on the PATH. The app is not code-signed yet, so SmartScreen
+  warns on the first run.
+
+
+## Features
+
+### Apple Music
+
+- The library: Albums, Artists, Songs, Playlists, Favourite Songs and Recently Added,
+  plus Home, New, Radio and Made for You. The library is kept on disk, so it opens at
+  once and can be browsed offline.
+- Playlists: create, rename, give a picture, reorder songs, add and remove songs.
+  Changes made on an iPhone or a Mac show up in Uzumaki, and the reverse.
+- AutoPlay: when the queue, album or playlist ends, similar songs keep playing.
+- Create Station from any song or artist.
+- Animated artwork: albums with a motion cover play it on the album page and in Now
+  Playing. Always, Now Playing only, or off.
+- Share: copy a link to an album, song, playlist, artist or station. On macOS the system
+  share sheet is there too.
+- Search across Apple Music and the library, with a tab for your own files.
+- Explicit songs carry Apple's "E" badge. If the account refuses explicit content,
+  Uzumaki explains why once and plays on from the next song that can play.
+
+### Lyrics
+
+- Synced lyrics from Apple Music. They fill in word by word when Apple has word timing,
+  or line by line when it does not. Some songs have plain lyrics only.
+- Read them full screen in Now Playing, or in a side panel next to whatever you are
+  browsing.
+- Romaji: when Apple has a pronunciation for a song (romaji for Japanese, romanised
+  Korean and Chinese), controls appear over the lyrics for Original, Romaji or Both.
+  Both puts the romaji under each line, smaller, lighting up in time with the words.
+- Translations: when Apple has one, a Translation button puts it under each line.
+  Apple's machine-made ones are marked as such. The choice is remembered per language.
+- Approximate romaji: for Japanese songs without Apple's own, Uzumaki works the romaji
+  out on your computer from the lines written in kana, and marks it as approximate.
+- Lyrics for your own files: a .lrc file beside the song (synced), the lyrics tags
+  inside the file (ID3 SYLT and USLT, Vorbis LYRICS, MP4), or a .txt beside it.
+- LRCLIB: files with no lyrics of their own are looked up at https://lrclib.net, synced
+  when LRCLIB has them. On by default, switchable in Settings, Local Files, Lyrics. The
+  song's title, artist, album and length are sent. Uzumaki can save what it finds as
+  .lrc files next to your songs, and can fetch lyrics for a whole collection at once.
+
+### Your own music files
+
+- Formats: FLAC, MP3, AAC and M4A, ALAC, Vorbis and WAV.
+- Point Uzumaki at your music folders. Your files play inside the app and share one
+  queue with Apple Music songs.
+- Local Files has its own page, with albums, artists and folders, its own search tab and
+  its own favourites.
+- Files with no tags are named from their file and folders. Patterns such as
+  "Artist - Title", "04. Title", "NN - Artist - Title" and "Artist/Album/04 Title.flac"
+  give the song its title, artist, album and track number. Download junk such as
+  "(Official Video)", "[HQ]" or a YouTube id is dropped. Nothing is written into your
+  files.
+- Covers: the picture inside the file, or a cover, folder, front or album image in the
+  song's folder. Songs without one show a coloured tile with their initials.
+- Mixed playlists: your own files can go into your Apple Music playlists. They are kept
+  on your computer and marked with a small icon, and nothing is sent to Apple. They keep
+  their place when the playlist changes on another device.
+- Uzumaki playlists: a playlist kept on this computer that holds Apple Music songs and
+  your own files together. Import and export .m3u8 files.
+- A music folder on a drive that is not connected keeps its songs, and their places in
+  your playlists, and says it is not connected.
+- Local files only mode: at the first start you can choose to use Uzumaki as a player
+  for your own music with no Apple Music account at all, and sign in later.
+
+### Sound tools (for files on your computer)
+
+Settings, Sound. Apple Music songs always play as Apple sends them, so none of this
+applies to them. All of it reaches AirPlay and Chromecast speakers.
+
+- ReplayGain: Off, Track or Album, with a preamp from -12 to +12 dB and a Prevent
+  clipping switch. Reads the tags of MP3 (ID3), FLAC and Ogg (Vorbis comments), M4A
+  (iTunes freeform) and Opus R128 values. Off by default, because tagged files usually
+  play 5 to 9 dB quieter than the Apple Music songs around them.
+- A 10-band equalizer, 31 Hz to 16 kHz, plus or minus 12 dB, with presets: Flat, Bass
+  boost, Treble, Vocal, Loudness, Rock, Electronic and Acoustic. Dragging a band makes
+  your own Custom preset. Boosts lower the whole song a little first, so nothing clips.
+  Off by default. `uzu eq [<preset>|on|off]` sets it from the terminal.
+- Gapless playback, on by default. The next file is opened ahead and follows without a
+  pause, also between files of different formats.
+- Crossfade between consecutive files, up to 12 seconds. Off by default.
+- Speed from 0.5x to 2x. The pitch moves with the speed, as on a turntable, and the
+  song's time and lyrics stay in step.
+
+### Listening stats
+
+- The Stats page counts the time songs actually played. Pauses, skipped parts and seeks
+  do not count; music on AirPlay and Chromecast speakers does. A song counts as a play
+  after 30 seconds, or after half of a shorter song.
+- It shows this month's time, your daily streak and record, your plays, your top songs,
+  artists and albums for the last 7 days, this month, this year or all time, a listening
+  clock for the hours of the day, and a month by month view.
+- Yearly recap: from December 1, "Your <year>" opens from the Stats page, with slides for
+  your total time, top artist, top five songs, top album, listening clock and longest
+  streak, each on its cover's colour. Save as image writes a 1080 by 1350 picture to
+  your Pictures folder.
+- `uzu stats [week|month|year|all]`, or a year such as `uzu stats 2025`, prints the same
+  numbers in the terminal. It reads the history straight from disk, so Uzumaki does not
+  have to be running.
+- The history is kept on your computer only, one small file a month in Uzumaki's own
+  data folder (on Linux, ~/.local/share/uzumaki/listening/), and is never sent anywhere.
+  Settings, Advanced, Listening history can pause it or clear it.
+
+### Speakers
+
+- AirPlay on macOS and Linux: HomePods and other AirPlay speakers on the network, one or
+  several at once and in sync, each with its own volume and a master volume for the
+  group.
+- A stereo pair of HomePods, or the HomePods of an Apple TV's home theater, is one row in
+  the picker and plays on every HomePod of the set, on one clock. A set can play together
+  with another speaker, such as a bedroom HomePod.
+- If a speaker is busy with another device, Uzumaki takes it over the way Apple devices
+  do. If one speaker drops out, the others keep playing and a message says which one
+  stopped.
+- Going back to this computer resumes where you were listening, not a second further on.
+- Chromecast on macOS and Linux, off by default (Settings, Speakers). Google TVs and Cast
+  speakers appear in the same picker. Your own files are played by the TV itself when it
+  can (MP3, AAC, FLAC up to 96 kHz and 24-bit, Ogg, WAV), so there is no delay and seeks
+  are the TV's own. Other files and Apple Music go as a live stream. A lost connection
+  comes back by itself.
+- From the terminal: `uzu airplay <name>`, `uzu airplay A + B`, `uzu cast`.
+- Speakers are found with mDNS. On Linux a VPN kill switch or a firewall must let
+  multicast through to 224.0.0.251 on UDP port 5353, and 224.0.1.129 for the PTP clock.
+
+### Lists and tables
+
+- Choose the songs table's columns, as in Apple Music: right-click or Control-click the
+  column headers for a menu with checkmarks for Artist, Album Artist, Album, Track
+  Number, Genre, Year and Time. Title always shows. The choice applies to every songs
+  table and is remembered.
+- Sort by Album Artist, so each album stays whole and in track order. Compilations and
+  songs with featured artists then sit with their album.
+- Names sort the way Apple Music sorts them: a leading "The", "A" or "An" is skipped, so
+  The Weeknd is under W; leading symbols are skipped; names starting with a number come
+  after Z under "#"; accents and case do not count; numbers compare by value, so Track 2
+  comes before Track 10.
+- A thin scroll bar on long lists. Drag its thumb across 20,000 songs at once, or click
+  above or below it to page.
+- In a narrow window the columns you chose make room for the title, the least important
+  first. The sidebar collapses to a rail and the player bar can float.
+- Select several songs, drag them onto a playlist, move them up and down, and star them.
+- Titles and artists written in Japanese, Chinese, Korean, Cyrillic, Greek, Arabic,
+  Hebrew, Thai, Devanagari, Bengali, Tamil, Telugu, Kannada, Malayalam, Sinhala,
+  Gurmukhi, Gujarati, Armenian, Ethiopic, Georgian, Lao, Khmer, Myanmar, Tibetan,
+  Mongolian, Cherokee, Canadian Syllabics, Yi and more draw with the fonts the system
+  already has. None is bundled.
+
+### Desktop integration
+
+- Media keys and widgets: MPRIS on Linux, so media keys, the KDE and GNOME widgets and
+  playerctl work; the system Now Playing controls on macOS; the media overlay (SMTC) on
+  Windows. They always show what the window shows.
+- Tray menu: the song on top, then Play/Pause, Previous, Next, Shuffle and AutoPlay with
+  checkmarks, Repeat as a submenu (Off, All, One), a Volume submenu, Show Uzumaki, Check
+  for Updates and Quit. On Linux, scrolling over the tray icon changes the volume.
+- On macOS the same menu lives in the menu bar, with a volume slider like the Sound
+  menu's. Above the slider is where the sound goes: this Mac, an AirPlay speaker or
+  group, or a Chromecast.
+- Song-change notifications, and optional close-to-tray.
+- Start at login, and start in the background with no window: the music, the media keys
+  and the tray icon are ready.
+- Hook scripts that run on every song change, on macOS and Linux.
+- Discord Rich Presence, off by default (Settings, Notifications, Show on Discord). Your
+  profile says "Listening to Uzumaki" with the title, artist, cover and a progress bar,
+  for Apple Music songs and your own files. It needs the Discord desktop app on the same
+  computer, including Flatpak and Snap Discord on Linux; Discord in a browser cannot show
+  it. Uzumaki talks to Discord through its local socket and has no account for this. You
+  can choose what the status line says and hide the title or the cover.
+
+### Appearance
+
+- Dark, Light, or follow the system.
+- A background behind the app: Uzumaki's own swirl, a picture of your own (PNG, JPEG or
+  JPEG XL) or the playing cover, redrawn with Dither, ASCII, Halftone, Scanlines or Blur,
+  at the strength you pick, optionally fading out towards the bottom, on every page or
+  only on card pages.
+- Now Playing can have a background of its own: a gradient in the cover's colour, the
+  cover itself with its own effect under a dark scrim, or the same as the rest of the app.
+- Three app icons, and a docked or floating player bar.
+- Every keyboard shortcut can be rebound in Settings, Keyboard. The number keys 1 to 9
+  open the main pages or your sidebar pins, with Ctrl or Alt, or switched off.
+
+### uzu, the terminal player
+
+`uzu` controls the running app the way `mpc` controls `mpd`. It is installed next to the
+app: the AUR packages, Homebrew and the Windows installer put it on the PATH, and a build
+from source puts it in ~/.local/bin. On Windows it talks to the app over a named pipe.
+
+- Commands: `uzu play "late night"`, `uzu next`, `uzu seek +10`, `uzu vol 60`,
+  `uzu playlists`, `uzu search copper sky`, `uzu insert 1`, `uzu shuffle`, `uzu repeat`,
+  `uzu autoplay`, `uzu airplay <name>`, `uzu cast`, `uzu eq rock`, `uzu stats year`,
+  `uzu start` (runs the app in the background, no window).
+- Typing `uzu` on its own opens a full-screen terminal player with five screens: Queue,
+  Playlists, Search, Albums and Lyrics, with filtering and sorting.
+- Covers show as real images in kitty, Ghostty, WezTerm, iTerm2 and sixel terminals, and
+  as coloured blocks elsewhere.
+- It works over SSH, and playlists and albums work from the disk cache.
+
+
+## Install
+
+### macOS
+
+Download the disk image for your Mac from https://getuzumaki.app/download/macos/ or from
+the GitHub releases page. Uzumaki-<version>.dmg is for Apple silicon,
+Uzumaki-<version>-x86_64.dmg is for Intel. Open it and drag Uzumaki to Applications.
+
+Or with Homebrew, which picks the right image for the Mac:
+
+    brew install --cask hanami117/uzumaki/uzumaki
+
+Uzumaki is not notarized by Apple yet, so macOS stops it the first time. Open System
+Settings, Privacy and Security, scroll down and click Open Anyway. Once is enough. The
+same can be done in Terminal with:
+
+    xattr -dr com.apple.quarantine /Applications/Uzumaki.app
+
+The Widevine module that plays the music downloads by itself on the first start.
+
+### Arch Linux
+
+Two packages are in the AUR, and they conflict with each other, so install one:
+
+    yay -S uzumaki-bin    # the prebuilt AppImage, no build
+    yay -S uzumaki        # builds from source
+
+Both update with the rest of the system and include the AirPlay helper. On X11 you also
+need libxkbcommon-x11.
+
+### Any other Linux distro
+
+Download the AppImage for x86_64, make it executable and run it. No install, no sudo:
+
+    chmod +x Uzumaki-x86_64.AppImage
+    ./Uzumaki-x86_64.AppImage
+
+It needs FUSE 2 (libfuse2 on Debian and Ubuntu, fuse2 on Arch), or start it with
+--appimage-extract-and-run. glibc 2.35 or newer. It can also be built from source with
+Rust, Node.js and npm.
+
+### Windows
+
+Download the installer from https://getuzumaki.app/download/windows/ and run it. It
+installs for your account only, with no administrator rights, a Start menu entry and
+`uzu` on the PATH. There is also a zip you can unpack anywhere and run uzumaki.exe from.
+Uzumaki is not code-signed yet, so SmartScreen shows "Windows protected your PC": click
+More info, then Run anyway.
+
+
+## Updates
+
+Once a day Uzumaki asks getuzumaki.app whether a new version is out, and shows a notice
+if there is. It never downloads or installs anything by itself. Settings, Advanced turns
+the check off. The check is a plain GET of https://updates.getuzumaki.app/latest.json.
+
+To update: with the AUR or Homebrew, update as you update everything else; with an
+AppImage, replace the file; on Windows, run the new installer over the old one; from
+source, run ./install.sh again.
+
+
+## Privacy
+
+- Your Apple password is never seen by Uzumaki. You sign in on Apple's own page and the
+  login stays in the player's profile on your computer.
+- The listening history is kept on your computer and is never sent anywhere.
+- Your own music files and the playlists that hold them stay on your computer. Nothing
+  about them is sent to Apple.
+- LRCLIB look-ups send a song's title, artist, album and length to lrclib.net, and can be
+  switched off.
+- Discord Rich Presence talks to the Discord app on the same computer through its local
+  socket. There is no account and no login for it, and it is off by default.
+- The once-a-day update check is the only other request Uzumaki makes on its own.
+
+
+## Common questions
+
+Is it official? No. Uzumaki is an independent project, not made by Apple and not
+affiliated with or endorsed by Apple.
+
+Is it free? Yes, free and open source under the GPL-3.0-or-later. Streaming Apple Music
+needs your own Apple Music subscription. Your own music files play without one.
+
+Can I use it without a subscription? Yes, as a player for the files on your computer.
+Choose local files only at the first start, and sign in later if you want to.
+
+Can I download songs or keep them after my subscription ends? No. Uzumaki streams the
+same way music.apple.com does and never saves or converts the audio.
+
+Why not lossless or Dolby Atmos? Apple offers 256 kbps AAC to its web player, and that is
+the player Uzumaki uses. Lossless and Spatial Audio need Apple's own apps.
+
+Do lyrics work for every song? They show when Apple has them, word by word or line by
+line. Your own files get lyrics from a .lrc file, their own tags, a .txt beside them, or
+LRCLIB.
+
+Is there an equalizer? Yes, for the files on your computer: ten bands, presets and your
+own Custom bands, alongside ReplayGain, gapless playback, crossfade and speed.
+
+Does it play to HomePods or a Chromecast? Yes, on macOS and Linux. Neither is available
+on Windows.
+
+Is there a Windows version? Yes, for Windows 10 and 11 on x64.
+
+
+## Links
+
+- Home: https://getuzumaki.app/
+- Features: https://getuzumaki.app/features/
+- Apple Music on Linux: https://getuzumaki.app/apple-music-linux/
+- Install on macOS: https://getuzumaki.app/download/macos/
+- Install on Arch Linux: https://getuzumaki.app/download/arch/
+- Install on any Linux distro: https://getuzumaki.app/download/linux/
+- Install on Windows: https://getuzumaki.app/download/windows/
+- Source code: https://github.com/hanami117/uzumaki
+- Changelog: https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md
+- Releases and checksums: https://github.com/hanami117/uzumaki/releases
+- Licence: https://github.com/hanami117/uzumaki/blob/main/LICENSE
+- Support the project: https://ko-fi.com/hanami117
+- News: https://x.com/Uzumaki_App
+- Questions or ideas: hello@getuzumaki.app
+- Help with the app: support@getuzumaki.app
