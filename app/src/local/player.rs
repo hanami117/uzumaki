@@ -32,9 +32,17 @@
 //!   it to the current deck (crossfade). When the player moves on by itself it sends the next
 //!   song's generation: `NowPlaying(Some(next))`, `PlayState(Playing)`, `Time` (no `Ended`).
 //! - The position is the song's clock (`TrackCtl`): song seconds, whatever the speed.
+//! - Subsonic streams (`Media::Remote`) never block this thread or the audio callback: they are
+//!   opened on a "stream-open" thread (the answer comes back as `Cmd::Opened`, tagged with a
+//!   ticket so a late one for a song replaced since is dropped) and decoded on their own thread
+//!   (`feed::Feed`). While one opens, Pause/Seek/Stop/Play act at once on what is wanted. A
+//!   stream that runs dry plays silence and says `Loading` (the clock stands still), then
+//!   `Playing`. A stream that breaks is opened again where it was (`MAX_RECOVER` times, with a
+//!   pause), then `Error` + `Stopped`. A transcode seeks by opening again at the time.
 
+use std::fmt;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +53,9 @@ use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 
 use super::chain::{BoxSource, Deck, DeckCtl, Fx, Track, TrackCtl};
 use super::dsp::{self, RgTags, Shared, Sound};
+use super::feed::Feed;
+use super::opus;
+use super::resample::Resample;
 use super::tap::{CastSink, Gain, Tap};
 use crate::bridge::{Event, PlayState};
 use crate::models::Song;
@@ -52,9 +63,9 @@ use crate::models::Song;
 /// Commands to the player thread.
 #[derive(Debug)]
 pub enum Cmd {
-    /// Start `path` from `start_at` seconds at `volume` (0..1), replacing whatever plays.
+    /// Start `media` from `start_at` seconds at `volume` (0..1), replacing whatever plays.
     /// `album`: the queue plays the song's album in order (album ReplayGain).
-    Play { generation: u64, song: Song, path: PathBuf, start_at: f64, volume: f64, album: bool },
+    Play { generation: u64, song: Song, media: Media, start_at: f64, volume: f64, album: bool },
     /// The song after the current one, to open ahead (gapless, crossfade); `None`: nothing
     /// follows by itself (the app decides at `Ended`).
     SetNext(Option<NextSong>),
@@ -68,6 +79,20 @@ pub enum Cmd {
     Volume(f64),
     /// Stop and close the output device.
     Stop,
+    /// A stream opened off this thread (internal).
+    Opened(Landed),
+}
+
+/// A stream opened on a "stream-open" thread, for the open of `ticket`.
+pub struct Landed {
+    ticket: u64,
+    result: Result<Src, String>,
+}
+
+impl fmt::Debug for Landed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Landed({}, {})", self.ticket, if self.result.is_ok() { "ok" } else { "failed" })
+    }
 }
 
 /// The song to play after the current one, under its own generation.
@@ -75,8 +100,43 @@ pub enum Cmd {
 pub struct NextSong {
     pub generation: u64,
     pub song: Song,
-    pub path: PathBuf,
+    pub media: Media,
     pub album: bool,
+}
+
+/// Where a song's audio comes from.
+#[derive(Clone, Debug)]
+pub enum Media {
+    File(PathBuf),
+    /// Streamed from the Subsonic server.
+    Remote(Arc<crate::subsonic::play::Remote>),
+    /// Can't play, and why (the server is off, say): the player says so as for a bad file.
+    Missing(String),
+}
+
+impl Media {
+    /// A local file's path, or a Subsonic song's stream; `None` for Apple songs.
+    pub fn of(song: &Song) -> Option<Media> {
+        if let Some(p) = song.local_path() {
+            return Some(Media::File(p.to_path_buf()));
+        }
+        if song.is_subsonic() {
+            return Some(match crate::subsonic::remote(&song.id) {
+                Ok(r) => Media::Remote(Arc::new(r)),
+                Err(e) => Media::Missing(e),
+            });
+        }
+        None
+    }
+
+    /// ReplayGain values: the file's tags, or what the server said.
+    fn replaygain(&self) -> RgTags {
+        match self {
+            Media::File(p) => super::replaygain::read(p),
+            Media::Remote(r) => r.replaygain(),
+            Media::Missing(_) => RgTags::default(),
+        }
+    }
 }
 
 /// Handle to the player thread. Cheap to clone.
@@ -96,20 +156,23 @@ impl LocalPlayer {
         let g = gain.clone();
         std::thread::Builder::new()
             .name("local-player".into())
-            .spawn(move || run(rx, on_event, g))
+            .spawn({
+                let tx = tx.clone();
+                move || run(rx, tx, on_event, g)
+            })
             .expect("spawn local-player thread");
         Self { tx, active, gain }
     }
 
     pub fn play(&self, generation: u64, song: &Song, start_at: f64, volume: f64, album: bool) {
-        let Some(path) = song.local_path() else { return };
+        let Some(media) = Media::of(song) else { return };
         self.active.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(Cmd::Play { generation, song: song.clone(), path: path.to_path_buf(), start_at, volume, album });
+        let _ = self.tx.send(Cmd::Play { generation, song: song.clone(), media, start_at, volume, album });
     }
 
     /// The song that follows the current one by itself (`None`: none).
     pub fn set_next(&self, next: Option<(u64, &Song, bool)>) {
-        let next = next.and_then(|(generation, song, album)| Some(NextSong { generation, path: song.local_path()?.to_path_buf(), song: song.clone(), album }));
+        let next = next.and_then(|(generation, song, album)| Some(NextSong { generation, media: Media::of(song)?, song: song.clone(), album }));
         let _ = self.tx.send(Cmd::SetNext(next));
     }
 
@@ -159,6 +222,20 @@ const STALL_TICKS: u32 = 12;
 const MAX_STALLS: u32 = 2;
 /// The next song is opened this long (seconds) before the current one ends, plus the crossfade.
 const PRELOAD_S: f64 = 10.0;
+/// A stream starts once this much audio is decoded (or it ended).
+const PREROLL_S: f64 = 0.4;
+/// …and gives up when that takes longer than this (the stream's own stall limit is 25 s).
+const READY_TIMEOUT: Duration = Duration::from_secs(40);
+/// A stream that broke while playing is opened again this many times in a row.
+const MAX_RECOVER: u32 = 3;
+/// Played this far past the place it was opened again at: the count starts over.
+const RECOVERED_S: f64 = 20.0;
+
+/// The pause before opening a broken stream again, try `n` (1-based): 0, 2, 4 s.
+fn recover_delay(n: u32) -> Duration {
+    let unit = if cfg!(test) { 20 } else { 2000 };
+    Duration::from_millis(unit * u64::from(n.saturating_sub(1)))
+}
 
 /// Where sinks come from: the real sound card, or (in tests) a device-less queue.
 trait Output {
@@ -195,7 +272,9 @@ impl Output for DeviceOutput {
             self.stream = Some(stream);
             self.device = default_device();
         }
-        Ok(Sink::connect_new(self.stream.as_ref().expect("just opened").mixer()))
+        let stream = self.stream.as_ref().expect("just opened");
+        let cfg = stream.config();
+        Ok(connect(stream.mixer(), cfg.channel_count(), cfg.sample_rate()))
     }
 
     fn close(&mut self) {
@@ -207,6 +286,14 @@ impl Output for DeviceOutput {
         // No name (or no device at all) says nothing: the stall check covers a device that's gone.
         self.stream.is_some() && default_device().is_some_and(|d| self.device.as_ref() != Some(&d))
     }
+}
+
+/// A sink on the device's mixer. Its audio reaches the mixer already in the device's format
+/// (`resample`), so rodio's linear converter (`Sink::connect_new`) never touches it.
+pub(crate) fn connect(mixer: &rodio::mixer::Mixer, channels: u16, rate: u32) -> Sink {
+    let (sink, out) = Sink::new();
+    mixer.add(Resample::new(out, channels, rate));
+    sink
 }
 
 /// How the next song was set up.
@@ -222,7 +309,8 @@ enum Ahead {
 struct Next {
     generation: u64,
     song: Song,
-    path: PathBuf,
+    media: Media,
+    reseek: bool,
     album: bool,
     rg: RgTags,
     track: Arc<TrackCtl>,
@@ -230,6 +318,7 @@ struct Next {
     deck: Arc<DeckCtl>,
     duration: f64,
     ahead: Ahead,
+    feed: Option<Arc<Feed>>,
 }
 
 /// The song that is loaded.
@@ -248,7 +337,9 @@ struct Session {
     next: Option<Next>,
     /// What plays, to open it again on another device.
     song: Song,
-    path: PathBuf,
+    media: Media,
+    /// A stream that can't seek by bytes (a transcode): a seek opens it again at the time.
+    reseek: bool,
     /// The position at the last tick and for how many ticks it hasn't moved while playing.
     last_pos: f64,
     still: u32,
@@ -256,6 +347,13 @@ struct Session {
     stalls: u32,
     /// The device went away and no other could be opened: paused until Play tries again.
     lost: bool,
+    /// A stream's decoder (`Media::Remote`).
+    feed: Option<Arc<Feed>>,
+    /// The stream ran dry and `Loading` was said.
+    buffering: bool,
+    /// Times the stream was opened again after breaking, and where the last one started.
+    recover: u32,
+    recovered_at: f64,
 }
 
 impl Session {
@@ -282,6 +380,62 @@ struct Engine<O: Output, E: Fn(u64, Event)> {
     shared: Arc<Shared>,
     /// The song the app wants after the current one.
     want: Option<NextSong>,
+    /// To send `Cmd::Opened` back; `None` (tests): streams open on this thread.
+    self_tx: Option<Sender<Cmd>>,
+    /// The last ticket given to an open.
+    ticket: u64,
+    /// A song being opened off this thread (no session meanwhile).
+    pending: Option<Pending>,
+    /// The next song being opened off this thread: (ticket, its generation).
+    preloading: Option<(u64, u64)>,
+}
+
+/// Why a stream is being opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Play,
+    /// A seek in a transcode.
+    Reload,
+    /// It broke while playing; this is try number `n`.
+    Recover(u32),
+}
+
+/// A song being opened off the player thread, and what was asked of it meanwhile.
+struct Pending {
+    ticket: u64,
+    generation: u64,
+    song: Song,
+    media: Media,
+    album: bool,
+    start_at: f64,
+    paused: bool,
+    /// Seeked to `start_at` after the open was sent.
+    dirty: bool,
+    kind: Kind,
+}
+
+/// A decoder ready for a track: where it starts, whether a seek must open it again, and its
+/// feed (streams).
+pub struct Src {
+    source: BoxSource,
+    start: f64,
+    reseek: bool,
+    feed: Option<Arc<Feed>>,
+}
+
+/// Opens `media` at `start_at` seconds (blocking: the network for streams). `length`: the
+/// song's, in seconds (0: unknown).
+fn source_of(media: &Media, start_at: f64, length: f64) -> Result<Src, String> {
+    match media {
+        Media::File(path) => {
+            let mut decoder = open_decoder(path)?;
+            // Seek the decoder itself: `Sink::try_seek` waits for the audio thread.
+            let start = if start_at > 0.0 && decoder.try_seek(Duration::from_secs_f64(start_at)).is_ok() { start_at } else { 0.0 };
+            Ok(Src { source: decoder, start, reseek: false, feed: None })
+        }
+        Media::Remote(r) => open_remote(r, start_at, length),
+        Media::Missing(e) => Err(e.clone()),
+    }
 }
 
 /// A file opened for the chain: its track, the track's handle and ReplayGain values, and its
@@ -291,24 +445,97 @@ struct Opened {
     ctl: Arc<TrackCtl>,
     rg: RgTags,
     duration: f64,
+    /// See `Session::reseek`.
+    reseek: bool,
+    feed: Option<Arc<Feed>>,
+}
+
+/// Opens a Subsonic stream for rodio at `at` seconds, decoding on its own thread: the decoder,
+/// the song time it starts at, whether a seek must open it again. Returns once `PREROLL_S` of
+/// audio is ready. An original that won't decode is tried once more as a transcode.
+///
+/// A transcode has no length, so a server that closes it early would sound like its end: one
+/// that stops well before `length` (more than 10 s or 5 %) is taken as broken instead (the
+/// player opens it again there). Originals know their length (`HttpStream` checks it).
+fn open_remote(r: &crate::subsonic::play::Remote, at: f64, length: f64) -> Result<Src, String> {
+    let attempt = |force: bool| -> Result<Src, String> {
+        let o = r.open(at, force)?;
+        let len = o.stream.len();
+        let seekable = o.stream.seekable();
+        let health = o.stream.health();
+        // A stream that broke while the decoder read its header says so, not "can't decode".
+        let mut decoder = decoder_of(o.stream, len, seekable, o.hint.as_deref())
+            .map_err(|e| health.error().unwrap_or_else(|| format!("can't decode it: {e}")))?;
+        let (start, reseek) = if o.transcoded || !seekable {
+            (o.starts_at, true)
+        } else {
+            (if at > 0.0 && decoder.try_seek(Duration::from_secs_f64(at)).is_ok() { at } else { 0.0 }, false)
+        };
+        let cancel = health.clone();
+        let short = (reseek && length > 0.0).then(|| length - (length * 0.05).max(10.0));
+        let failure = move |end: f64| {
+            health.error().or_else(|| short.filter(|&s| start + end < s).map(|_| format!("the stream ended early, at {:.0} s", start + end)))
+        };
+        let (source, feed) = Feed::start(decoder, failure, move || cancel.cancel());
+        feed.wait_ready(PREROLL_S, READY_TIMEOUT)?;
+        Ok(Src { source: Box::new(source), start, reseek, feed: Some(feed) })
+    };
+    match attempt(false) {
+        Ok(x) => Ok(x),
+        Err(e) if r.plan().is_none() && e.starts_with("can't decode") => {
+            eprintln!("uzumaki: subsonic {}: {e}; asking for a transcode", r.id);
+            attempt(true)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Opens `path` for rodio: byte length and extension hint help seeking and m4a.
-fn open_decoder(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
+fn open_decoder(path: &Path) -> Result<BoxSource, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut builder = Decoder::builder().with_data(BufReader::new(file)).with_byte_len(len).with_seekable(true);
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        builder = builder.with_hint(&ext.to_ascii_lowercase());
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    decoder_of(BufReader::new(file), Some(len), true, ext.as_deref())
+}
+
+/// A decoder for `data`: Ogg Opus through `opus::OpusSource` (symphonia 0.5 has no Opus
+/// decoder), everything else through rodio's symphonia. Only Ogg-looking data (by `hint`, or
+/// none) is sniffed, so a stream that can't rewind is never read ahead of its decoder.
+fn decoder_of<R: Read + Seek + Send + Sync + 'static>(mut data: R, len: Option<u64>, seekable: bool, hint: Option<&str>) -> Result<BoxSource, String> {
+    if matches!(hint, None | Some("ogg" | "oga" | "opus")) && opus::sniff(&mut data) {
+        return Ok(Box::new(opus::OpusSource::new(data, len, seekable)?));
     }
-    builder.build().map_err(|e| e.to_string())
+    let mut builder = Decoder::builder().with_data(data).with_seekable(seekable);
+    if let Some(len) = len {
+        builder = builder.with_byte_len(len);
+    }
+    if let Some(h) = hint {
+        builder = builder.with_hint(h);
+    }
+    Ok(Box::new(builder.build().map_err(|e| e.to_string())?))
 }
 
 impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
     fn new(output: O, emit: E, mute: bool) -> Self {
         let sound = Sound::default();
         let shared = Arc::new(Shared::new(&sound));
-        Self { output, emit, session: None, volume: 1.0, mute, tap: None, tap_gain: Gain::new(1.0), device_ticks: 0, sound, shared, want: None }
+        Self {
+            output,
+            emit,
+            session: None,
+            volume: 1.0,
+            mute,
+            tap: None,
+            tap_gain: Gain::new(1.0),
+            device_ticks: 0,
+            sound,
+            shared,
+            want: None,
+            self_tx: None,
+            ticket: 0,
+            pending: None,
+            preloading: None,
+        }
     }
 
     fn with_tap(mut self, tap: Option<Arc<dyn CastSink>>) -> Self {
@@ -324,25 +551,36 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         self.handle_cmd(cmd);
         self.tap_gain.set(self.volume as f32);
         if let Some(t) = &self.tap {
-            t.set_active(self.session.is_some());
+            t.set_active(self.session.is_some() || self.pending.is_some());
         }
     }
 
     fn handle_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Play { generation, song, path, start_at, volume, album } => {
+            Cmd::Play { generation, song, media, start_at, volume, album } => {
                 self.want = None;
-                self.play(generation, song, &path, start_at, volume, album)
+                self.play(generation, song, &media, start_at, volume, album)
             }
             Cmd::SetNext(next) => self.set_next(next),
             Cmd::Sound(sound) => self.set_sound(sound),
+            Cmd::Opened(l) => self.landed(l),
             Cmd::Pause => {
+                if let Some(p) = self.pending.as_mut() {
+                    p.paused = true;
+                    (self.emit)(p.generation, Event::PlayState(PlayState::Paused));
+                    return;
+                }
                 if let Some(s) = self.session.as_ref().filter(|s| !s.ended) {
                     s.sink.pause();
                     (self.emit)(s.generation, Event::PlayState(PlayState::Paused));
                 }
             }
             Cmd::Resume => {
+                if let Some(p) = self.pending.as_mut() {
+                    p.paused = false;
+                    (self.emit)(p.generation, Event::PlayState(PlayState::Loading));
+                    return;
+                }
                 let Some(s) = self.session.as_ref().filter(|s| !s.ended) else { return };
                 // Lost, or the default device changed while paused: play on the default one.
                 if s.lost || self.output.moved() {
@@ -351,13 +589,36 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
                 if let Some(s) = self.session.as_mut() {
                     s.still = 0;
                     s.sink.play();
-                    (self.emit)(s.generation, Event::PlayState(PlayState::Playing));
+                    let state = if s.buffering { PlayState::Loading } else { PlayState::Playing };
+                    (self.emit)(s.generation, Event::PlayState(state));
                 }
             }
             Cmd::Seek(secs) => {
+                if let Some(p) = self.pending.as_mut() {
+                    // Opening: it starts there instead (`landed`).
+                    let d = p.song.duration;
+                    p.start_at = if d > 0.0 { secs.min(d) } else { secs }.max(0.0);
+                    p.dirty = true;
+                    let (generation, current) = (p.generation, p.start_at);
+                    (self.emit)(generation, Event::Time { current, duration: d });
+                    self.tap_gain.hold(false);
+                    return;
+                }
                 // A fade that has begun belongs to the next song now: say so before the seek
                 // (which lands in it, `Deck::try_seek`).
                 self.follow();
+                if self.session.as_ref().is_some_and(|s| s.reseek && !s.ended) {
+                    let target = self.session.as_ref().map_or(0.0, |s| if s.duration > 0.0 { secs.min(s.duration) } else { secs }.max(0.0));
+                    if self.self_tx.is_some() && self.session.as_ref().is_some_and(|s| matches!(s.media, Media::Remote(_))) {
+                        self.reopen_at(target, Kind::Reload, Duration::ZERO);
+                        self.tap_gain.hold(false);
+                        return;
+                    }
+                    self.reload(target);
+                    self.tap_gain.hold(false);
+                    self.send_time();
+                    return;
+                }
                 if let Some(s) = self.session.as_mut().filter(|s| !s.ended) {
                     let target = if s.duration > 0.0 { secs.min(s.duration) } else { secs }.max(0.0);
                     // The track's clock follows its seek.
@@ -377,20 +638,30 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             }
             Cmd::Stop => {
                 self.session = None;
+                self.pending = None;
+                self.preloading = None;
                 self.want = None;
                 self.output.close();
             }
         }
     }
 
-    fn play(&mut self, generation: u64, song: Song, path: &Path, start_at: f64, volume: f64, album: bool) {
+    fn play(&mut self, generation: u64, song: Song, media: &Media, start_at: f64, volume: f64, album: bool) {
         if let Some(old) = self.session.take() {
             old.sink.stop();
         }
+        self.pending = None;
+        self.preloading = None;
         self.volume = volume;
         (self.emit)(generation, Event::NowPlaying(Some(song.clone())));
         (self.emit)(generation, Event::PlayState(PlayState::Loading));
-        match self.load(generation, &song, path, start_at, album) {
+        if self.opens_apart(media) {
+            let ticket = self.spawn_open(media.clone(), start_at, song.duration, Duration::ZERO);
+            let media = media.clone();
+            self.pending = Some(Pending { ticket, generation, song, media, album, start_at, paused: false, dirty: false, kind: Kind::Play });
+            return;
+        }
+        match self.load(generation, &song, media, start_at, album) {
             Ok(session) => {
                 self.session = Some(session);
                 (self.emit)(generation, Event::PlayState(PlayState::Playing));
@@ -403,16 +674,158 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         }
     }
 
-    /// Opens `path` from `start_at` seconds as a track at its ReplayGain.
-    fn open(&self, song: &Song, path: &Path, start_at: f64, album: bool) -> Result<Opened, String> {
-        let mut decoder = open_decoder(path)?;
-        // Seek the decoder itself: `Sink::try_seek` waits for the audio thread.
-        let start = if start_at > 0.0 && decoder.try_seek(Duration::from_secs_f64(start_at)).is_ok() { start_at } else { 0.0 };
-        let rg = if self.sound.replaygain == dsp::RgMode::Off { RgTags::default() } else { super::replaygain::read(path) };
+    /// Opens `media` from `start_at` seconds as a track at its ReplayGain.
+    fn open(&self, song: &Song, media: &Media, start_at: f64, album: bool) -> Result<Opened, String> {
+        Ok(self.track_of(song, media, source_of(media, start_at, song.duration)?, album))
+    }
+
+    /// An opened decoder as a track at its ReplayGain.
+    fn track_of(&self, song: &Song, media: &Media, src: Src, album: bool) -> Opened {
+        let rg = if self.sound.replaygain == dsp::RgMode::Off { RgTags::default() } else { media.replaygain() };
         let gain = dsp::rg_gain(&rg, &self.sound, album);
-        let (track, ctl) = Track::new(Box::new(decoder) as BoxSource, start, gain);
+        let (track, ctl) = Track::new(src.source, src.start, gain);
+        let track = match &src.feed {
+            Some(f) => track.with_gaps(f.silent()),
+            None => track,
+        };
         let duration = if song.duration > 0.0 { song.duration } else { ctl.duration().unwrap_or(0.0) };
-        Ok(Opened { track, ctl, rg, duration })
+        Opened { track, ctl, rg, duration, reseek: src.reseek, feed: src.feed }
+    }
+
+    /// Streams open on a thread of their own (unless there's no way back: tests).
+    fn opens_apart(&self, media: &Media) -> bool {
+        self.self_tx.is_some() && matches!(media, Media::Remote(_))
+    }
+
+    /// Opens `media` at `start_at` on a "stream-open" thread, after `delay`; the result comes
+    /// back as `Cmd::Opened` under the returned ticket.
+    fn spawn_open(&mut self, media: Media, start_at: f64, length: f64, delay: Duration) -> u64 {
+        self.ticket += 1;
+        let ticket = self.ticket;
+        let Some(tx) = self.self_tx.clone() else { return ticket };
+        let spawned = std::thread::Builder::new().name("stream-open".into()).spawn(move || {
+            std::thread::sleep(delay);
+            // The engine may be gone (the app quit): the stream is dropped with the message.
+            let _ = tx.send(Cmd::Opened(Landed { ticket, result: source_of(&media, start_at, length) }));
+        });
+        if let Err(e) = spawned {
+            let tx = self.self_tx.clone().expect("checked");
+            let _ = tx.send(Cmd::Opened(Landed { ticket, result: Err(format!("no thread to open it ({e})")) }));
+        }
+        ticket
+    }
+
+    /// Stops the current stream and opens it again at `at` off this thread, paused if it was.
+    fn reopen_at(&mut self, at: f64, kind: Kind, delay: Duration) {
+        let Some(old) = self.session.take() else { return };
+        let paused = old.sink.is_paused();
+        old.sink.stop();
+        self.preloading = None;
+        let ticket = self.spawn_open(old.media.clone(), at, old.song.duration, delay);
+        let generation = old.generation;
+        self.pending = Some(Pending { ticket, generation, song: old.song, media: old.media, album: old.album, start_at: at, paused, dirty: false, kind });
+        if !paused {
+            (self.emit)(generation, Event::PlayState(PlayState::Loading));
+        }
+        (self.emit)(generation, Event::Time { current: at, duration: old.duration });
+    }
+
+    /// A stream opened off this thread: it becomes the session (or the next song), unless it
+    /// was replaced since.
+    fn landed(&mut self, l: Landed) {
+        if let Some((ticket, generation)) = self.preloading
+            && ticket == l.ticket
+        {
+            self.preloading = None;
+            return self.next_landed(generation, l.result);
+        }
+        if self.pending.as_ref().is_none_or(|p| p.ticket != l.ticket) {
+            return; // replaced since: dropping it closes the stream
+        }
+        let mut p = self.pending.take().expect("checked");
+        let mut src = match l.result {
+            Ok(src) => src,
+            Err(e) => return self.open_failed(p, e),
+        };
+        if p.dirty {
+            // Seeked while it opened: a transcode opens again there, a file seeks.
+            if src.reseek {
+                p.dirty = false;
+                p.ticket = self.spawn_open(p.media.clone(), p.start_at, p.song.duration, Duration::ZERO);
+                self.pending = Some(p);
+                return;
+            }
+            if src.source.try_seek(Duration::from_secs_f64(p.start_at)).is_ok() {
+                src.start = p.start_at;
+            }
+        }
+        let o = self.track_of(&p.song, &p.media, src, p.album);
+        match self.start_session(p.generation, &p.song, &p.media, p.album, o) {
+            Ok(mut s) => {
+                if p.paused {
+                    s.sink.pause();
+                }
+                if let Kind::Recover(n) = p.kind {
+                    s.recover = n;
+                    s.recovered_at = p.start_at;
+                }
+                self.session = Some(s);
+                if !p.paused {
+                    (self.emit)(p.generation, Event::PlayState(PlayState::Playing));
+                }
+                self.send_time();
+            }
+            Err(e) => self.open_failed(p, e),
+        }
+    }
+
+    /// An open off this thread failed: a stream that broke while playing is tried again a few
+    /// times; otherwise the app hears why (it skips or stops, `state::local`).
+    fn open_failed(&mut self, mut p: Pending, e: String) {
+        if let Kind::Recover(n) = p.kind
+            && n < MAX_RECOVER
+        {
+            eprintln!("uzumaki: stream of “{}” still broken ({e}); trying again", p.song.title);
+            p.kind = Kind::Recover(n + 1);
+            p.ticket = self.spawn_open(p.media.clone(), p.start_at, p.song.duration, recover_delay(n + 1));
+            self.pending = Some(p);
+            return;
+        }
+        let message = match p.kind {
+            Kind::Recover(_) => format!("Lost the stream of “{}”: {e}", p.song.title),
+            _ => format!("Couldn't play “{}”: {e}", p.song.title),
+        };
+        (self.emit)(p.generation, Event::Error(message));
+        (self.emit)(p.generation, Event::PlayState(PlayState::Stopped));
+    }
+
+    /// The current stream broke and won't come back by itself: open it again where it was.
+    fn recover(&mut self, e: String) {
+        let Some(s) = self.session.as_ref() else { return };
+        let at = s.position();
+        let tries = if at > s.recovered_at + RECOVERED_S { 0 } else { s.recover };
+        if !self.opens_apart(&s.media) || tries >= MAX_RECOVER {
+            let s = self.session.take().expect("checked");
+            s.sink.stop();
+            (self.emit)(s.generation, Event::Error(format!("Lost the stream of “{}”: {e}", s.song.title)));
+            (self.emit)(s.generation, Event::PlayState(PlayState::Stopped));
+            return;
+        }
+        eprintln!("uzumaki: stream of “{}” broke at {at:.1} s ({e}); opening it again", s.song.title);
+        self.reopen_at(at, Kind::Recover(tries + 1), recover_delay(tries + 1));
+    }
+
+    /// The next song, opened off this thread, arrived.
+    fn next_landed(&mut self, generation: u64, result: Result<Src, String>) {
+        let Some(want) = self.want.clone().filter(|w| w.generation == generation) else { return };
+        match result {
+            Ok(src) => {
+                let o = self.track_of(&want.song, &want.media, src, want.album);
+                self.attach_next(want, o);
+            }
+            // It can't be opened: the app finds out when it plays it (`Ended` first).
+            Err(_) => self.want = None,
+        }
     }
 
     /// A deck's chain as the sink plays it: the EQ and speed, then the tap.
@@ -427,8 +840,13 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         }
     }
 
-    fn load(&mut self, generation: u64, song: &Song, path: &Path, start_at: f64, album: bool) -> Result<Session, String> {
-        let o = self.open(song, path, start_at, album)?;
+    fn load(&mut self, generation: u64, song: &Song, media: &Media, start_at: f64, album: bool) -> Result<Session, String> {
+        let o = self.open(song, media, start_at, album)?;
+        self.start_session(generation, song, media, album, o)
+    }
+
+    /// A sink playing `o`.
+    fn start_session(&mut self, generation: u64, song: &Song, media: &Media, album: bool, o: Opened) -> Result<Session, String> {
         let sink = self.output.sink()?;
         sink.pause(); // no blip from the start while we seek
         sink.set_volume(self.gain());
@@ -448,11 +866,16 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             album,
             next: None,
             song: song.clone(),
-            path: path.to_path_buf(),
+            media: media.clone(),
+            reseek: o.reseek,
             last_pos: at,
             still: 0,
             stalls: 0,
             lost: false,
+            feed: o.feed,
+            buffering: false,
+            recover: 0,
+            recovered_at: 0.0,
         })
     }
 
@@ -462,6 +885,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             return;
         }
         self.want = next;
+        self.preloading = None;
         self.drop_next();
     }
 
@@ -493,9 +917,9 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         if let Some(s) = self.session.as_mut() {
             // Tags weren't read while ReplayGain was off.
             if rg_was_off && sound.replaygain != dsp::RgMode::Off {
-                s.rg = super::replaygain::read(&s.path);
+                s.rg = s.media.replaygain();
                 if let Some(n) = s.next.as_mut() {
-                    n.rg = super::replaygain::read(&n.path);
+                    n.rg = n.media.replaygain();
                 }
             }
             s.track.set_gain(dsp::rg_gain(&s.rg, sound, s.album));
@@ -525,7 +949,14 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         if left.is_some_and(|l| l > PRELOAD_S + fade) {
             return;
         }
-        let o = match self.open(&want.song, &want.path, 0.0, want.album) {
+        if self.opens_apart(&want.media) {
+            if self.preloading.is_none() {
+                let ticket = self.spawn_open(want.media.clone(), 0.0, want.song.duration, Duration::ZERO);
+                self.preloading = Some((ticket, want.generation));
+            }
+            return;
+        }
+        let o = match self.open(&want.song, &want.media, 0.0, want.album) {
             Ok(o) => o,
             // It can't be opened: the app finds out when it plays it (`Ended` first).
             Err(_) => {
@@ -533,7 +964,17 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
                 return;
             }
         };
-        let s = self.session.as_ref().expect("checked");
+        self.attach_next(want, o);
+    }
+
+    /// Sets the opened next song up after the current one (gapless) or for a crossfade.
+    fn attach_next(&mut self, want: NextSong, o: Opened) {
+        let fade = f64::from(self.sound.crossfade);
+        let Some(s) = self.session.as_ref() else { return };
+        if s.next.is_some() || s.ended || s.lost {
+            return;
+        }
+        let known = s.track.duration().filter(|d| *d > 0.0);
         // A crossfade needs the current file's length (the fade starts that far from its end),
         // and takes at most half of either song.
         let (ahead, deck) = match known {
@@ -550,7 +991,19 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             _ => return,
         };
         let s = self.session.as_mut().expect("checked");
-        s.next = Some(Next { generation: want.generation, song: want.song, path: want.path, album: want.album, rg: o.rg, track: o.ctl, deck, duration: o.duration, ahead });
+        s.next = Some(Next {
+            generation: want.generation,
+            song: want.song,
+            media: want.media,
+            reseek: o.reseek,
+            album: want.album,
+            rg: o.rg,
+            track: o.ctl,
+            deck,
+            duration: o.duration,
+            ahead,
+            feed: o.feed,
+        });
     }
 
     /// The player moved on to the next song by itself (gapless, or a fade began): it is the
@@ -572,7 +1025,11 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         s.switched = s.deck.switched();
         s.generation = n.generation;
         s.song = n.song;
-        s.path = n.path;
+        s.media = n.media;
+        s.reseek = n.reseek;
+        s.feed = n.feed;
+        s.buffering = false;
+        s.recover = 0;
         s.track = n.track;
         s.rg = n.rg;
         s.album = n.album;
@@ -594,6 +1051,27 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         }
     }
 
+    /// Opens the song again at `at` seconds on the same device, paused if it was (a seek in a
+    /// stream that can't seek by bytes).
+    fn reload(&mut self, at: f64) {
+        let Some(old) = self.session.take() else { return };
+        let paused = old.sink.is_paused();
+        old.sink.stop();
+        match self.load(old.generation, &old.song, &old.media, at, old.album) {
+            Ok(mut s) => {
+                if paused {
+                    s.sink.pause();
+                }
+                s.stalls = old.stalls;
+                self.session = Some(s);
+            }
+            Err(e) => {
+                (self.emit)(old.generation, Event::Error(format!("Couldn't play “{}”: {e}", old.song.title)));
+                (self.emit)(old.generation, Event::PlayState(PlayState::Stopped));
+            }
+        }
+    }
+
     /// Moves the song to the default device, where it was: paused if it was paused, or playing
     /// (`keep_paused` false: Play). No device: paused and `lost`, until Play tries again.
     fn reopen(&mut self, keep_paused: bool, stalls: u32) {
@@ -602,7 +1080,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
         let paused = keep_paused && old.sink.is_paused();
         old.sink.stop();
         self.output.close();
-        match self.load(old.generation, &old.song, &old.path, at, old.album) {
+        match self.load(old.generation, &old.song, &old.media, at, old.album) {
             Ok(mut s) => {
                 // The new decoder starts at `at` (or at 0 when it can't seek: then it says so).
                 if paused {
@@ -640,6 +1118,24 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
             (self.emit)(generation, Event::PlayState(PlayState::Ended));
             return;
         }
+        if let Some(f) = s.feed.clone() {
+            if let Some(e) = f.failed() {
+                return self.recover(e);
+            }
+            let s = self.session.as_mut().expect("checked");
+            let starving = f.starving();
+            if starving != s.buffering {
+                s.buffering = starving;
+                let state = if starving { PlayState::Loading } else { PlayState::Playing };
+                (self.emit)(s.generation, Event::PlayState(state));
+            }
+            if starving {
+                // Waiting for the network, not a device that stopped taking audio.
+                s.still = 0;
+                return;
+            }
+        }
+        let s = self.session.as_mut().expect("checked");
         let pos = s.position();
         if (pos - s.last_pos).abs() < 1e-3 {
             s.still += 1;
@@ -698,7 +1194,7 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
 }
 
 /// The player thread.
-fn run(rx: mpsc::Receiver<Cmd>, on_event: impl Fn(u64, Event), gain: Gain) {
+fn run(rx: mpsc::Receiver<Cmd>, tx: Sender<Cmd>, on_event: impl Fn(u64, Event), gain: Gain) {
     let mute = ["UZUMAKI_MUTE", "CADENCE_MUTE"].iter().any(|k| std::env::var(k).is_ok_and(|v| v == "1"));
     // AirPlay: the way to the speaker (None in tests; it carries nothing until one is connected).
     let tap: Option<Arc<dyn CastSink>> = match (crate::airplay::local_feed(), crate::cast::local_feed()) {
@@ -709,6 +1205,7 @@ fn run(rx: mpsc::Receiver<Cmd>, on_event: impl Fn(u64, Event), gain: Gain) {
     };
     let mut engine = Engine::new(DeviceOutput::default(), on_event, mute).with_tap(tap);
     engine.tap_gain = gain;
+    engine.self_tx = Some(tx);
     engine.run(rx);
 }
 
@@ -866,7 +1363,7 @@ mod tests {
     }
 
     fn play_cmd(generation: u64, title: &str, duration: f64, path: &Path, start_at: f64) -> Cmd {
-        Cmd::Play { generation, song: song(title, duration), path: path.to_path_buf(), start_at, volume: 0.5, album: false }
+        Cmd::Play { generation, song: song(title, duration), media: Media::File(path.to_path_buf()), start_at, volume: 0.5, album: false }
     }
 
     fn states(log: &Log) -> Vec<PlayState> {
@@ -931,6 +1428,318 @@ mod tests {
         e.handle(Cmd::Stop);
         assert!(out.closed.load(Ordering::SeqCst));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_subsonic_transcode_seeks_by_opening_again_at_the_time() {
+        use crate::subsonic::{self as ss, fake};
+        let f = fake::start();
+        let client = Arc::new(ss::Client::new(&f.url, ss::Auth::Password { user: "ann".into(), password: fake::PASSWORD.into() }));
+        let remote = |quality| ss::play::Remote { client: client.clone(), id: "s1".into(), extra: None, quality, time_offset: true };
+        let (mut e, log) = engine(FakeOutput::default());
+        let media = Media::Remote(Arc::new(remote(ss::Quality::High)));
+        e.handle(Cmd::Play { generation: 1, song: song("Remote", 20.0), media, start_at: 0.0, volume: 0.5, album: false });
+        assert_eq!(states(&log), [PlayState::Loading, PlayState::Playing]);
+        assert!(e.session.as_ref().unwrap().reseek);
+        e.handle(Cmd::Seek(12.0));
+        let s = e.session.as_ref().unwrap();
+        assert!((s.position() - 12.0).abs() < 0.1, "{}", s.position());
+        assert_eq!(f.streams.load(std::sync::atomic::Ordering::SeqCst), 2, "opened again for the seek");
+        // An original seeks inside its stream (by bytes), with no new song request.
+        let media = Media::Remote(Arc::new(remote(ss::Quality::Original)));
+        e.handle(Cmd::Play { generation: 2, song: song("Remote", 20.0), media, start_at: 0.0, volume: 0.5, album: false });
+        assert!(!e.session.as_ref().unwrap().reseek);
+        // A server that is off: an error, then stopped (no hang).
+        let media = Media::Missing("the Subsonic server isn't connected".into());
+        e.handle(Cmd::Play { generation: 3, song: song("Gone", 20.0), media, start_at: 0.0, volume: 0.5, album: false });
+        let l = log.lock().unwrap();
+        assert!(l.iter().any(|(g, ev)| *g == 3 && matches!(ev, Event::Error(m) if m.contains("isn't connected"))));
+        assert!(matches!(l.last(), Some((3, Event::PlayState(PlayState::Stopped)))));
+    }
+
+    #[test]
+    fn a_subsonic_opus_original_plays_as_it_is_and_seeks_by_bytes() {
+        use crate::subsonic::{self as ss, fake};
+        let f = fake::start();
+        let client = Arc::new(ss::Client::new(&f.url, ss::Auth::Password { user: "ann".into(), password: fake::PASSWORD.into() }));
+        let extra = Some(ss::Extra { suffix: "opus".into(), rg: None, size: fake::OPUS.len() as u64 });
+        let r = ss::play::Remote { client, id: "sopus".into(), extra, quality: ss::Quality::Original, time_offset: true };
+        let src = open_remote(&r, 1.5, 3.0).unwrap();
+        assert!(!src.reseek && src.start == 1.5, "an original seeks inside its stream");
+        assert_eq!((src.source.channels(), src.source.sample_rate()), (2, 48_000));
+        // What plays is the rest of the song: 0.5 s of silence, then the 880 Hz tone at 2 s.
+        let feed = src.feed.clone().unwrap();
+        // The whole rest (1.5 s) decoded first: a feed that runs dry plays silence.
+        feed.wait_ready(1.45, Duration::from_secs(20)).unwrap();
+        let mut pcm = Vec::new();
+        let mut source = src.source;
+        while pcm.len() < 72_000 * 2 {
+            match source.next() {
+                Some(s) => pcm.push(s),
+                None => break,
+            }
+        }
+        assert_eq!(feed.failed(), None);
+        let level = |a: usize, b: usize| (pcm[a * 96..b * 96].iter().map(|s| s * s).sum::<f32>() / ((b - a) * 96) as f32).sqrt();
+        // In 10 ms windows (480 frames, 960 samples / 10 = 96 per ms).
+        assert!(level(0, 450) < 0.01, "the silence first: {}", level(0, 450));
+        assert!(level(550, 1400) > 0.2, "then the tone: {}", level(550, 1400));
+        let log = f.log.lock().unwrap().clone();
+        assert!(log.iter().all(|e| !e.contains("transcode")), "no conversion asked for: {log:?}");
+        assert!(log.iter().any(|e| e == "stream bytes=0- format=raw"), "{log:?}");
+    }
+
+    #[test]
+    fn opus_files_open_by_their_content() {
+        let dir = tmp_dir("opus");
+        // A `.ogg` holding Opus, and a `.opus`: both decode, with the right length.
+        for name in ["a.ogg", "b.opus", "c.OPUS"] {
+            let path = dir.join(name);
+            std::fs::write(&path, crate::subsonic::fake::OPUS).unwrap();
+            let mut d = open_decoder(&path).unwrap();
+            assert_eq!(d.total_duration(), Some(Duration::from_secs(3)), "{name}");
+            d.try_seek(Duration::from_secs(2)).unwrap();
+            let n = d.count();
+            assert!(n.abs_diff(96_000) <= 2, "{name}: {n}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ------------------------------------------------ streams opened off the player thread
+
+    fn remote_media(f: &crate::subsonic::fake::Fake, id: &str, quality: crate::subsonic::Quality) -> Media {
+        use crate::subsonic as ss;
+        let client = Arc::new(ss::Client::new(&f.url, ss::Auth::Password { user: "ann".into(), password: ss::fake::PASSWORD.into() }));
+        let extra = Some(ss::Extra { suffix: "wav".into(), rg: None, size: 0 });
+        Media::Remote(Arc::new(ss::play::Remote { client, id: id.into(), extra, quality, time_offset: true }))
+    }
+
+    /// An engine that opens streams on threads (as in the app); `land` hands it their answers.
+    type AsyncEngine<E> = (Engine<FakeOutput, E>, Log, mpsc::Receiver<Cmd>);
+
+    fn async_engine(out: FakeOutput) -> AsyncEngine<impl Fn(u64, Event)> {
+        let (mut e, log) = engine(out);
+        let (tx, rx) = mpsc::channel();
+        e.self_tx = Some(tx);
+        (e, log, rx)
+    }
+
+    fn land<O: Output, E: Fn(u64, Event)>(e: &mut Engine<O, E>, rx: &mpsc::Receiver<Cmd>) {
+        let c = rx.recv_timeout(Duration::from_secs(20)).expect("an open came back");
+        assert!(matches!(c, Cmd::Opened(_)), "{c:?}");
+        e.handle(c);
+    }
+
+    fn play_remote(generation: u64, media: Media) -> Cmd {
+        Cmd::Play { generation, song: song("Remote", 20.0), media, start_at: 0.0, volume: 0.5, album: false }
+    }
+
+    fn errors(log: &Log) -> Vec<String> {
+        log.lock().unwrap().iter().filter_map(|(_, e)| if let Event::Error(m) = e { Some(m.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_stream_opens_off_the_player_thread_and_pause_and_seek_wait_for_it() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        f.faults.delay_ms.store(300, Ordering::SeqCst);
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        let t = Instant::now();
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::High)));
+        e.handle(Cmd::Pause);
+        e.handle(Cmd::Seek(12.0));
+        assert!(t.elapsed() < Duration::from_millis(200), "the player thread didn't wait for the server");
+        assert!(e.session.is_none() && e.pending.is_some());
+        assert_eq!(events_of(&log, 1), ["now Remote", "Loading", "Paused"]);
+        // The first open (at 0) lands stale: a transcode opens again at 12 s.
+        land(&mut e, &rx);
+        assert!(e.session.is_none());
+        land(&mut e, &rx);
+        let s = e.session.as_ref().expect("playing");
+        assert!(s.sink.is_paused(), "still paused");
+        assert!((s.position() - 12.0).abs() < 0.01, "{}", s.position());
+        let log_lines = f.log.lock().unwrap().clone();
+        assert!(log_lines.iter().any(|l| l == "stream transcode format=mp3 timeOffset=12"), "{log_lines:?}");
+        assert_eq!(events_of(&log, 1), ["now Remote", "Loading", "Paused"], "no Playing while paused");
+        e.handle(Cmd::Resume);
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Playing"));
+        // Some audio from 12 s on.
+        pull(&out, 8000);
+        assert!((e.session.as_ref().unwrap().position() - 13.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_play_while_one_opens_replaces_it_and_stop_drops_it() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        f.faults.delay_ms.store(200, Ordering::SeqCst);
+        let (mut e, log, rx) = async_engine(FakeOutput::default());
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::Original)));
+        e.handle(play_remote(2, remote_media(&f, "s1", Quality::Original)));
+        land(&mut e, &rx); // generation 1's: dropped
+        land(&mut e, &rx);
+        assert_eq!(e.session.as_ref().unwrap().generation, 2);
+        assert_eq!(events_of(&log, 1), ["now Remote", "Loading"]);
+        assert_eq!(events_of(&log, 2), ["now Remote", "Loading", "Playing"]);
+        e.handle(play_remote(3, remote_media(&f, "s1", Quality::Original)));
+        e.handle(Cmd::Stop);
+        land(&mut e, &rx);
+        assert!(e.session.is_none() && e.pending.is_none());
+    }
+
+    #[test]
+    fn a_seek_in_a_transcode_opens_it_again_at_the_time() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::DataSaver)));
+        land(&mut e, &rx);
+        pull(&out, 8000);
+        e.handle(Cmd::Seek(15.0));
+        assert!(e.pending.is_some(), "opening again");
+        land(&mut e, &rx);
+        let s = e.session.as_ref().unwrap();
+        assert!((s.position() - 15.0).abs() < 0.01, "{}", s.position());
+        assert!(f.log.lock().unwrap().iter().any(|l| l == "stream transcode format=mp3 timeOffset=15"));
+        assert_eq!(events_of(&log, 1), ["now Remote", "Loading", "Playing", "Loading", "Playing"]);
+        // An original seeks inside its stream instead (no new request).
+        let before = f.streams.load(Ordering::SeqCst);
+        e.handle(play_remote(2, remote_media(&f, "s1", Quality::Original)));
+        land(&mut e, &rx);
+        assert!(!e.session.as_ref().unwrap().reseek);
+        assert_eq!(f.streams.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn a_stream_running_dry_says_loading_and_the_clock_stands_still() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::Original)));
+        land(&mut e, &rx);
+        // Starve it by hand: drop what is decoded, and pull more than there is.
+        let feed = e.session.as_ref().unwrap().feed.clone().unwrap();
+        pull(&out, 8000);
+        let at = e.session.as_ref().unwrap().position();
+        // The decode thread is ahead; force a moment of silence with a seek it hasn't served yet.
+        {
+            let mut q = out.queues.lock().unwrap();
+            let last = q.last_mut().unwrap();
+            let _ = last.try_seek(Duration::from_secs_f64(at));
+            // Right after the seek, nothing is decoded for the new place: silence.
+            let first: Vec<f32> = last.by_ref().take(4).collect();
+            assert_eq!(first, [0.0; 4]);
+        }
+        assert!(feed.starving());
+        e.tick();
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Loading"));
+        assert!((e.session.as_ref().unwrap().position() - at).abs() < 0.01, "silence isn't song time");
+        feed.wait_ready(0.5, Duration::from_secs(5)).unwrap();
+        pull(&out, 800);
+        e.tick();
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Playing"));
+    }
+
+    #[test]
+    fn a_transcode_cut_short_is_opened_again_where_it_broke() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        // 5 s of audio, then the server closes the connection.
+        f.faults.cut_after.store(44 + 16000 * 5, Ordering::SeqCst);
+        f.faults.drops.store(1, Ordering::SeqCst);
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::High)));
+        land(&mut e, &rx);
+        pull(&out, 40_000 + 2000); // the 5 s, then silence
+        let feed = e.session.as_ref().unwrap().feed.clone().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while feed.failed().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        e.tick();
+        assert!(e.pending.is_some(), "opening again");
+        land(&mut e, &rx);
+        let s = e.session.as_ref().expect("playing again");
+        assert!((s.position() - 5.0).abs() < 0.01, "{}", s.position());
+        assert!(f.log.lock().unwrap().iter().any(|l| l == "stream transcode format=mp3 timeOffset=5"));
+        assert!(errors(&log).is_empty());
+        assert!(!events_of(&log, 1).contains(&"Ended".to_string()));
+    }
+
+    #[test]
+    fn a_server_gone_while_playing_stops_with_a_server_message() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        f.faults.cut_after.store(60_000, Ordering::SeqCst);
+        f.faults.drops.store(1, Ordering::SeqCst);
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::Original)));
+        land(&mut e, &rx);
+        f.faults.down.store(true, Ordering::SeqCst);
+        pull(&out, 60_000);
+        let feed = e.session.as_ref().unwrap().feed.clone().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while feed.failed().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        e.tick();
+        for _ in 0..MAX_RECOVER {
+            land(&mut e, &rx);
+        }
+        assert!(e.session.is_none() && e.pending.is_none());
+        let errs = errors(&log);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].starts_with("Lost the stream of “Remote”: Couldn't reach the server"), "{errs:?}");
+        assert!(crate::subsonic::play::server_wide(&errs[0]));
+        assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Stopped"));
+    }
+
+    #[test]
+    fn a_song_missing_on_the_server_fails_with_not_found() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        let (mut e, log, rx) = async_engine(FakeOutput::default());
+        e.handle(play_remote(1, remote_media(&f, "s404", Quality::Original)));
+        land(&mut e, &rx);
+        assert_eq!(errors(&log), ["Couldn't play “Remote”: Not found on the server: Song not found"]);
+        assert_eq!(events_of(&log, 1), ["now Remote", "Loading", "Stopped"]);
+        assert!(!crate::subsonic::play::server_wide(&errors(&log)[0]));
+    }
+
+    #[test]
+    fn the_next_stream_opens_off_the_thread_and_plays_gapless() {
+        use crate::subsonic::{Quality, fake};
+        let f = fake::start();
+        let out = FakeOutput::default();
+        let (mut e, log, rx) = async_engine(out.clone());
+        e.handle(Cmd::Sound(Sound { gapless: true, ..Sound::default() }));
+        e.handle(play_remote(1, remote_media(&f, "s1", Quality::Original)));
+        land(&mut e, &rx);
+        let next = NextSong { generation: 2, song: song("Next", 20.0), media: remote_media(&f, "s2", Quality::Original), album: false };
+        e.handle(Cmd::SetNext(Some(next)));
+        pull(&out, 8000 * 12); // 8 s left
+        e.tick();
+        assert!(e.preloading.is_some());
+        land(&mut e, &rx);
+        assert!(matches!(e.session.as_ref().unwrap().next.as_ref().map(|n| n.ahead), Some(Ahead::Queued)));
+        // The rest of the first song, then the second's first second, in the same sink.
+        let first = e.session.as_ref().unwrap().track.clone();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !first.done() && Instant::now() < until {
+            pull(&out, 800);
+        }
+        assert!(first.done());
+        pull(&out, 8000);
+        e.tick();
+        assert_eq!(events_of(&log, 2), ["now Next", "Playing"]);
+        assert_eq!(out.queues.lock().unwrap().len(), 1, "the same sink");
+        let at = e.session.as_ref().unwrap().position();
+        assert!(at > 0.9 && at <= 1.2, "{at}");
     }
 
     #[test]
@@ -1259,7 +2068,7 @@ mod tests {
     }
 
     fn next_cmd(generation: u64, title: &str, path: &Path) -> Cmd {
-        Cmd::SetNext(Some(NextSong { generation, song: song(title, 0.0), path: path.to_path_buf(), album: false }))
+        Cmd::SetNext(Some(NextSong { generation, song: song(title, 0.0), media: Media::File(path.to_path_buf()), album: false }))
     }
 
     fn events_of(log: &Log, generation: u64) -> Vec<String> {
@@ -1402,6 +2211,211 @@ mod tests {
         let db = 20.0 * (cut / flat).log10();
         assert!((db + 12.0).abs() < 0.5, "the speaker copy is 12 dB down: {db}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RMS per 10 ms of `secs` seconds of `src` (mono mix), once that much is decoded.
+    fn envelope(src: &mut Src, secs: f64) -> Vec<f64> {
+        let (rate, ch) = (src.source.sample_rate() as usize, src.source.channels() as usize);
+        if let Some(f) = &src.feed {
+            f.wait_ready(secs, Duration::from_secs(30)).expect("decoded");
+        }
+        let win = rate / 100 * ch;
+        let n = (secs * rate as f64) as usize * ch / win * win;
+        let v: Vec<f32> = src.source.by_ref().take(n).collect();
+        v.chunks(win).map(|w| (w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / w.len() as f64).sqrt()).collect()
+    }
+
+    /// The lag (10 ms steps, ±1 s) where envelope `h` lines up best with `w`, and how well.
+    fn best_lag(h: &[f64], w: &[f64]) -> (i32, f64) {
+        (-100i32..=100)
+            .map(|l| {
+                let n = h.len().min(w.len()).saturating_sub(100);
+                let (a, b) = if l >= 0 { (&h[l as usize..], w) } else { (h, &w[(-l) as usize..]) };
+                (l, correlation(&a[..n.min(a.len())], &b[..n.min(b.len())]))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, 0.0))
+    }
+
+    fn correlation(a: &[f64], b: &[f64]) -> f64 {
+        let n = a.len().min(b.len());
+        let (a, b) = (&a[..n], &b[..n]);
+        let (ma, mb) = (a.iter().sum::<f64>() / n as f64, b.iter().sum::<f64>() / n as f64);
+        let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+        let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
+        if va <= 0.0 || vb <= 0.0 { 0.0 } else { cov / (va * vb).sqrt() }
+    }
+
+    /// Every song of a real Subsonic server, in every quality, through the player as the app runs
+    /// it (streams opened off the thread, a fake device pulling the sink): first audio, the
+    /// clock, a seek (bytes for files, `timeOffset` for transcodes), and that the audio after the
+    /// seek is the song at that time (its loudness envelope against the original's, opened by
+    /// bytes). Never part of a normal run (needs the server; no audio device is used).
+    /// `UZUMAKI_SUBSONIC_TEST_URL=… UZUMAKI_SUBSONIC_TEST_USER=… UZUMAKI_SUBSONIC_TEST_PASSWORD=…
+    /// cargo test -p uzumaki live_subsonic -- --ignored --nocapture --test-threads=1`
+    /// (`UZUMAKI_SUBSONIC_TEST_ONLY=<title part>`, `UZUMAKI_SUBSONIC_TEST_SUFFIX=opus` narrow it).
+    #[test]
+    #[ignore]
+    fn live_subsonic_server_streams_every_song() {
+        use crate::subsonic::{self as ss, Quality};
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+        let cfg = ss::Config { enabled: true, url: var("UZUMAKI_SUBSONIC_TEST_URL"), user: var("UZUMAKI_SUBSONIC_TEST_USER"), ..Default::default() };
+        let client = Arc::new(cfg.client(var("UZUMAKI_SUBSONIC_TEST_PASSWORD")));
+        let info = client.test().expect("test connection");
+        println!("server: {}", info.summary());
+        let (lib, _) = ss::library::sync(&client, &cfg.owner(), &Default::default(), &|_| {}).expect("sync");
+        assert!(!lib.songs.is_empty());
+        let only = std::env::var("UZUMAKI_SUBSONIC_TEST_ONLY").ok();
+        let only_suffix = std::env::var("UZUMAKI_SUBSONIC_TEST_SUFFIX").ok();
+        let mut failures = Vec::new();
+        let mut per_format: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for song in lib.songs.iter().filter(|s| only.as_ref().is_none_or(|o| s.title.contains(o.as_str()))) {
+            let suffix = lib.extras.get(&song.id).map_or(String::new(), |e| e.suffix.clone());
+            if only_suffix.as_ref().is_some_and(|o| !suffix.eq_ignore_ascii_case(o)) {
+                continue;
+            }
+            for quality in Quality::ALL {
+                let r = Arc::new(ss::play::Remote {
+                    client: client.clone(),
+                    id: ss::raw_id(&song.id).into(),
+                    extra: lib.extras.get(&song.id).cloned(),
+                    quality,
+                    time_offset: info.transcode_offset,
+                });
+                let label = format!("{:<8} {:<28} {:<9}", suffix, song.title.chars().take(28).collect::<String>(), format!("{quality:?}"));
+                let run = || -> Result<String, String> {
+                    // The player, as in the app.
+                    let out = FakeOutput::default();
+                    let (mut e, log, rx) = async_engine(out.clone());
+                    e.mute = false; // no device anyway: the samples are only counted
+                    let started = Instant::now();
+                    e.handle(Cmd::Play { generation: 1, song: song.clone(), media: Media::Remote(r.clone()), start_at: 0.0, volume: 0.5, album: false });
+                    let c = rx.recv_timeout(Duration::from_secs(45)).map_err(|_| "no answer to the open".to_string())?;
+                    e.handle(c);
+                    let first = started.elapsed();
+                    if let Some(err) = errors(&log).first() {
+                        return Err(err.clone());
+                    }
+                    let s = e.session.as_ref().ok_or("no session")?;
+                    let (reseek, feed) = (s.reseek, s.feed.clone().ok_or("no feed")?);
+                    feed.wait_ready(1.0, Duration::from_secs(30))?;
+                    let (rate, ch) = (feed.rate() as usize, feed.channels() as usize);
+                    let loud = out.queues.lock().unwrap().last_mut().unwrap().by_ref().take(rate * ch).filter(|x| x.abs() > 1e-4).count();
+                    let at1 = e.session.as_ref().unwrap().position();
+                    if (at1 - 1.0).abs() > 0.05 {
+                        return Err(format!("clock after 1 s of audio: {at1:.3}"));
+                    }
+                    // Seek: by bytes (the sink takes it on the "audio thread": pull meanwhile).
+                    let target = (song.duration * 0.5).min(30.0).floor().max(1.0);
+                    let seek_started = Instant::now();
+                    if reseek {
+                        e.handle(Cmd::Seek(target));
+                        let c = rx.recv_timeout(Duration::from_secs(45)).map_err(|_| "no answer to the seek".to_string())?;
+                        e.handle(c);
+                    } else {
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let (o2, st) = (out.clone(), stop.clone());
+                        let feeder = std::thread::spawn(move || {
+                            while !st.load(Ordering::SeqCst) {
+                                let _ = o2.queues.lock().unwrap().last_mut().unwrap().next();
+                            }
+                        });
+                        e.handle(Cmd::Seek(target));
+                        stop.store(true, Ordering::SeqCst);
+                        feeder.join().unwrap();
+                    }
+                    let seek_ms = seek_started.elapsed().as_millis();
+                    if let Some(err) = errors(&log).first() {
+                        return Err(err.clone());
+                    }
+                    let at = e.session.as_ref().ok_or("no session after the seek")?.position();
+                    if (at - target).abs() > 0.05 {
+                        return Err(format!("clock after the seek to {target}: {at:.3}"));
+                    }
+                    // The audio there is the song there: this quality's stream opened at the
+                    // target, against the original opened by bytes at the target (and at 0).
+                    let mut here = open_remote(&r, target, song.duration)?;
+                    let orig = ss::play::Remote { quality: Quality::Original, ..(*r).clone() };
+                    let mut want = open_remote(&orig, target, song.duration)?;
+                    let mut zero = open_remote(&orig, 0.0, song.duration)?;
+                    let secs = (song.duration - target - 0.5).min(2.9);
+                    if let Ok(dir) = std::env::var("UZUMAKI_SUBSONIC_TEST_DUMP") {
+                        // Raw f32 PCM of both sides, to compare outside (debugging a mismatch).
+                        for (name, src) in [("here", &mut here), ("want", &mut want)] {
+                            let (rate, ch) = (src.source.sample_rate(), src.source.channels());
+                            if let Some(f) = &src.feed {
+                                let _ = f.wait_ready(2.9, Duration::from_secs(30));
+                            }
+                            let v: Vec<u8> = src.source.by_ref().take((rate as usize) * ch as usize * 2).flat_map(f32::to_le_bytes).collect();
+                            let _ = std::fs::write(format!("{dir}/{}-{quality:?}-{name}-{rate}x{ch}.f32", song.title), v);
+                        }
+                        let (mut h2, mut w2) = (open_remote(&r, target, song.duration)?, open_remote(&orig, target, song.duration)?);
+                        std::mem::swap(&mut here, &mut h2);
+                        std::mem::swap(&mut want, &mut w2);
+                    }
+                    let (h, w, z) = (envelope(&mut here, secs), envelope(&mut want, secs), envelope(&mut zero, secs));
+                    let (cw, cz) = (correlation(&h, &w), correlation(&h, &z));
+                    // How far this stream's audio is from the original's at the same time: the lag
+                    // (10 ms steps, ±1 s) where their loudness lines up best. Within ±100 ms
+                    // passes: an MP3 conversion is off by its encoder delay (~26 ms) and frame
+                    // size (~26 ms), and ffmpeg's cut at `timeOffset`. Checked against ffmpeg's
+                    // own decode of the files (2026-12-03): byte seeks +20 ms, conversions −30 ms.
+                    // A song at the wrong place is seconds off, or matches nowhere.
+                    let lag = best_lag(&h, &w);
+                    let lag_ms = lag.0 * 10;
+                    if secs >= 1.5 && (lag_ms.abs() > 100 || lag.1 < 0.5) {
+                        return Err(format!(
+                            "audio after the seek isn't the song at {target} s: best match {lag_ms:+} ms off (r {:.2}; same time r {cw:.2}, at 0 s r {cz:.2}; stream from {} s, reseek {})",
+                            lag.1, here.start, here.reseek
+                        ));
+                    }
+                    // The original's own seek (the reference above) against the original decoded
+                    // from its start up to the target: they must agree to the 10 ms step.
+                    if quality == Quality::Original && secs >= 1.5 {
+                        let mut seeked = open_remote(&orig, target, song.duration)?;
+                        let mut from0 = open_remote(&orig, 0.0, song.duration)?;
+                        let (rate, ch) = (from0.source.sample_rate() as usize, from0.source.channels() as usize);
+                        let mut left = (target * rate as f64) as usize * ch;
+                        while left > 0 {
+                            let n = left.min(rate * ch / 2);
+                            if let Some(f) = &from0.feed {
+                                f.wait_ready(0.5, Duration::from_secs(30))?;
+                            }
+                            left -= from0.source.by_ref().take(n).count();
+                        }
+                        let (s, z) = (envelope(&mut seeked, secs), envelope(&mut from0, secs));
+                        let own = best_lag(&s, &z);
+                        if own.0 != 0 || own.1 < 0.9 {
+                            return Err(format!("the original's seek to {target} s is {:+} ms off its decode from 0 (r {:.2})", own.0 * 10, own.1));
+                        }
+                    }
+                    Ok(format!(
+                        "first audio {:>4} ms, {} Hz × {ch}, loud {:>3}%, seek to {target:>4.0} s {} {seek_ms:>4} ms, audio {lag_ms:+4} ms off (r {:.2}; at 0 s r {cz:.2})",
+                        first.as_millis(),
+                        rate,
+                        loud * 100 / (rate * ch),
+                        if reseek { "by reopening" } else { "by bytes    " },
+                        lag.1,
+                    ))
+                };
+                match run() {
+                    Ok(line) => {
+                        println!("ok   {label} {line}");
+                        per_format.entry(format!("{suffix} {quality:?}")).or_default().push("ok".into());
+                    }
+                    Err(e) => {
+                        println!("FAIL {label} {e}");
+                        per_format.entry(format!("{suffix} {quality:?}")).or_default().push("FAIL".into());
+                        failures.push(format!("{label}: {e}"));
+                    }
+                }
+            }
+        }
+        println!("\nper format and quality:");
+        for (k, v) in &per_format {
+            println!("  {k:<20} {}/{} ok", v.iter().filter(|x| *x == "ok").count(), v.len());
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

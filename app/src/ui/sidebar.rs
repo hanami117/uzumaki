@@ -43,13 +43,15 @@ enum Nav {
     LocalSongs,
     Folders,
     Stats,
+    /// The Subsonic server's library, when one is set up (both modes).
+    Subsonic,
 }
 
 const TOP: [Nav; 4] = [Nav::Search, Nav::Home, Nav::New, Nav::Radio];
 
 /// Every sidebar entry the user can hide (Settings → General → Sidebar), as (id, label), in sidebar
 /// order. Ids are stored in `Settings::hidden_nav`.
-pub const NAV_ITEMS: [(&str, &str); 18] = [
+pub const NAV_ITEMS: [(&str, &str); 19] = [
     ("nav-search", "Search"),
     ("nav-home", "Home"),
     ("nav-new", "New"),
@@ -64,6 +66,7 @@ pub const NAV_ITEMS: [(&str, &str); 18] = [
     ("nav-local-artists", "Artists"),
     ("nav-local-albums", "Albums"),
     ("nav-folders", "Folders"),
+    ("nav-subsonic", "Subsonic"),
     ("nav-stats", "Stats"),
     ("nav-playlists", "All Playlists"),
     ("favourites", "Favourite Songs"),
@@ -71,7 +74,7 @@ pub const NAV_ITEMS: [(&str, &str); 18] = [
 ];
 
 /// The entries local only mode keeps; every other one is Apple Music's.
-pub const LOCAL_NAV: [&str; 6] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-stats"];
+pub const LOCAL_NAV: [&str; 7] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-subsonic", "nav-stats"];
 /// The entries only local only mode has.
 const LOCAL_ONLY_NAV: [&str; 3] = ["nav-local-artists", "nav-local-albums", "nav-folders"];
 
@@ -82,6 +85,9 @@ fn uzu_count(s: &State) -> usize {
 }
 
 fn shown(s: &State, id: &str) -> bool {
+    if id == "nav-subsonic" && !s.subsonic_on() {
+        return false;
+    }
     !s.nav_hidden(id) && if s.local_only() { LOCAL_NAV.contains(&id) } else { !LOCAL_ONLY_NAV.contains(&id) }
 }
 
@@ -94,8 +100,8 @@ pub fn nav_choices(local: bool) -> Vec<(&'static str, &'static str)> {
         NAV_ITEMS.into_iter().filter(|(id, _)| !LOCAL_ONLY_NAV.contains(id)).collect()
     }
 }
-const LIBRARY: [Nav; 7] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::Songs, Nav::MadeForYou, Nav::LocalFiles, Nav::Stats];
-const LOCAL_LIBRARY: [Nav; 5] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::LocalSongs, Nav::Folders, Nav::Stats];
+const LIBRARY: [Nav; 8] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::Songs, Nav::MadeForYou, Nav::LocalFiles, Nav::Subsonic, Nav::Stats];
+const LOCAL_LIBRARY: [Nav; 6] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::LocalSongs, Nav::Folders, Nav::Subsonic, Nav::Stats];
 
 /// The Library entries of the current mode.
 fn library(s: &State) -> &'static [Nav] {
@@ -121,16 +127,18 @@ impl Nav {
             Nav::LocalSongs => ("nav-local", &icons::SONGS, "Songs", Route::LocalFiles),
             Nav::Folders => ("nav-folders", &icons::LOCAL_FILES, "Folders", Route::Folders { path: None }),
             Nav::Stats => ("nav-stats", &icons::STATS, "Stats", Route::Stats),
+            Nav::Subsonic => ("nav-subsonic", &icons::SUBSONIC_MARK, "Subsonic", Route::Subsonic(crate::state::SubsonicTab::Albums)),
         }
     }
 
     fn active(self, route: &Route) -> bool {
         let target = self.info().3;
         match (self, route) {
-            (Nav::Artists, Route::Artist { id, .. }) => !crate::local::view::is_artist_id(id),
+            (Nav::Artists, Route::Artist { id, .. }) => !crate::local::view::is_artist_id(id) && !crate::subsonic::is_artist_id(id),
             (Nav::Artists, Route::ArtistShelf { .. }) => true,
             (Nav::LocalArtists, Route::Artist { id, .. }) => crate::local::view::is_artist_id(id),
             (Nav::Folders, Route::Folders { .. }) => true,
+            (Nav::Subsonic, r) => r.subsonic(),
             _ => *route == target,
         }
     }
@@ -297,7 +305,7 @@ struct Rows {
     pins: usize,
     pins_open: bool,
     /// The Library entries not hidden, in order (`lib[..lib_n]`).
-    lib: [Nav; 7],
+    lib: [Nav; 8],
     lib_n: usize,
     all_playlists: bool,
     /// Favourite Songs shows (`State::favourites_card`: Apple's, or the local favourites').
@@ -763,8 +771,10 @@ mod hide_tests {
         // Favourite Songs is the local favourites' page (Apple's stays hidden with the rest).
         assert_eq!(keys(&s), ["h-Library", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-stats", "h-Playlists", "pl-local-favourites"]);
         // The rail lists the same ones, and Local Files is called Songs there.
-        assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders", "Stats"]);
-        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Stats"]);
+        // Subsonic is in the list but shows only once a server is set up.
+        assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
+        assert!(!shown(&s, "nav-subsonic"));
+        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
         let top: Vec<_> = TOP.iter().filter(|n| shown(&s, n.info().0)).map(|n| n.info().0).collect();
         assert_eq!(top, ["nav-search"]);
         assert_eq!(s.settings.pins.len(), 1, "pins stay in the settings");
@@ -782,8 +792,21 @@ mod hide_tests {
         assert_eq!(lib, ["nav-recent", "nav-artists", "nav-albums", "nav-songs", "nav-mfy", "nav-local", "nav-stats", "nav-playlists"]);
         assert_eq!(Nav::LocalFiles.info().2, "Local Files");
         let chips: Vec<&str> = nav_choices(false).iter().map(|c| c.0).collect();
-        assert_eq!(chips.len(), 15, "the choices before, and Stats");
+        assert_eq!(chips.len(), 16, "the choices before, Stats and Subsonic");
         assert!(!chips.contains(&"nav-folders") && !chips.contains(&"nav-local-albums"));
+    }
+
+    #[test]
+    fn subsonic_shows_in_both_modes_once_set_up() {
+        let mut s = State::offline();
+        assert!(!keys(&s).contains(&"nav-subsonic".to_string()));
+        s.settings.subsonic = crate::subsonic::Config { enabled: true, url: "http://h".into(), user: "ann".into(), ..Default::default() };
+        assert!(keys(&s).contains(&"nav-subsonic".to_string()));
+        s.set_music_source(crate::settings::MusicSource::LocalOnly);
+        assert!(keys(&s).contains(&"nav-subsonic".to_string()));
+        assert!(rail_keys(&s).iter().any(|k| k.contains("nav-subsonic")));
+        s.route = Route::Artist { id: "subsonic-artist:a".into(), name: "A".into() };
+        assert!(Nav::Subsonic.active(&s.route) && !Nav::Artists.active(&s.route));
     }
 
     fn rail_keys(s: &State) -> Vec<String> {

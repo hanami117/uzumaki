@@ -168,6 +168,26 @@ fn pcm(v: i16, frames: usize) -> Vec<u8> {
     std::iter::repeat_n(v.to_le_bytes(), frames * 2).flatten().collect()
 }
 
+/// The bridge's first audio, sent the way a live capture sends it: again and again until the
+/// speaker gets it. `Event::Capture(true)` goes out as the helper connects, and the speaker is fed
+/// on the group thread right after; a chunk the pump reads before that is dropped (as a live
+/// source's should be). A test that sent one chunk once lost it whenever the test thread got
+/// there first (seen on a loaded Linux run: "timed out waiting for the first audio"). Each chunk
+/// is written split mid-frame. Returns how many samples of `v` arrived (whole chunks).
+fn first_audio(r: &Rig, bridge: &mut UnixStream, v: i16) -> usize {
+    let chunk = pcm(v, 4096);
+    let mut heard = 0;
+    wait_for("the bridge's first audio", || {
+        heard = r.samples().iter().filter(|&&s| s == v).count();
+        if heard == 0 {
+            bridge.write_all(&chunk[..4097]).unwrap();
+            bridge.write_all(&chunk[4097..]).unwrap();
+        }
+        heard > 0 && heard % 8192 == 0
+    });
+    heard
+}
+
 fn opts() -> Connect {
     Connect { volume: 30, password: None, auth: None }
 }
@@ -217,9 +237,8 @@ fn a_seek_flushes_and_drops_the_audio_on_its_way() {
     r.ctl.connect_named("bedroom", opts());
     r.wait("the capture request", |e| *e == Event::Capture(true));
     let mut bridge = r.bridge();
-    bridge.write_all(&pcm(0x1111, 4096)).unwrap();
+    first_audio(&r, &mut bridge, 0x1111);
     r.on();
-    wait_for("the first audio", || r.samples().iter().filter(|&&s| s == 0x1111).count() == 8192);
     // The seek: what is still on its way (-0x2222: no fade of the others makes it) belongs to
     // the old position.
     r.ctl.flush();
@@ -301,10 +320,7 @@ fn one_session_serves_the_bridge_and_the_local_player_in_turn() {
     r.wait("the capture request", |e| *e == Event::Capture(true));
     let mut bridge = r.bridge();
     // 1. Apple Music plays: the bridge's samples arrive, also when split mid-frame.
-    let a = pcm(0x1111, 4096);
-    bridge.write_all(&a[..4097]).unwrap();
-    bridge.write_all(&a[4097..]).unwrap();
-    wait_for("the bridge's audio", || r.samples().iter().filter(|&&s| s == 0x1111).count() == 8192);
+    first_audio(&r, &mut bridge, 0x1111);
     r.on();
     // 2. A local file takes over: its samples arrive, the bridge's (paused, 0x3333) are dropped.
     local.set_active(true);

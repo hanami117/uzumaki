@@ -3422,6 +3422,57 @@ fn review_edges_a_vanished_local_file_mid_queue_skips_to_the_next_song() {
     assert_eq!(local_sent(&s), ["play x", "play gone", "play z"], "the queue stopped at the missing file");
 }
 
+fn sub(name: &str) -> Song {
+    Song { id: format!("subsonic:{name}"), title: name.into(), ..song(name) }
+}
+
+/// A Subsonic song gone from the server is skipped like a missing file; the server down (or the
+/// account refused) stops the queue with the message instead of failing through every song.
+#[test]
+fn a_subsonic_song_missing_is_skipped_but_a_server_down_stops() {
+    let mut s = State::offline();
+    s.play_list(&[sub("a"), sub("b"), sub("c"), sub("d")], 0, "S");
+    from_local(&mut s, Event::Error("Couldn't play “a”: Not found on the server: Song not found".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"]);
+    assert!(s.toast.as_deref().is_some_and(|t| t.ends_with("Skipped.")), "{:?}", s.toast);
+    from_local(&mut s, Event::Error("Couldn't play “b”: Couldn't reach the server (connection refused)".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"], "no skip through the queue");
+    assert_eq!(s.toast.as_deref(), Some("Couldn't play “b”: Couldn't reach the server (connection refused)"));
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "b");
+    assert_eq!(s.playback.state, PlayState::Stopped);
+    // Play goes on where it stopped.
+    from_local(&mut s, Event::PlayState(PlayState::Playing));
+    from_local(&mut s, Event::Time { current: 42.0, duration: 200.0 });
+    from_local(&mut s, Event::Error("Lost the stream of “b”: Couldn't reach the server (timed out)".into()));
+    from_local(&mut s, Event::PlayState(PlayState::Stopped));
+    assert_eq!(local_sent(&s), ["play a", "play b"]);
+    s.play();
+    let sent = local_sent(&s);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].starts_with("play b at 42"), "{sent:?}");
+}
+
+/// A mixed playlist (Subsonic songs between files): the server going down while one of its songs
+/// starts doesn't stop the queue; it goes on with the next song that isn't on the server. A
+/// queue with only Subsonic songs left still stops with the reason (above).
+#[test]
+fn a_server_down_in_a_mixed_queue_goes_on_with_the_next_file() {
+    let mut s = State::offline();
+    s.play_list(&[sub("a"), sub("b"), local("x"), sub("c")], 0, "Mix");
+    from_local(&mut s, Event::Error("Couldn't play “a”: Couldn't reach the server (connection refused)".into()));
+    assert_eq!(local_sent(&s), ["play a", "play x"]);
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "x");
+    assert!(s.toast.as_deref().is_some_and(|t| t.ends_with("Skipped the songs from your Subsonic server.")), "{:?}", s.toast);
+    // Only Subsonic songs after x: the server still down stops there.
+    from_local(&mut s, Event::PlayState(PlayState::Ended));
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "c");
+    from_local(&mut s, Event::Error("Couldn't play “c”: Couldn't reach the server (connection refused)".into()));
+    assert_eq!(local_sent(&s), ["play a", "play x", "play c"]);
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "c");
+}
+
 /// A mixed playlist row already known missing (greyed stand-in, `playable: false`) sits between
 /// two local files. Playing from the first, the app's own advance (after a local file) must pass
 /// over it like Apple's greyed songs, not hand it to the player.
@@ -3691,4 +3742,90 @@ fn library_songs_take_their_album_artist_from_the_library_albums() {
     assert_eq!(s.library_songs.items[2].album_artist, None);
     // A second fill changes nothing.
     assert!(!s.fill_album_artists());
+}
+
+// ---------------------------------------------------------------- listening stats, every source
+
+/// Apple Music, a local file and a Subsonic song, each played through its own player's events as
+/// the app gets them, reach the history, the sums, the rankings and the yearly recap alike, with
+/// their names and covers.
+#[test]
+fn stats_and_the_recap_count_apple_local_and_subsonic_alike() {
+    use uzumaki_ctl::listening::Period;
+    crate::clock::freeze();
+    let mut s = State::offline();
+    // 2026-12-02 12:00 UTC: this year's recap is open.
+    s.listening.now_override = Some(1_796_212_800);
+    let apple = Song {
+        catalog_id: Some("1440".into()),
+        title: "Apple Song".into(),
+        artist: "Apple Artist".into(),
+        album: "Apple Album".into(),
+        artwork: Some(Artwork { template: "https://is1-ssl.mzstatic.com/x/{w}x{h}bb.jpg".into(), bg: Some("102030".into()) }),
+        ..song("i.apple")
+    };
+    let file = Song {
+        id: Song::local_id(std::path::Path::new("/music/Local Artist/Local Album/01 File Song.opus")),
+        title: "File Song".into(),
+        artist: "Local Artist".into(),
+        album: "Local Album".into(),
+        artwork: Some(Artwork { template: "file:///cache/uzumaki/local_art/0a1b.jpg".into(), bg: None }),
+        ..song("x")
+    };
+    let navi = crate::subsonic::song(&serde_json::json!({
+        "id": "s1", "title": "Navi Song", "album": "Navi Album", "artist": "Navi Artist", "albumId": "al1",
+        "coverArt": "al-al1_x", "duration": 200, "suffix": "opus"
+    }))
+    .unwrap();
+    assert!(file.is_file() && navi.is_subsonic() && !apple.is_local());
+    // Each plays 40 s (a play: 30 s or more) through its own player.
+    let listen = |s: &mut State, song: &Song| {
+        s.play_list(std::slice::from_ref(song), 0, "Test");
+        for t in 0..=40 {
+            let generation = s.local_gen;
+            let ev = |e: Event| if song.is_local() { Msg::Local { generation, event: e } } else { Msg::Bridge(e) };
+            if t == 0 && !song.is_local() {
+                s.apply_msg(ev(Event::NowPlaying(Some(song.clone()))));
+            }
+            s.apply_msg(ev(Event::PlayState(PlayState::Playing)));
+            s.apply_msg(ev(Event::Time { current: t as f64, duration: 200.0 }));
+            s.listening_sync();
+            crate::clock::advance(std::time::Duration::from_secs(1));
+        }
+        assert_eq!(s.playback.song.as_ref().map(|x| x.id.as_str()), Some(song.id.as_str()), "the bar shows it");
+    };
+    listen(&mut s, &navi);
+    listen(&mut s, &file);
+    listen(&mut s, &apple);
+    listen(&mut s, &navi);
+    // Stop: the last segment closes.
+    s.apply_msg(Msg::Bridge(Event::PlayState(PlayState::Paused)));
+    s.playback.state = PlayState::Paused;
+    s.listening_sync();
+    let srcs: Vec<_> = s.listening.records.iter().map(|r| (r.src.as_str(), r.p)).collect();
+    assert_eq!(srcs, [("subsonic", 1), ("local", 1), ("apple", 1), ("subsonic", 1)], "{:?}", s.listening.records);
+    for period in [Period::YearOf(2026), Period::Year, Period::Month, Period::All] {
+        let sum = s.listening.summary(period);
+        assert_eq!(sum.plays, 4, "{period:?}");
+        assert!((sum.secs - 160.0).abs() < 2.0, "{period:?}: {}", sum.secs);
+        let songs: Vec<_> = sum.songs.iter().map(|r| (r.title.as_str(), r.sub.as_str(), r.plays, r.art.as_deref())).collect();
+        assert_eq!(
+            songs,
+            [
+                ("Navi Song", "Navi Artist", 2, Some("subsonic-art:al-al1_x@{w}")),
+                ("Apple Song", "Apple Artist", 1, Some("https://is1-ssl.mzstatic.com/x/{w}x{h}bb.jpg")),
+                ("File Song", "Local Artist", 1, Some("file:///cache/uzumaki/local_art/0a1b.jpg")),
+            ],
+            "{period:?}"
+        );
+        let artists: Vec<_> = sum.artists.iter().map(|r| (r.title.as_str(), r.plays, r.art.is_some())).collect();
+        assert_eq!(artists, [("Navi Artist", 2, true), ("Apple Artist", 1, true), ("Local Artist", 1, true)]);
+        let albums: Vec<_> = sum.albums.iter().map(|r| (r.title.as_str(), r.sub.as_str(), r.plays, r.art.is_some())).collect();
+        assert_eq!(albums, [("Navi Album", "Navi Artist", 2, true), ("Apple Album", "Apple Artist", 1, true), ("Local Album", "Local Artist", 1, true)]);
+        // The covers draw: Subsonic's through the art cache's template, the file's as it is.
+        let art = |r: &uzumaki_ctl::listening::Ranked| crate::ui::stats::artwork(r).unwrap().url(300);
+        assert_eq!(art(&sum.songs[0]), "subsonic-art:al-al1_x@300");
+        assert_eq!(art(&sum.songs[2]), "file:///cache/uzumaki/local_art/0a1b.jpg");
+    }
+    assert_eq!(s.listening.recap_years(), [2026]);
 }

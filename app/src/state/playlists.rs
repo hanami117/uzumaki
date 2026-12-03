@@ -80,7 +80,7 @@ impl State {
                 let locals = std::mem::take(&mut self.new_playlist_locals);
                 if !locals.is_empty() {
                     let n = self.add_local_to_playlist(&c, &locals);
-                    self.toast = Some(format!("Created “{name}”; {n} local song{} added on this computer only", if n == 1 { "" } else { "s" }));
+                    self.toast = Some(format!("Created “{name}”; {n} song{} Apple Music can't hold kept on this computer only", if n == 1 { "" } else { "s" }));
                 }
                 if let Some(src) = self.new_playlist_picture.take() {
                     self.set_playlist_picture(&c.id, src);

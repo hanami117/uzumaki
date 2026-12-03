@@ -24,6 +24,9 @@ pub enum GridSrc {
     ArtistShelf(String, crate::artist::Shelf),
     /// The music folders' albums (local only mode).
     LocalAlbums,
+    /// The Subsonic server's albums and playlists.
+    SubsonicAlbums,
+    SubsonicPlaylists,
 }
 
 impl GridSrc {
@@ -38,6 +41,8 @@ impl GridSrc {
                 _ => &[],
             },
             GridSrc::LocalAlbums => &s.local_lib.view.albums,
+            GridSrc::SubsonicAlbums => &s.subsonic.lib.albums,
+            GridSrc::SubsonicPlaylists => &s.subsonic.lib.playlists,
         }
     }
 

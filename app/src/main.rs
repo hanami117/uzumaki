@@ -65,6 +65,7 @@ mod share;
 mod share_mac;
 mod symbols;
 mod state;
+mod subsonic;
 mod theme;
 mod tray;
 mod ui;
@@ -467,6 +468,7 @@ fn main() {
         }));
         s.engine = Some(ui_engine);
         s.load_local();
+        s.subsonic_start();
         s.background = hidden;
         // Start at login as the system has it; an autostart entry left pointing at a removed
         // program (a replaced AppImage) is pointed at this copy first.

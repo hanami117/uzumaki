@@ -521,7 +521,9 @@ impl State {
     pub fn load_route_data(&mut self) {
         // Local albums, artists and folders come from the music folders, never from Apple.
         self.fill_local_page();
-        if self.route.local_library() || self.route.uzumaki() {
+        // Subsonic pages come from the saved library and the server, never from Apple.
+        self.fill_subsonic_page();
+        if self.route.local_library() || self.route.uzumaki() || self.route.subsonic() {
             return;
         }
         self.lookup_collection_cache();

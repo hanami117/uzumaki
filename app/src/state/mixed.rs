@@ -1,5 +1,6 @@
 //! Mixed playlists in the app state (`crate::mixed` holds the data, the merge and the file):
-//! local songs inside the user's Apple playlists (the overlay), and Uzumaki playlists.
+//! local and Subsonic songs inside the user's Apple playlists (the overlay), and Uzumaki
+//! playlists holding all three kinds.
 //!
 //! Apple's list in `collections` is never changed by the overlay: a playlist page, a Play and
 //! `uzu` read the merged list through `State::merged`, cached by its inputs (Apple's list, the
@@ -9,18 +10,26 @@
 //! `uzu_collection`) in `collections`, rebuilt whenever it or the music folders change, so the
 //! page, the menus, selection and playback treat it like any playlist. Nothing here talks to
 //! Apple: Apple songs in an Uzumaki playlist are kept as they were when added.
+//!
+//! A song that can't play here is listed as such and never queued (`playable` false), with the
+//! reason in its row (`unavailable_note`): a file gone from the music folders, a Subsonic song the
+//! server doesn't have any more or a server that can't be reached or is switched off, an Apple
+//! song Apple pulled or Apple Music off (local only mode).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::*;
-use crate::mixed::{self as mx, Found, LocalIndex, LocalRef, Merged, Origin, Store, UzuEntry, UzuPlaylist};
+use crate::mixed::{self as mx, Found, Item, LocalIndex, LocalRef, Merged, Origin, RemoteIndex, RemoteRef, Store, UzuEntry, UzuPlaylist};
+use crate::subsonic::library::Library;
 
 /// What a merged list was built from: Apple's list (a fingerprint of its songs, see
 /// `fingerprint`), the store's revision, the music folders' index generation and, for Favourite
-/// Songs, the local favourites' revision.
-type MergeKey = (u64, usize, u64, u64, bool, u64);
+/// Songs, the local favourites' revision, then what Subsonic rows depend on (`subsonic_key`).
+type MergeKey = (u64, usize, u64, u64, bool, u64, u64);
 
 /// A fingerprint of a list's songs and the flags edited in place (`playable` when a song turns
 /// out unavailable, `explicit`): a reload or an in-place edit changes it, and no address is kept
@@ -44,6 +53,9 @@ fn fingerprint(tracks: &[Song]) -> u64 {
 /// The music folders' index, with the (generation, loaded) it was built for.
 type IndexSlot = Option<((u64, bool), Rc<LocalIndex>)>;
 
+/// The Subsonic library with its index (the `Arc` is held, so a new library is never mistaken for it).
+type RemoteSlot = Option<(Arc<Library>, Rc<RemoteIndex>)>;
+
 /// The store and its caches.
 #[derive(Default)]
 pub struct Mixed {
@@ -59,7 +71,13 @@ pub struct Mixed {
     /// The Uzumaki playlists as sidebar entries (no songs), newest first.
     pub cards: Vec<Collection>,
     index: RefCell<IndexSlot>,
+    remote: RefCell<RemoteSlot>,
     merged: RefCell<HashMap<String, (MergeKey, Rc<Merged>)>>,
+    /// Songs found unplayable this session (Apple pulled it, the server lost it): listed greyed
+    /// in Uzumaki playlists and overlays too, whose rows are rebuilt from the store. Not saved.
+    unavailable: HashSet<String>,
+    /// What Subsonic rows were last built from (`State::subsonic_key`).
+    subsonic_seen: u64,
 }
 
 impl Mixed {
@@ -152,7 +170,132 @@ impl State {
 
     /// The song a stored local reference stands for (a greyed stand-in when it's missing).
     fn resolve_local(&self, r: &LocalRef, ix: &LocalIndex) -> Song {
-        mx::resolve(r, &self.local_lib.songs, ix, self.local_lib.loaded)
+        let mut song = mx::resolve(r, &self.local_lib.songs, ix, self.local_lib.loaded);
+        if song.playable && self.mixed.unavailable.contains(&song.id) {
+            song.playable = false;
+        }
+        song
+    }
+
+    /// The Subsonic library's index for finding stored Subsonic songs, built once per sync.
+    fn remote_index(&self) -> Rc<RemoteIndex> {
+        let lib = &self.subsonic.lib;
+        if let Some((held, ix)) = self.mixed.remote.borrow().as_ref()
+            && Arc::ptr_eq(held, lib)
+        {
+            return ix.clone();
+        }
+        let ix = Rc::new(RemoteIndex::new(&lib.songs));
+        *self.mixed.remote.borrow_mut() = Some((lib.clone(), ix.clone()));
+        ix
+    }
+
+    /// The Subsonic server can be asked for songs: set up, on, signed in and not known to be down.
+    pub fn subsonic_reachable(&self) -> bool {
+        use super::subsonic::Status;
+        self.subsonic_on() && matches!(self.subsonic.status, Status::Starting | Status::Connecting | Status::Online)
+    }
+
+    /// What rows besides Apple's and the files depend on: the Subsonic library (`star_rev` counts
+    /// its changes), whether its server is on and reachable, local only mode (Apple songs of
+    /// Uzumaki playlists) and the songs found unplayable this session.
+    fn subsonic_key(&self) -> u64 {
+        let flags = u64::from(self.subsonic_on()) << 2 | u64::from(self.subsonic_reachable()) << 1 | u64::from(self.local_only());
+        (self.subsonic.star_rev << 3 | flags) ^ (self.mixed.unavailable.len() as u64) << 48
+    }
+
+    /// The song a stored Subsonic song stands for: the server's copy when the synced library has
+    /// it (else the stored one), playable only while the server can be reached.
+    fn resolve_remote(&self, r: &RemoteRef, ix: &RemoteIndex) -> Song {
+        let lib = &self.subsonic.lib;
+        let found = ix.find(&lib.songs, r);
+        let mut song = found.map_or_else(|| r.song.clone(), |i| lib.songs[i].clone());
+        // Gone from a synced library: not on the server any more.
+        let gone = found.is_none() && !lib.songs.is_empty();
+        song.playable = self.subsonic_reachable() && !gone && !self.mixed.unavailable.contains(&song.id);
+        song
+    }
+
+    /// The song an overlay item stands for.
+    fn resolve_item(&self, item: &Item, ix: &LocalIndex, rx: &RemoteIndex) -> Song {
+        match item {
+            Item::File { file } => self.resolve_local(file, ix),
+            Item::Subsonic { subsonic } => self.resolve_remote(subsonic, rx),
+        }
+    }
+
+    /// An Apple song kept in an Uzumaki playlist, as it can play now.
+    fn resolve_apple(&self, song: &Song) -> Song {
+        let mut song = song.clone();
+        if self.local_only() || self.mixed.unavailable.contains(&song.id) {
+            song.playable = false;
+        }
+        song
+    }
+
+    /// Why `song` can't play, for its row; None when it can (or it is an Apple song greyed by
+    /// Apple's own catalog, shown as before).
+    pub fn unavailable_note(&self, song: &Song) -> Option<&'static str> {
+        if song.playable {
+            return None;
+        }
+        if song.is_file() {
+            return Some("File not found");
+        }
+        if song.is_subsonic() {
+            use super::subsonic::Status;
+            return Some(if !self.subsonic_on() {
+                "Subsonic is off"
+            } else if matches!(self.subsonic.status, Status::Offline(_)) {
+                "Server offline"
+            } else if !self.subsonic_reachable() {
+                "Not signed in to the server"
+            } else {
+                "Not on your server"
+            });
+        }
+        if self.local_only() {
+            return Some("Apple Music is off");
+        }
+        self.mixed.unavailable.contains(&song.id).then_some("Not available")
+    }
+
+    /// The toast for Play on a song that can't play.
+    pub fn unavailable_toast(&self, song: &Song) -> String {
+        let t = &song.title;
+        match self.unavailable_note(song) {
+            Some("File not found") => format!("“{t}” isn't in your music folders any more."),
+            Some("Subsonic is off") => format!("“{t}” is on your Subsonic server, which is switched off in Settings."),
+            Some("Server offline") => format!("Can't reach your Subsonic server to play “{t}”."),
+            Some("Not signed in to the server") => format!("Sign in to your Subsonic server (Settings → Subsonic) to play “{t}”."),
+            Some("Not on your server") => format!("“{t}” isn't on your Subsonic server any more."),
+            Some("Apple Music is off") => format!("“{t}” is on Apple Music, which is off in local only mode."),
+            _ => format!("“{t}” isn't available on Apple Music."),
+        }
+    }
+
+    /// A song failed to play for good (Apple pulled it, the server doesn't have it): greyed in
+    /// the Uzumaki playlists and overlays too, for the rest of the session.
+    pub(super) fn mixed_unavailable(&mut self, song: &Song) {
+        if self.mixed.unavailable.insert(song.id.clone()) {
+            self.mixed.rev += 1; // pages redraw their rows (nothing to save)
+            self.refresh_uzu_collections();
+        }
+    }
+
+    /// After every applied event and Subsonic answer: open Uzumaki playlists follow the Subsonic
+    /// library and status, and local only mode.
+    /// Returns whether anything was rebuilt. Cheap when nothing changed (`ui::poll` calls it).
+    pub fn mixed_follow_subsonic(&mut self) -> bool {
+        let key = self.subsonic_key();
+        if key == self.mixed.subsonic_seen {
+            return false;
+        }
+        self.mixed.subsonic_seen = key;
+        self.mixed.rev += 1; // pages redraw their rows (nothing to save)
+        self.relink_subsonic();
+        self.refresh_uzu_collections();
+        true
     }
 
     /// The rows of playlist `c` as its page shows them: Apple's songs with the overlay's local
@@ -161,7 +304,7 @@ impl State {
         let entries = self.mixed.store.overlay(&c.id);
         let t = &c.tracks;
         let favs = if c.favorites { self.local_favs.rev } else { 0 };
-        let key: MergeKey = (fingerprint(t), t.len(), self.mixed.rev, self.local_lib.generation, self.local_lib.loaded, favs);
+        let key: MergeKey = (fingerprint(t), t.len(), self.mixed.rev, self.local_lib.generation, self.local_lib.loaded, favs, self.subsonic_key());
         if let Some((k, m)) = self.mixed.merged.borrow().get(&c.id)
             && *k == key
         {
@@ -179,8 +322,8 @@ impl State {
         } else if entries.is_empty() || mx::is_uzu_id(&c.id) {
             Merged::plain(t)
         } else {
-            let ix = self.local_index();
-            mx::merge(t, entries, |r| self.resolve_local(r, &ix))
+            let (ix, rx) = (self.local_index(), self.remote_index());
+            mx::merge(t, entries, |r| self.resolve_item(r, &ix, &rx))
         };
         let m = Rc::new(m);
         let mut cache = self.mixed.merged.borrow_mut();
@@ -214,13 +357,14 @@ impl State {
     /// The Uzumaki playlist `id` with its songs resolved.
     pub fn uzu_collection(&self, id: &str) -> Option<Collection> {
         let p = self.mixed.store.playlist(id)?;
-        let ix = self.local_index();
+        let (ix, rx) = (self.local_index(), self.remote_index());
         let tracks = p
             .entries
             .iter()
             .map(|e| match e {
-                UzuEntry::Apple { song } => song.clone(),
+                UzuEntry::Apple { song } => self.resolve_apple(song),
                 UzuEntry::Local { file } => self.resolve_local(file, &ix),
+                UzuEntry::Subsonic(r) => self.resolve_remote(r, &rx),
             })
             .collect();
         Some(card(p, tracks))
@@ -283,9 +427,16 @@ impl State {
         (tracks, count)
     }
 
-    /// Adds local songs to the overlay of the user's Apple playlist `playlist` (at its end).
+    /// The Subsonic server songs added now are on (`subsonic::Config::owner`).
+    fn subsonic_owner(&self) -> String {
+        self.settings.subsonic.owner()
+    }
+
+    /// Adds local and Subsonic songs to the overlay of the user's Apple playlist `playlist` (at
+    /// its end).
     pub fn add_local_to_playlist(&mut self, playlist: &Collection, songs: &[Song]) -> usize {
-        let files: Vec<LocalRef> = songs.iter().filter_map(LocalRef::of).collect();
+        let owner = self.subsonic_owner();
+        let files: Vec<Item> = songs.iter().filter_map(|s| Item::of(s, &owner)).collect();
         if files.is_empty() {
             return 0;
         }
@@ -315,7 +466,7 @@ impl State {
     pub fn export_m3u8(&mut self, c: &Collection, path: &std::path::Path) {
         let songs = self.export_songs(c);
         let (text, n) = crate::local::m3u::write(&songs);
-        let left = songs.iter().filter(|s| !s.is_local()).count();
+        let left = songs.iter().filter(|s| !s.is_file()).count();
         if n == 0 {
             self.toast = Some(format!("“{}” has no songs from this computer to export.", c.title));
             return;
@@ -323,7 +474,14 @@ impl State {
         let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         self.toast = Some(match std::fs::write(path, text) {
             Err(e) => format!("Couldn't save {name}: {e}"),
-            Ok(()) if left > 0 => format!("Exported {n} song{} to {name} ({left} Apple Music song{} left out)", plural(n), plural(left)),
+            Ok(()) if left > 0 => {
+                let what = match (songs.iter().any(|s| !s.is_local()), songs.iter().any(Song::is_subsonic)) {
+                    (true, true) => "Apple Music and Subsonic",
+                    (false, true) => "Subsonic",
+                    _ => "Apple Music",
+                };
+                format!("Exported {n} song{} to {name} ({left} {what} song{} left out)", plural(n), plural(left))
+            }
             Ok(()) => format!("Exported {n} song{} to {name}", plural(n)),
         });
     }
@@ -389,7 +547,8 @@ impl State {
         let id = mx::new_id(&self.mixed.store.playlists);
         let now = mx::now_secs();
         let description = Some(description.trim().to_string()).filter(|d| !d.is_empty());
-        let entries = songs.iter().filter_map(entry_of).collect();
+        let owner = self.subsonic_owner();
+        let entries = songs.iter().filter_map(|s| entry_of(s, &owner)).collect();
         self.mixed.store.playlists.insert(0, UzuPlaylist { id: id.clone(), name: name.to_string(), description, created: now, modified: now, entries });
         self.mixed_changed();
         self.toast = Some(format!("Created “{name}” on this computer"));
@@ -441,9 +600,11 @@ impl State {
         self.toast = Some(format!("Deleted “{}”", p.name));
     }
 
-    /// Adds `songs` (Apple songs and local files alike) to the end of an Uzumaki playlist.
+    /// Adds `songs` (Apple songs, local files and Subsonic songs alike) to the end of an Uzumaki
+    /// playlist.
     pub fn add_to_uzu(&mut self, id: &str, songs: &[Song]) {
-        let entries: Vec<UzuEntry> = songs.iter().filter_map(entry_of).collect();
+        let owner = self.subsonic_owner();
+        let entries: Vec<UzuEntry> = songs.iter().filter_map(|s| entry_of(s, &owner)).collect();
         let Some(p) = self.mixed.store.playlist_mut(id) else { return };
         if entries.is_empty() {
             return;
@@ -500,7 +661,7 @@ impl State {
             self.mixed_changed();
             self.ui.sel.clear();
             let n = locals.len();
-            self.toast = Some(format!("Removed {n} local song{} from “{}”", if n == 1 { "" } else { "s" }, c.title));
+            self.toast = Some(format!("Removed {n} song{} kept on this computer from “{}”", if n == 1 { "" } else { "s" }, c.title));
         }
         if !apple.is_empty() {
             self.remove_from_playlist(&full, &apple);
@@ -575,7 +736,11 @@ impl State {
             }
         };
         for entries in self.mixed.store.overlays.values_mut() {
-            entries.iter_mut().for_each(|e| fix(&mut e.file));
+            for e in entries.iter_mut() {
+                if let Item::File { file } = &mut e.item {
+                    fix(file);
+                }
+            }
         }
         for p in &mut self.mixed.store.playlists {
             for e in &mut p.entries {
@@ -594,10 +759,52 @@ impl State {
         // The page of local favourites shows the index's songs (new tags, files back or gone).
         self.local_favourites_changed();
     }
+
+    /// After a Subsonic sync: stored Subsonic songs the server now knows under another id (a
+    /// re-scan) take the new one, and their tags and cover as the server has them.
+    fn relink_subsonic(&mut self) {
+        let lib = self.subsonic.lib.clone();
+        if lib.songs.is_empty() || !self.mixed.store.has_subsonic() {
+            return;
+        }
+        let rx = self.remote_index();
+        let mut changed = false;
+        let mut fix = |r: &mut RemoteRef| {
+            if let Some(i) = rx.find(&lib.songs, r)
+                && lib.songs[i].id != r.song.id
+            {
+                r.song = lib.songs[i].clone();
+                r.song.playable = true;
+                changed = true;
+            }
+        };
+        for entries in self.mixed.store.overlays.values_mut() {
+            for e in entries.iter_mut() {
+                if let Item::Subsonic { subsonic } = &mut e.item {
+                    fix(subsonic);
+                }
+            }
+        }
+        for p in &mut self.mixed.store.playlists {
+            for e in &mut p.entries {
+                if let UzuEntry::Subsonic(r) = e {
+                    fix(r);
+                }
+            }
+        }
+        if changed {
+            self.mixed_changed();
+        }
+    }
 }
 
-/// How a song is kept in an Uzumaki playlist.
-fn entry_of(song: &Song) -> Option<UzuEntry> {
+/// How a song is kept in an Uzumaki playlist (`server`: the Subsonic server's owner string).
+fn entry_of(song: &Song, server: &str) -> Option<UzuEntry> {
+    if song.is_subsonic() {
+        let mut song = song.clone();
+        song.playable = true;
+        return Some(UzuEntry::Subsonic(RemoteRef { song, server: server.to_string() }));
+    }
     if song.is_local() {
         return LocalRef::of(song).map(|file| UzuEntry::Local { file });
     }
@@ -718,7 +925,7 @@ mod tests {
         let rows = s.playlist_songs(&c);
         assert!(crate::mixed::is_missing(&rows[1]), "x: {:?}", rows[1]);
         assert_eq!(rows[2].id, "file:///new/place/y.flac");
-        assert_eq!(s.mixed.store.overlay("p.1")[1].file.path, PathBuf::from("/new/place/y.flac"), "the new path is kept");
+        assert_eq!(s.mixed.store.overlay("p.1")[1].item.file().unwrap().path, PathBuf::from("/new/place/y.flac"), "the new path is kept");
         // Playing the list skips the missing file.
         s.play_collection(&c, 0);
         assert_eq!(s.queue.original.iter().filter(|x| x.playable).count(), 2);
@@ -762,6 +969,149 @@ mod tests {
         s.delete_uzu_playlist(&id);
         assert!(s.mixed.cards.is_empty() && !s.collections.contains_key(&id));
         assert_ne!(s.route, Route::Collection { kind: CollectionKind::Playlist, id });
+    }
+
+    // ------------------------------------------------------------ Subsonic songs
+
+    fn sub(id: &str, title: &str) -> Song {
+        crate::subsonic::song(&serde_json::json!({"id": id, "title": title, "artist": "Ann", "album": "Far", "albumId": "al", "duration": 120})).unwrap()
+    }
+
+    /// Subsonic on, its library synced with `songs`, the server reachable.
+    fn with_server(s: &mut State, songs: Vec<Song>) {
+        use crate::subsonic as ss;
+        s.settings.subsonic = ss::Config { enabled: true, url: "http://127.0.0.1:9".into(), user: "ann".into(), ..Default::default() };
+        s.subsonic.lib = Arc::new(Library { owner: s.settings.subsonic.owner(), songs, ..Default::default() });
+        s.subsonic.status = super::super::subsonic::Status::Online;
+    }
+
+    #[test]
+    fn an_uzumaki_playlist_holds_apple_files_and_subsonic_songs_and_plays_them_as_one_queue() {
+        let mut s = State::offline();
+        s.local_lib.songs = vec![local("x")];
+        s.local_lib.loaded = true;
+        with_server(&mut s, vec![sub("s1", "Far One"), sub("s2", "Far Two")]);
+        let id = s.create_uzu_playlist("All three", "", &[song("123", "Cat"), local("x"), sub("s1", "Far One")]).unwrap();
+        s.add_to_playlist(&s.add_target(&id).unwrap(), &[sub("s2", "Far Two")]);
+        let c = s.collections[&id].ready().unwrap().clone();
+        assert_eq!(titles(&c.tracks), ["Cat", "x", "Far One", "Far Two"]);
+        assert!(c.tracks.iter().all(|t| t.playable));
+        assert!(s.mixed.store.has_subsonic() && s.mixed.store.written() == 2);
+        // Move the server's song up, remove the file, play from the top.
+        s.move_playlist_row(&c, 3, -1);
+        let c = s.collections[&id].ready().unwrap().clone();
+        assert_eq!(titles(&c.tracks), ["Cat", "x", "Far Two", "Far One"]);
+        s.remove_playlist_rows(&c, &[(1, local("x"))]);
+        let c = s.collections[&id].ready().unwrap().clone();
+        assert_eq!(titles(&c.tracks), ["Cat", "Far Two", "Far One"]);
+        s.play_collection(&c, 1);
+        assert_eq!(s.playback.song.as_ref().unwrap().id, "subsonic:s2");
+        assert_eq!(titles(&s.queue.original), ["Cat", "Far Two", "Far One"]);
+        assert!(s.sent.borrow().is_empty(), "nothing asked of Apple: {:?}", s.sent.borrow());
+    }
+
+    #[test]
+    fn subsonic_songs_join_an_apple_playlist_on_this_computer_only() {
+        let c = playlist("p.1", vec![song("i.1", "One"), song("i.2", "Two")]);
+        let mut s = signed_in_with(c.clone(), vec![local("x")]);
+        with_server(&mut s, vec![sub("s1", "Far One")]);
+        s.add_to_playlist(&c, &[sub("s1", "Far One"), local("x")]);
+        assert!(s.sent.borrow().is_empty(), "no request: {:?}", s.sent.borrow());
+        assert_eq!(titles(&s.playlist_songs(&c)), ["One", "Two", "Far One", "x"]);
+        assert!(s.toast.as_deref().unwrap().contains("local files or Subsonic songs"), "{:?}", s.toast);
+        // It moves among Apple's songs and leaves without a request to Apple.
+        s.move_playlist_row(&c, 2, -1);
+        assert_eq!(titles(&s.playlist_songs(&c)), ["One", "Far One", "Two", "x"]);
+        s.remove_playlist_rows(&c, &[(1, sub("s1", "Far One"))]);
+        assert_eq!(titles(&s.playlist_songs(&c)), ["One", "Two", "x"]);
+        assert!(s.sent.borrow().is_empty(), "{:?}", s.sent.borrow());
+    }
+
+    #[test]
+    fn a_subsonic_row_says_why_it_cant_play_and_the_queue_passes_it_over() {
+        let mut s = State::offline();
+        s.local_lib.songs = vec![local("x")];
+        s.local_lib.loaded = true;
+        with_server(&mut s, vec![sub("s1", "Far One"), sub("s2", "Far Two")]);
+        let id = s.create_uzu_playlist("Mix", "", &[sub("s1", "Far One"), local("x"), sub("s2", "Far Two")]).unwrap();
+        let rows = |s: &State| s.collections[&id].ready().unwrap().tracks.clone();
+        // The server can't be reached: greyed, said so, skipped.
+        s.subsonic.status = super::super::subsonic::Status::Offline("Couldn't reach the server".into());
+        assert!(s.mixed_follow_subsonic());
+        let r = rows(&s);
+        assert!(!r[0].playable && r[1].playable);
+        assert_eq!(s.unavailable_note(&r[0]), Some("Server offline"));
+        s.play_collection(&s.collections[&id].ready().unwrap().clone(), 0);
+        assert!(s.toast.as_deref().unwrap().contains("Can't reach your Subsonic server"), "{:?}", s.toast);
+        assert!(s.playback.song.is_none());
+        s.play_collection(&s.collections[&id].ready().unwrap().clone(), 1);
+        assert_eq!(s.playback.song.as_ref().unwrap().title, "x");
+        assert_eq!(s.queue.original.iter().filter(|t| t.playable).count(), 1);
+        // Back online: playable again. Switched off: said so.
+        s.subsonic.status = super::super::subsonic::Status::Online;
+        s.mixed_follow_subsonic();
+        assert!(rows(&s)[0].playable);
+        s.settings.subsonic.enabled = false;
+        s.mixed_follow_subsonic();
+        assert_eq!(s.unavailable_note(&rows(&s)[0]), Some("Subsonic is off"));
+        s.settings.subsonic.enabled = true;
+        // Gone from the server: "Not on your server". Re-scanned under a new id: found by its tags
+        // and the new id kept.
+        let mut renamed = sub("s9", "Far Two");
+        renamed.duration = 121.0;
+        s.subsonic.lib = Arc::new(Library { owner: s.settings.subsonic.owner(), songs: vec![renamed], ..Default::default() });
+        s.subsonic.star_rev += 1;
+        s.mixed_follow_subsonic();
+        let r = rows(&s);
+        assert_eq!(s.unavailable_note(&r[0]), Some("Not on your server"));
+        assert_eq!((r[2].id.as_str(), r[2].playable), ("subsonic:s9", true));
+        let stored = s.mixed.store.playlist(&id).unwrap();
+        assert!(matches!(&stored.entries[2], UzuEntry::Subsonic(r) if r.song.id == "subsonic:s9"), "relinked: {:?}", stored.entries[2]);
+    }
+
+    #[test]
+    fn apple_songs_of_an_uzumaki_playlist_cant_play_in_local_only_mode_or_once_found_unavailable() {
+        let mut s = State::offline();
+        s.local_lib.songs = vec![local("x")];
+        s.local_lib.loaded = true;
+        let id = s.create_uzu_playlist("Mix", "", &[song("123", "Cat"), song("456", "Dog"), local("x")]).unwrap();
+        let rows = |s: &State| s.collections[&id].ready().unwrap().tracks.clone();
+        // Apple pulled "Cat": greyed here too, for the session, though the store keeps it.
+        s.mark_unavailable(&song("123", "Cat"));
+        let r = rows(&s);
+        assert!(!r[0].playable && r[1].playable);
+        assert_eq!(s.unavailable_note(&r[0]), Some("Not available"));
+        assert!(matches!(&s.mixed.store.playlist(&id).unwrap().entries[0], UzuEntry::Apple { song } if song.playable));
+        // Local only mode: Apple's songs can't play at all; the file still does.
+        s.settings.music_source = crate::settings::MusicSource::LocalOnly;
+        s.mixed_follow_subsonic();
+        let r = rows(&s);
+        assert!(!r[1].playable && r[2].playable);
+        assert_eq!(s.unavailable_note(&r[1]), Some("Apple Music is off"));
+        s.play_collection(&s.collections[&id].ready().unwrap().clone(), 0);
+        assert_eq!(s.playback.song, None, "{:?}", s.toast);
+        s.play_collection(&s.collections[&id].ready().unwrap().clone(), 2);
+        assert_eq!(s.playback.song.as_ref().unwrap().title, "x");
+    }
+
+    #[test]
+    fn export_leaves_subsonic_songs_out_and_says_so() {
+        let d = std::env::temp_dir().join(format!("uzumaki-m3u-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut s = State::offline();
+        let a = song("file:///m/a.flac", "A");
+        s.local_lib.songs = vec![a.clone()];
+        s.local_lib.loaded = true;
+        with_server(&mut s, vec![sub("s1", "Far One")]);
+        let id = s.create_uzu_playlist("Mix", "", &[a, sub("s1", "Far One")]).unwrap();
+        let c = s.uzu_collection(&id).unwrap();
+        let file = d.join("Mix.m3u8");
+        s.export_m3u8(&c, &file);
+        assert_eq!(s.toast.as_deref(), Some("Exported 1 song to Mix.m3u8 (1 Subsonic song left out)"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("subsonic") && !text.contains("127.0.0.1"), "no server address or token: {text}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

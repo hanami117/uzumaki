@@ -18,10 +18,25 @@ pub enum Tab {
     Apple,
     Library,
     Local,
+    /// The Subsonic server's songs (when one is set up).
+    Subsonic,
 }
 
-const TABS: [(Tab, &str, &str); 3] =
-    [(Tab::Apple, "tab-apple", "Apple Music"), (Tab::Library, "tab-library", "Library"), (Tab::Local, "tab-local", "Local Files")];
+const TABS: [(Tab, &str, &str); 4] = [
+    (Tab::Apple, "tab-apple", "Apple Music"),
+    (Tab::Library, "tab-library", "Library"),
+    (Tab::Local, "tab-local", "Local Files"),
+    (Tab::Subsonic, "tab-subsonic", "Subsonic"),
+];
+
+/// The tabs that show: Apple's only in Apple Music mode, Subsonic only when it is set up.
+fn tab_shown(s: &State, t: Tab) -> bool {
+    match t {
+        Tab::Apple | Tab::Library => !s.local_only(),
+        Tab::Local => true,
+        Tab::Subsonic => s.subsonic_on(),
+    }
+}
 
 /// Puts the cursor in the search field.
 pub fn focus(s: &mut State) {
@@ -32,6 +47,7 @@ fn field(s: &State) -> El {
     let ph = match s.ui.search_tab {
         Tab::Library => "Search your library",
         Tab::Local => "Search your local files",
+        Tab::Subsonic => "Search your Subsonic server",
         Tab::Apple => "Search Apple Music",
     };
     let mut r = row().key("search-box").role("textbox").w_full().max_w(720.0).h(52.0).px(16.0).gap(12.0).center_y().radius(14.0)
@@ -68,7 +84,7 @@ fn field(s: &State) -> El {
 
 fn tabs(s: &State) -> El {
     let mut r = row().gap(8.0);
-    for (t, key, label) in TABS {
+    for (t, key, label) in TABS.into_iter().filter(|(t, ..)| tab_shown(s, *t)) {
         r = r.child(chip(key.to_string(), label, t == s.ui.search_tab).on_press_tx(move |s: &mut State, tx: &mut Tx| {
             s.ui.search_tab = t;
             s.ui.sel.clear();
@@ -293,6 +309,23 @@ fn library_body(s: &State, g: Grid) -> El {
     scroller("search-lib".into(), rows)
 }
 
+/// Subsonic tab: matching songs of the server's saved library, as the Local Files tab.
+fn subsonic_body(s: &State) -> El {
+    let Some(found) = lib_search::find_subsonic(s) else {
+        let n = s.subsonic.lib.songs.len();
+        return scroller(
+            "search-subsonic-hint".into(),
+            col().w_full().px(PAGE_PX).pt(8.0).gap(4.0).child(muted("Type to search your Subsonic server."))
+                .child(text(format!("On the server: {n} songs")).font(SMALL13).color(PAL.dim)),
+        );
+    };
+    if found.songs.is_empty() {
+        let msg = format!("No matches on your Subsonic server for \u{201c}{}\u{201d}.", s.ui.search.text.trim());
+        return scroller("search-subsonic-none".into(), col().w_full().px(PAGE_PX).child(status(msg, false)));
+    }
+    found_songs(s, found, "search-subsonic")
+}
+
 /// Local Files tab: matching local songs, one virtual list (group header, rows, "Show all").
 fn local_body(s: &State) -> El {
     let Some(found) = lib_search::find_local(s) else {
@@ -316,6 +349,11 @@ fn local_body(s: &State) -> El {
         };
         return scroller("search-local-none".into(), col().w_full().px(PAGE_PX).child(status(msg, false)));
     }
+    found_songs(s, found, "search-local")
+}
+
+/// Found songs as one virtual list (group header, rows, "Show all").
+fn found_songs(s: &State, found: std::rc::Rc<lib_search::LocalFound>, key: &str) -> El {
     let n = found.songs.len();
     let more = found.more && !s.ui.lib_show_all;
     let count = 1 + n + usize::from(more);
@@ -344,20 +382,23 @@ fn local_body(s: &State) -> El {
                 }
             },
         )
-        .virtual_rows_version((count, s.ui.search.text.clone(), s.ui.sel.rev, cur, s.ui.lib_show_all));
-    scroller("search-local".into(), rows)
+        .virtual_rows_version((count, s.ui.search.text.clone(), s.ui.sel.rev, cur, s.ui.lib_show_all, s.favourites_rev()));
+    scroller(key.into(), rows)
 }
 
 pub fn page(s: &State, grid: Grid) -> El {
     let mut head = col().w_full().px(PAGE_PX).pt(28.0).pb(14.0).gap(14.0).child(field(s));
-    // Local only mode searches the music folders only (`search_tab` is Local): no tabs.
-    if !s.local_only() {
+    // Local only mode searches the music folders (`search_tab` is Local): no tabs, unless a
+    // Subsonic server is there too.
+    if !s.local_only() || s.subsonic_on() {
         head = head.child(tabs(s));
     }
-    let body = match s.ui.search_tab {
+    let tab = if tab_shown(s, s.ui.search_tab) { s.ui.search_tab } else { Tab::Local };
+    let body = match tab {
         Tab::Apple => apple_body(s, grid),
         Tab::Library => library_body(s, grid),
         Tab::Local => local_body(s),
+        Tab::Subsonic => subsonic_body(s),
     };
     col().key("search-page").grow(1.0).min_h(0.0).w_full().child(head).child(body)
 }

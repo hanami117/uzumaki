@@ -48,7 +48,7 @@ fn fit(avail: f32, switch: bool, star: bool) -> Fit {
 /// Whether the page offers the favourite star: signed in, and not the Favourite Songs playlist
 /// itself.
 fn has_star(s: &State, c: &Collection) -> bool {
-    s.session.authorized && !c.favorites && !crate::local::view::is_album_id(&c.id) && !crate::mixed::is_uzu_id(&c.id)
+    s.session.authorized && !c.favorites && !crate::local::view::is_album_id(&c.id) && !crate::mixed::is_uzu_id(&c.id) && !crate::subsonic::is_id(&c.id)
 }
 
 /// The round favourite button, as big as More: coral and filled when favourite.
@@ -80,7 +80,7 @@ fn accent_hover() -> rune::Color {
 /// The artists a row's name links to: the song's own when Apple sent them, else the album's
 /// when the song's artist is the album artist (the common case, with no extra request).
 fn row_artists(s: &State, c: &Collection, t: &Song) -> Vec<Artist> {
-    if t.is_local() {
+    if t.is_file() {
         // Local only mode: the music folders' artist page. Apple mode: plain text, as before.
         return if s.local_only() { vec![crate::local::view::artist_of(t)] } else { Vec::new() };
     }
@@ -429,7 +429,7 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
     let r = row().key(key).role("button").label(t.title.clone()).focusable(true).w_full().min_h(48.0)
         .px(12.0).gap(12.0).center_y().radius(8.0).hover(PAL.row_hover).hover_group().cursor(Cursor::Pointer)
         .child(lead)
-        .child(super::tracks::title_with_mark(t, cur))
+        .child(super::tracks::title_with_mark(t, cur, s.unavailable_note(t)))
         .child(
             row().grow(1.0).min_w(0.0).child(artist_link::link(
                 format!("{}-artist", r_key),

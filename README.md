@@ -50,15 +50,19 @@ The screenshots use made-up albums and artists.
   (Original / Romaji / Both) and translations when Apple has them.
 - **Up Next** with History, Play Next, Add to Queue and drag to reorder. Shuffle, repeat all and repeat one.
 - **Resume where you left off.** The last song, its position and Up Next come back, paused, at the next start.
-- **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis and WAV play inside the app, in the same queue as
+- **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis, Opus and WAV play inside the app, in the same queue as
   Apple Music. You can also use Uzumaki with local files only, without an Apple Music subscription.
   Star them as favourites (kept on this computer), see their lyrics from a `.lrc` or `.txt` beside the file or
   from their tags (or, for songs without any, from [LRCLIB](https://lrclib.net)), and browse them by artist and
   album with album artists, discs, compilations and covers. Files without tags are named from their file and
   folder names (`Artist - Title.flac`, `Artist/Album/04 Title.flac`).
-- **Mixed playlists:** put your own files into your Apple Music playlists (they stay on this computer and are
-  marked with a small icon; Apple Music never gets them), or make Uzumaki playlists that mix both and live only
-  on this computer. Export a playlist's own files as `.m3u8`, or import a `.m3u8` as an Uzumaki playlist
+- **Your Subsonic server:** Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers, with their
+  albums, artists, songs and playlists, streamed in the original quality or converted to MP3 (320 or 128 kbps),
+  stars and scrobbles. The library is kept on disk and browses offline. Settings → Subsonic.
+- **Mixed playlists:** put your own files and your Subsonic server's songs into your Apple Music playlists (they
+  stay on this computer and are marked with a small icon; Apple Music never gets them), or make Uzumaki playlists
+  that mix all three and live only on this computer. A song that can't play right now (a file that's gone, the
+  server offline) is greyed with the reason, and playing the list passes over it. Export a playlist's own files as `.m3u8`, or import a `.m3u8` as an Uzumaki playlist
   (right-click the + beside Playlists).
 - **Make it yours:** dark, light or system theme, three app icons, and backgrounds (the built-in swirl, your
   own picture or the current cover) with dither, ASCII, halftone, scanline or blur effects.
@@ -345,6 +349,12 @@ For the details, see [docs/bridge-protocol.md](docs/bridge-protocol.md).
   folders (`Artist - Title.flac`, `Artist/Album/04 Title.flac`), so that text is what is sent. Answers, "not found" included, are kept in Uzumaki's cache, so each song is asked once
   ("not found" again after ten days). Nothing is written into your music folders unless you turn on "Save .lrc
   files next to the songs". Turn it off in Settings → Local Files; then nothing is sent.
+
+- **Subsonic server** (off until you set one up): Uzumaki talks only to the server you enter. Your password or
+  API key is kept in the system keychain, not in Uzumaki's settings; with a password, each request carries a
+  salted md5 token instead (the Subsonic way), so the password itself never goes over the network. Use `https://`
+  (or a private network such as Tailscale) so the token, the API key and the music aren't readable on the way.
+  When "Report plays to the server" is on, the server is told what you play.
 
 - **Listening history** (on by default): for Stats and the yearly recap, Uzumaki writes down each song you play
   (its title, artist, album, cover link and ids), when, and for how long it actually played, in

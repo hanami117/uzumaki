@@ -3,6 +3,7 @@
 //! - `scan`: walks the music folders, reads tags with lofty, keeps an index on disk
 //!   (`$XDG_CACHE_HOME/uzumaki/local_index.json`) and cover thumbnails (`…/uzumaki/local_art/`).
 //! - `player`: a thread that decodes with symphonia (through rodio) and plays through cpal.
+//! - `opus`: Ogg Opus (symphonia's Ogg demuxer + the pure-Rust `opuscule` decoder).
 //!   It speaks the same `bridge::Event`s as the bridge, so state, MPRIS and the tray treat both
 //!   sources alike.
 //! - `favourites`: the star on local songs, kept on this computer only.
@@ -12,19 +13,23 @@
 //! - `m3u`: `.m3u8` export and import of playlists.
 //! - `dsp`, `chain`, `replaygain`: Settings → Sound (ReplayGain, the equalizer, crossfade and
 //!   gapless, speed), applied in the player's chain before the tap.
+//! - `resample`: the conversion to the output device's rate (instead of rodio's linear one).
 //! - `tap`: AirPlay's copy of the player's output, made only while a speaker takes the audio.
 //!
 //! Songs from here are ordinary `models::Song`s whose id is `file://` + path (`Song::is_local`).
 
 pub mod chain;
 pub mod dsp;
+pub mod feed;
 pub mod favourites;
 pub mod lrclib;
 pub mod lyrics;
 pub mod names;
 pub mod m3u;
+pub mod opus;
 pub mod player;
 pub mod replaygain;
+pub mod resample;
 pub mod scan;
 pub mod tap;
 pub mod view;

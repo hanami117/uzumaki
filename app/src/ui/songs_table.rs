@@ -596,7 +596,7 @@ pub fn head(w: Which, sort: Sort, cols: Cols) -> El {
 /// One table row of list `list`. `n` is the 1-based position, `rk` the row's key in the list
 /// (`lists::row_key`).
 pub fn song_row(s: &State, song: &Song, n: usize, cols: Cols, key: String, list: &str, rk: &str) -> El {
-    if song.is_local() && s.local_only() {
+    if song.is_file() && s.local_only() {
         // Local only mode: a file's artist name opens that artist of the music folders.
         return song_row_with(s, song, n, cols, key, list, rk, &[crate::local::view::artist_of(song)]);
     }
@@ -625,7 +625,7 @@ pub fn song_row_with(s: &State, song: &Song, n: usize, cols: Cols, key: String, 
                 .child(song_art(s, song, Size::Fixed(36.0), 6.0))
                 .child(vstack().grow(1.0).min_w(0.0).shrink()
                     // Playlists mark their local songs (mixed playlists); the other lists are one kind.
-                    .child(super::tracks::title_line(song, cur, list.strip_prefix("coll:").is_some_and(|id| !crate::local::view::is_album_id(id))))
+                    .child(super::tracks::title_line(song, cur, list.strip_prefix("coll:").is_some_and(|id| !crate::local::view::is_album_id(id)), s.unavailable_note(song)))
                     .child(row().h(if artist_col { 0.0 } else { 16.0 }).clip_rounded(0.0).motion(COL_MOTION)
                         .opacity_motion(COL_MOTION).opacity(if artist_col { 0.0 } else { 1.0 })
                         .child(artist_link::link(

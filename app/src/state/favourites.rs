@@ -120,6 +120,9 @@ type Ask = (String, &'static str, Option<String>);
 impl State {
     /// True when the song carries Apple's star.
     pub fn is_favourite(&self, song: &Song) -> bool {
+        if song.is_subsonic() {
+            return self.subsonic_starred(song);
+        }
         if song.is_local() {
             return self.local_favs.contains(song);
         }
@@ -129,12 +132,15 @@ impl State {
     /// The star can be set on this song: a local file (kept on this computer), or an Apple song
     /// with the user signed in.
     pub fn can_favourite(&self, song: &Song) -> bool {
+        if song.is_subsonic() {
+            return self.subsonic_can_star();
+        }
         song.is_local() || (self.session.authorized && song_type(song).is_some())
     }
 
     /// Changes whenever any star (or signing in) may have: virtual lists rebuild their rows.
     pub fn favourites_rev(&self) -> (u64, bool) {
-        (self.favs.rev.wrapping_add(self.local_favs.rev << 32), self.session.authorized)
+        (self.favs.rev.wrapping_add(self.local_favs.rev << 32).wrapping_add(self.subsonic.star_rev << 48), self.session.authorized)
     }
 
     pub fn is_favourite_collection(&self, c: &Collection) -> bool {
@@ -152,6 +158,16 @@ impl State {
     /// Stars (`on`) or un-stars `songs`. Local files change here at once; for Apple songs only
     /// the songs whose state changes are sent, so a failed request can turn them all back.
     pub fn set_favourite_songs(&mut self, songs: &[Song], on: bool) {
+        // Subsonic songs carry the server's star.
+        let remote: Vec<&Song> = songs.iter().filter(|s| s.is_subsonic()).collect();
+        if !remote.is_empty() {
+            self.subsonic_star(&remote, on);
+            if remote.len() == songs.len() {
+                return;
+            }
+        }
+        let songs: Vec<Song> = songs.iter().filter(|s| !s.is_subsonic()).cloned().collect();
+        let songs = songs.as_slice();
         let locals: Vec<&Song> = songs.iter().filter(|s| s.is_local()).collect();
         if !locals.is_empty() {
             let changed: Vec<&Song> = locals.iter().copied().filter(|s| self.local_favs.contains(s) != on).collect();

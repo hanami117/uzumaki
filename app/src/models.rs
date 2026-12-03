@@ -162,10 +162,31 @@ impl Song {
         self.catalog_id.as_deref().unwrap_or(&self.id)
     }
 
-    /// A local file: its id is `file://` + the absolute path. Plays in-process
-    /// (`local::player`), never through the bridge.
+    /// Played by Uzumaki itself (`local::player`), never through the Apple bridge: a file on
+    /// this computer (`is_file`) or a song streamed from a Subsonic server (`is_subsonic`).
     pub fn is_local(&self) -> bool {
+        self.is_file() || self.is_subsonic()
+    }
+
+    /// A file on this computer: its id is `file://` + the absolute path.
+    pub fn is_file(&self) -> bool {
         self.id.starts_with(LOCAL_PREFIX)
+    }
+
+    /// A song on the Subsonic server (`subsonic:` + the server's id).
+    pub fn is_subsonic(&self) -> bool {
+        crate::subsonic::is_song_id(&self.id)
+    }
+
+    /// Where the song comes from, for hooks, the listening log and `uzu`.
+    pub fn source(&self) -> &'static str {
+        if self.is_file() {
+            "local"
+        } else if self.is_subsonic() {
+            "subsonic"
+        } else {
+            "apple"
+        }
     }
 
     /// The file of a local song.

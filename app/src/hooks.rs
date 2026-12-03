@@ -80,9 +80,9 @@ impl Event {
             // Whole seconds.
             ("UZUMAKI_DURATION", song.map(|s| format!("{}", s.duration.round() as u64)).unwrap_or_default()),
             ("UZUMAKI_ID", text(|s| s.id.clone())),
-            ("UZUMAKI_LOCAL", song.map(|s| if s.is_local() { "1" } else { "0" }.to_string()).unwrap_or_default()),
+            ("UZUMAKI_LOCAL", song.map(|s| if s.is_file() { "1" } else { "0" }.to_string()).unwrap_or_default()),
             ("UZUMAKI_FILE", text(|s| s.local_path().map(|p| p.display().to_string()).unwrap_or_default())),
-            ("UZUMAKI_SOURCE", song.map(|s| if s.is_local() { "local" } else { "apple" }.to_string()).unwrap_or_default()),
+            ("UZUMAKI_SOURCE", song.map(|s| s.source().to_string()).unwrap_or_default()),
             ("UZUMAKI_PREV_ID", prev_id.to_string()),
         ];
         Self { vars, cover: song.and_then(|s| s.artwork.clone()) }
@@ -527,7 +527,12 @@ mod tests {
         let mut hooks = Hooks::in_dir(&dir, fast()); // no on-song-change file: nothing to do, no failure
         hooks.observe(Some(&song("a")), PlayState::Stopped); // the first report, not a change
         hooks.observe(Some(&song("a")), PlayState::Playing);
-        assert_eq!(eventually("playing", || fs::read_to_string(&log).ok()), "playing\n");
+        // The shell creates the log (`>>`) before it writes the line: wait for the whole line and
+        // for the hook to be done, then nothing else may be in it. (Reading as soon as the file
+        // existed sometimes saw it empty.)
+        eventually("playing", || fs::read_to_string(&log).ok().filter(|t| t.lines().any(|l| l == "playing")));
+        eventually("the state hook going idle", || (!locked(&hooks.state.as_ref().unwrap().slot).running).then_some(()));
+        assert_eq!(fs::read_to_string(&log).unwrap(), "playing\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

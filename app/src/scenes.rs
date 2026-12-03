@@ -335,6 +335,11 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("local-add-to-playlist", local_add_to_playlist),
     ("uzu-playlist", uzu_playlist),
     ("uzu-playlist-menu", uzu_playlist_menu),
+    ("uzu-playlist-three", uzu_playlist_three),
+    ("uzu-playlist-three-offline", uzu_playlist_three_offline),
+    ("uzu-playlist-three-local-only", uzu_playlist_three_local_only),
+    ("mixed-playlist-subsonic", mixed_playlist_subsonic),
+    ("subsonic-add-to-playlist", subsonic_add_to_playlist),
     ("new-playlist-here", new_playlist_here),
     ("all-playlists", all_playlists),
     ("all-playlists-menu", all_playlists_menu),
@@ -443,6 +448,22 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("right-panel-lrclib", right_panel_lrclib),
     ("settings-local-lrclib", settings_local_lrclib),
     ("settings-music-source", settings_music_source),
+    ("settings-subsonic", |s| settings_subsonic(s, "")),
+    ("settings-subsonic-empty", settings_subsonic_empty),
+    ("settings-subsonic-refused", |s| settings_subsonic(s, "refused")),
+    ("settings-subsonic-test", |s| settings_subsonic(s, "test")),
+    ("settings-subsonic-apikey", |s| settings_subsonic(s, "apikey")),
+    ("subsonic-albums", |s| subsonic(s, crate::state::SubsonicTab::Albums, "")),
+    ("subsonic-artists", |s| subsonic(s, crate::state::SubsonicTab::Artists, "")),
+    ("subsonic-songs", |s| subsonic(s, crate::state::SubsonicTab::Songs, "")),
+    ("subsonic-playlists", |s| subsonic(s, crate::state::SubsonicTab::Playlists, "")),
+    ("subsonic-offline", |s| subsonic(s, crate::state::SubsonicTab::Albums, "offline")),
+    ("subsonic-loading", |s| subsonic(s, crate::state::SubsonicTab::Albums, "loading")),
+    ("subsonic-album", subsonic_album),
+    ("subsonic-artist", subsonic_artist),
+    ("subsonic-playlist", subsonic_playlist),
+    ("subsonic-search", subsonic_search),
+    ("subsonic-sidebar-local-only", subsonic_local_only),
     ("settings-music-source-local", settings_music_source_local),
     ("intro-sync", intro_sync),
     ("intro-starting", intro_starting),
@@ -1987,6 +2008,77 @@ fn uzu_playlist(s: &mut State) {
     s.playback.song = Some(s.local_lib.songs[0].clone());
 }
 
+/// An Uzumaki playlist of all three sources: Apple Music songs, local files (one gone) and songs
+/// from the Subsonic server (one the server doesn't have any more).
+fn uzu_playlist_three(s: &mut State) {
+    uzu_playlist_three_with(s, "");
+}
+
+/// The same with the Subsonic server unreachable: its songs greyed, "Server offline".
+fn uzu_playlist_three_offline(s: &mut State) {
+    uzu_playlist_three_with(s, "offline");
+}
+
+/// The same in local only mode: Apple's songs greyed, "Apple Music is off".
+fn uzu_playlist_three_local_only(s: &mut State) {
+    uzu_playlist_three_with(s, "local-only");
+}
+
+fn uzu_playlist_three_with(s: &mut State, what: &str) {
+    base(s);
+    s.settings.music_folders = vec![home_dir().join("Music")];
+    s.local_lib.songs = local_songs();
+    s.local_lib.loaded = true;
+    s.local_lib.generation = 1;
+    subsonic_setup(s, if what == "offline" { "offline" } else { "" });
+    let lib = subsonic_library();
+    let mut lost = lib.songs[7].clone();
+    lost.id = "subsonic:gone".into();
+    lost.title = "Deleted Tone".into();
+    let l = &s.local_lib.songs;
+    let mut songs = vec![song(0, 1), l[0].clone(), lib.songs[0].clone(), song(3, 2), lib.songs[4].clone(), l[5].clone(), gone_song(), lib.songs[9].clone(), lost, song(6, 3)];
+    for (i, t) in songs.iter_mut().enumerate().filter(|(_, t)| !t.is_local()) {
+        t.id = format!("uz-{i}");
+    }
+    s.create_uzu_playlist("Three sources", "Apple Music, my rips and the home server, together.", &songs);
+    if what == "local-only" {
+        s.settings.music_source = crate::settings::MusicSource::LocalOnly;
+    }
+    s.mixed_follow_subsonic();
+    s.toast = None;
+    s.playback.song = Some(lib.songs[0].clone());
+}
+
+/// An Apple playlist with songs from the Subsonic server placed in it (on this computer only).
+fn mixed_playlist_subsonic(s: &mut State) {
+    mixed_playlist(s);
+    subsonic_setup(s, "");
+    let Route::Collection { id, .. } = s.route.clone() else { return };
+    let c = s.collections[&id].ready().unwrap().clone();
+    let lib = subsonic_library();
+    s.add_local_to_playlist(&c, &[lib.songs[1].clone(), lib.songs[5].clone()]);
+    for m in (2..=17).rev() {
+        s.move_playlist_row(&c, m, -1);
+    }
+    s.mixed_follow_subsonic();
+    s.toast = None;
+}
+
+/// Add to Playlist on a Subsonic song: Apple playlists (kept on this computer), then the
+/// Uzumaki ones.
+fn subsonic_add_to_playlist(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Songs, "");
+    let picks = [s.local_lib.songs.first().cloned()].into_iter().flatten().collect::<Vec<_>>();
+    s.create_uzu_playlist("Late night mix", "", &picks);
+    s.create_uzu_playlist("Road trip", "", &picks);
+    s.route = Route::Subsonic(crate::state::SubsonicTab::Songs);
+    s.back_stack.clear();
+    s.toast = None;
+    let key = subsonic_library().songs[2].id.clone();
+    crate::ui::scene_select(s, &[key.as_str()], Some([440.0, 300.0]));
+    crate::ui::scene_submenu(s);
+}
+
 /// An Uzumaki playlist's menu (its More button): Edit, Pin, Delete; no Share or Favourite.
 fn uzu_playlist_menu(s: &mut State) {
     uzu_playlist(s);
@@ -3007,6 +3099,124 @@ fn romaji_approx(s: &mut State) {
     s.lyrics.insert("cat-now".into(), Load::Ready(Some(l)));
     s.playback.position = 30.0; // line 7 (ラララ), partly sung
     s.settings.lyrics_show.insert("ja".into(), crate::settings::LyricsShow { roman: crate::lyrics::RomanMode::Both, translation: false });
+}
+
+// ---- Subsonic (state/subsonic.rs, ui/subsonic.rs) ----
+
+/// A small server: three artists, four albums of sine tones, two playlists, one star.
+fn subsonic_library() -> crate::subsonic::library::Library {
+    use serde_json::json;
+    let albums = [
+        ("al1", "First Light", "Coral Sines", "ar1", 2024, ["Dawn", "Morning", "Noon"].as_slice()),
+        ("al2", "Second Wave", "Coral Sines", "ar1", 2025, ["Swell", "Undertow", "Ebb"].as_slice()),
+        ("al3", "Square One", "Test Pattern", "ar2", 2023, ["Grid", "Opus Tone", "Long Hum"].as_slice()),
+        ("al4", "Night Shift", "Delta Echo", "ar3", 2022, ["Static", "Carrier Wave", "Sign Off", "Test Card"].as_slice()),
+    ];
+    let mut lib = crate::subsonic::library::Library { owner: "http://127.0.0.1:4633|uzumaki-test".into(), synced_at: 1, ..Default::default() };
+    let mut n = 0;
+    for (id, name, artist, aid, year, tracks) in albums {
+        lib.albums.push(crate::subsonic::album(&json!({"id": id, "name": name, "artist": artist, "artistId": aid, "year": year, "songCount": tracks.len(), "coverArt": format!("al-{id}")})).unwrap());
+        for (i, t) in tracks.iter().enumerate() {
+            n += 1;
+            let v = json!({"id": format!("s{n}"), "title": t, "album": name, "albumId": id, "artist": artist, "artistId": aid, "track": i + 1,
+                "year": year, "duration": 26 + (n * 7) % 40, "suffix": if n % 3 == 0 { "mp3" } else { "flac" }, "coverArt": format!("al-{id}"), "genre": "Test Tones"});
+            let song = crate::subsonic::song(&v).unwrap();
+            lib.extras.insert(song.id.clone(), crate::subsonic::Extra::of(&v));
+            lib.songs.push(song);
+        }
+    }
+    lib.artists = [("ar1", "Coral Sines", 2), ("ar3", "Delta Echo", 1), ("ar2", "Test Pattern", 1)]
+        .iter()
+        .map(|(id, name, n)| crate::subsonic::artist(&json!({"id": id, "name": name, "albumCount": n})).unwrap())
+        .collect();
+    lib.playlists = vec![
+        crate::subsonic::playlist(&json!({"id": "p1", "name": "Evening tones", "owner": "uzumaki-test", "songCount": 4, "coverArt": "pl-p1"})).unwrap(),
+        crate::subsonic::playlist(&json!({"id": "p2", "name": "Long hums", "owner": "uzumaki-test", "songCount": 2})).unwrap(),
+    ];
+    lib.starred.insert("subsonic:s2".into());
+    lib
+}
+
+fn subsonic_setup(s: &mut State, what: &str) {
+    use crate::state::subsonic::Status;
+    s.settings.subsonic = crate::subsonic::Config {
+        enabled: true,
+        url: "http://127.0.0.1:4633".into(),
+        user: "uzumaki-test".into(),
+        api_key: what == "apikey",
+        scrobble: true,
+        ..Default::default()
+    };
+    s.subsonic_fill_fields();
+    let status = match what {
+        "offline" => Status::Offline("Couldn't reach the server (connection refused)".into()),
+        "refused" => Status::Refused("Wrong username or password".into()),
+        "loading" => Status::Connecting,
+        _ => Status::Online,
+    };
+    let lib = if what == "loading" { Default::default() } else { subsonic_library() };
+    s.subsonic_scene(lib, status);
+    if what == "loading" {
+        s.subsonic.progress = Some("Albums\u{2026}".into());
+    }
+}
+
+fn subsonic(s: &mut State, tab: crate::state::SubsonicTab, what: &str) {
+    base(s);
+    subsonic_setup(s, what);
+    let mut now = subsonic_library().songs[4].clone();
+    now.duration = 40.0;
+    s.playback.song = Some(now);
+    s.playback.position = 12.0;
+    s.playback.duration = 40.0;
+    s.route = Route::Subsonic(tab);
+}
+
+fn subsonic_album(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Albums, "");
+    s.navigate(Route::Collection { kind: CollectionKind::Album, id: "subsonic-album:al2".into() });
+}
+
+fn subsonic_playlist(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Playlists, "");
+    let lib = subsonic_library();
+    let mut p = lib.playlists[0].clone();
+    p.tracks = vec![lib.songs[0].clone(), lib.songs[4].clone(), lib.songs[7].clone(), lib.songs[11].clone()];
+    s.collections.insert(p.id.clone(), Load::Ready(p.clone()));
+    s.navigate(Route::Collection { kind: CollectionKind::Playlist, id: p.id });
+}
+
+fn subsonic_artist(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Artists, "");
+    s.navigate(Route::Artist { id: "subsonic-artist:ar1".into(), name: "Coral Sines".into() });
+}
+
+fn subsonic_search(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Albums, "");
+    s.route = Route::Search;
+    s.ui.search_tab = crate::ui::SearchTab::Subsonic;
+    s.ui.search.replace_text("wave");
+}
+
+fn subsonic_local_only(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Songs, "");
+    s.settings.music_source = crate::settings::MusicSource::LocalOnly;
+}
+
+fn settings_subsonic(s: &mut State, what: &str) {
+    settings_page(s, crate::ui::settings::Tab::Subsonic);
+    subsonic_setup(s, what);
+    if what == "test" {
+        s.subsonic.test = Load::Ready("Connected: Navidrome 0.65.0 \u{b7} OpenSubsonic \u{b7} API keys".into());
+    }
+    if what == "refused" {
+        s.subsonic.test = Load::Failed("Wrong username or password".into());
+    }
+}
+
+/// First visit: the switch is off and nothing is set up.
+fn settings_subsonic_empty(s: &mut State) {
+    settings_page(s, crate::ui::settings::Tab::Subsonic);
 }
 
 /// (title, artist, album) in the scripts a library holds besides Latin.

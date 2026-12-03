@@ -66,7 +66,8 @@ pub struct Record {
     pub s: f64,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub p: u8,
-    /// `apple` or `local`.
+    /// `apple`, `local` (a file) or `subsonic` (`models::Song::source`). Nothing reads it: the
+    /// sums count every source alike.
     #[serde(default)]
     pub src: String,
     pub id: String,
@@ -416,9 +417,20 @@ struct Acc {
     plays: u32,
     /// Index of the newest record (its texts are the ones shown).
     last: usize,
-    /// For artists: songs heard, and the most heard song's (secs, record index).
+    /// Index of the newest record with a cover (its cover is the one shown): a play of a file
+    /// without one, or of a Subsonic song without `coverArt`, doesn't blank the tile.
+    pic: Option<usize>,
+    /// For artists: songs heard, and the most heard song's (has a cover, secs, record index);
+    /// a song with a cover goes before one without.
     songs: u32,
-    best: (f64, usize),
+    best: (bool, f64, usize),
+}
+
+impl Acc {
+    /// The record whose cover stands for this entry.
+    fn cover(&self) -> usize {
+        self.pic.unwrap_or(self.last)
+    }
 }
 
 fn fold_key(s: &str) -> String {
@@ -478,6 +490,9 @@ pub fn summarize(records: &[Record], period: Period, now: i64, tz: &dyn Fn(i64) 
             a.secs += r.s;
             a.plays += u32::from(r.p);
             a.last = i;
+            if r.art.is_some() {
+                a.pic = Some(i);
+            }
         };
         let s = songs.entry(r.song_key()).or_default();
         add(s);
@@ -490,14 +505,15 @@ pub fn summarize(records: &[Record], period: Period, now: i64, tz: &dyn Fn(i64) 
             add(albums.entry((fold_key(&r.al), fold_key(&r.ar))).or_default());
         }
     }
-    // An artist's tile: the cover of their most heard song in the period.
+    // An artist's tile: the cover of their most heard song in the period (with a cover).
     for (k, a) in artists.iter_mut() {
         let set = &artist_songs[k];
         a.songs = set.len() as u32;
         for key in set {
             let s = &songs[key];
-            if s.secs > a.best.0 {
-                a.best = (s.secs, s.last);
+            let cand = (s.pic.is_some(), s.secs, s.cover());
+            if (cand.0, cand.1) > (a.best.0, a.best.1) {
+                a.best = cand;
             }
         }
     }
@@ -512,8 +528,8 @@ pub fn summarize(records: &[Record], period: Period, now: i64, tz: &dyn Fn(i64) 
         songs
             .iter()
             .map(|(k, a)| {
-                let r = &records[a.last];
-                Ranked { key: (*k).to_string(), title: r.ti.clone(), sub: r.ar.clone(), art: r.art.clone(), bg: r.bg.clone(), secs: a.secs, plays: a.plays, id: Some(r.id.clone()) }
+                let (r, c) = (&records[a.last], &records[a.cover()]);
+                Ranked { key: (*k).to_string(), title: r.ti.clone(), sub: r.ar.clone(), art: c.art.clone(), bg: c.bg.clone(), secs: a.secs, plays: a.plays, id: Some(r.id.clone()) }
             })
             .collect(),
     );
@@ -521,7 +537,7 @@ pub fn summarize(records: &[Record], period: Period, now: i64, tz: &dyn Fn(i64) 
         artists
             .iter()
             .map(|(k, a)| {
-                let (r, cover) = (&records[a.last], &records[a.best.1]);
+                let (r, cover) = (&records[a.last], &records[a.best.2]);
                 let sub = if a.songs == 1 { "1 song".to_string() } else { format!("{} songs", a.songs) };
                 Ranked { key: k.clone(), title: r.ar.clone(), sub, art: cover.art.clone(), bg: cover.bg.clone(), secs: a.secs, plays: a.plays, id: None }
             })
@@ -531,8 +547,8 @@ pub fn summarize(records: &[Record], period: Period, now: i64, tz: &dyn Fn(i64) 
         albums
             .iter()
             .map(|((al, ar), a)| {
-                let r = &records[a.last];
-                Ranked { key: format!("{al}\u{1}{ar}"), title: r.al.clone(), sub: r.ar.clone(), art: r.art.clone(), bg: r.bg.clone(), secs: a.secs, plays: a.plays, id: None }
+                let (r, c) = (&records[a.last], &records[a.cover()]);
+                Ranked { key: format!("{al}\u{1}{ar}"), title: r.al.clone(), sub: r.ar.clone(), art: c.art.clone(), bg: c.bg.clone(), secs: a.secs, plays: a.plays, id: None }
             })
             .collect(),
     );
@@ -842,6 +858,80 @@ mod tests {
         let s = summarize(&rs, Period::All, NOW, &local);
         assert_eq!(s.plays, 40_000);
         assert!(t.elapsed().as_millis() < 2_000, "{:?}", t.elapsed());
+    }
+
+    /// A play of `src` with its cover (`None`: a file without one, a Subsonic song without
+    /// `coverArt`).
+    #[allow(clippy::too_many_arguments)]
+    fn src_rec(t: i64, s: f64, src: &str, id: &str, ti: &str, ar: &str, al: &str, art: Option<&str>) -> Record {
+        let cid = (src == "apple").then(|| format!("c{id}"));
+        Record { src: src.into(), cid, ti: ti.into(), art: art.map(Into::into), ..rec(t, s, 1, id, ar, al) }
+    }
+
+    #[test]
+    fn every_source_counts_alike_in_the_sums_the_rankings_and_the_recap() {
+        const APPLE_ART: &str = "https://is1-ssl.mzstatic.com/image/thumb/x/{w}x{h}bb.jpg";
+        const FILE_ART: &str = "file:///home/u/.cache/uzumaki/local_art/0a1b.jpg";
+        const NAVI_ART: &str = "subsonic-art:al-al1_x@{w}";
+        let d = 86_400;
+        // December 2026 (the recap of this year is open); oldest first, as in the log.
+        let now = NOW + 2 * d;
+        let rs = vec![
+            src_rec(NOW - 9 * d, 200.0, "apple", "i.A1", "Apple Song", "Apple Artist", "Apple Album", Some(APPLE_ART)),
+            src_rec(NOW - 8 * d, 200.0, "local", "file:///m/Lo/Disc/01.flac", "File Song", "Local Artist", "Local Album", Some(FILE_ART)),
+            src_rec(NOW - 7 * d, 200.0, "subsonic", "subsonic:s1", "Navi Song", "Navi Artist", "Navi Album", Some(NAVI_ART)),
+            src_rec(NOW - 6 * d, 200.0, "subsonic", "subsonic:s1", "Navi Song", "Navi Artist", "Navi Album", Some(NAVI_ART)),
+            src_rec(NOW - 5 * d, 200.0, "local", "file:///m/Lo/Disc/01.flac", "File Song", "Local Artist", "Local Album", Some(FILE_ART)),
+            src_rec(NOW - 4 * d, 200.0, "subsonic", "subsonic:s1", "Navi Song", "Navi Artist", "Navi Album", Some(NAVI_ART)),
+            // The newest plays of the local album and of the Subsonic artist have no cover: the
+            // tiles keep the one they had.
+            src_rec(NOW - 3 * d, 100.0, "local", "file:///m/Lo/Disc/02.flac", "Bare Song", "Local Artist", "Local Album", None),
+            src_rec(NOW - 2 * d, 100.0, "subsonic", "subsonic:s9", "Bare Navi", "Navi Artist", "Other Navi", None),
+        ];
+        for period in [Period::YearOf(2026), Period::Year, Period::All] {
+            let sum = summarize(&rs, period, now, &utc);
+            assert_eq!(sum.plays, 8, "{period:?}");
+            assert_eq!(sum.secs, 1400.0);
+            assert_eq!((sum.distinct_songs, sum.distinct_artists), (5, 3));
+            let songs: Vec<_> = sum.songs.iter().map(|r| (r.title.as_str(), r.sub.as_str(), r.plays, r.art.as_deref(), r.id.as_deref())).collect();
+            assert_eq!(
+                songs,
+                [
+                    ("Navi Song", "Navi Artist", 3, Some(NAVI_ART), Some("subsonic:s1")),
+                    ("File Song", "Local Artist", 2, Some(FILE_ART), Some("file:///m/Lo/Disc/01.flac")),
+                    ("Apple Song", "Apple Artist", 1, Some(APPLE_ART), Some("i.A1")),
+                    ("Bare Navi", "Navi Artist", 1, None, Some("subsonic:s9")),
+                    ("Bare Song", "Local Artist", 1, None, Some("file:///m/Lo/Disc/02.flac")),
+                ]
+            );
+            assert_eq!(sum.songs[2].key, "ci.A1", "Apple songs by catalog id; the others by their own id");
+            let artists: Vec<_> = sum.artists.iter().map(|r| (r.title.as_str(), r.sub.as_str(), r.plays, r.art.as_deref())).collect();
+            assert_eq!(
+                artists,
+                [
+                    ("Navi Artist", "2 songs", 4, Some(NAVI_ART)),
+                    ("Local Artist", "2 songs", 3, Some(FILE_ART)),
+                    ("Apple Artist", "1 song", 1, Some(APPLE_ART)),
+                ]
+            );
+            let albums: Vec<_> = sum.albums.iter().map(|r| (r.title.as_str(), r.sub.as_str(), r.plays, r.art.as_deref())).collect();
+            assert_eq!(
+                albums,
+                [
+                    ("Navi Album", "Navi Artist", 3, Some(NAVI_ART)),
+                    ("Local Album", "Local Artist", 3, Some(FILE_ART)),
+                    ("Apple Album", "Apple Artist", 1, Some(APPLE_ART)),
+                    ("Other Navi", "Navi Artist", 1, None),
+                ]
+            );
+        }
+        assert_eq!(recap_years(&rs, now, &utc), [2026]);
+        // Only Subsonic or only files: a recap all the same.
+        for src in ["local", "subsonic"] {
+            let only: Vec<Record> = rs.iter().filter(|r| r.src == src).cloned().collect();
+            assert_eq!(recap_years(&only, now, &utc), [2026], "{src}");
+            assert!(!summarize(&only, Period::YearOf(2026), now, &utc).albums.is_empty(), "{src}");
+        }
     }
 
     #[test]

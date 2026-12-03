@@ -10,7 +10,7 @@ use rune::TextEdit;
 use super::search::Tab as SearchTab;
 use super::songs_table::{Sort, Which, fold};
 use crate::models::{CollectionKind, Song};
-use crate::state::{LibraryTab, Load, Route, State};
+use crate::state::{LibraryTab, Load, Route, State, SubsonicTab};
 
 /// The Ctrl+F filter field. Only applies on the list it was opened for (`list`).
 #[derive(Default)]
@@ -40,13 +40,22 @@ pub struct AlbumCache(RefCell<Option<((String, usize, String), Rc<Vec<usize>>)>>
 
 /// The albums grid of this page: the library's, or the music folders' (local only mode).
 pub fn album_items(s: &State) -> &[crate::models::Collection] {
-    if s.route == Route::LocalAlbums { &s.local_lib.view.albums } else { &s.library_albums.items }
+    match s.route {
+        Route::LocalAlbums => &s.local_lib.view.albums,
+        Route::Subsonic(_) => &s.subsonic.lib.albums,
+        _ => &s.library_albums.items,
+    }
+}
+
+/// A Subsonic artist's page: its songs are `Subsonic::page`.
+fn subsonic_artist(route: &Route) -> bool {
+    matches!(route, Route::Artist { id, .. } if crate::subsonic::is_artist_id(id))
 }
 
 /// A local artist's or folder's page: its songs are `LocalLibrary::page`.
 fn local_group(route: &Route) -> bool {
     match route {
-        Route::Artist { id, .. } => crate::local::view::is_artist_id(id),
+        Route::Artist { id, .. } => crate::local::view::is_artist_id(id) || crate::subsonic::is_artist_id(id),
         Route::Folders { path } => path.is_some(),
         _ => false,
     }
@@ -77,6 +86,7 @@ pub fn list_id(s: &State) -> Option<String> {
         Route::Library(LibraryTab::Songs) => Some("lib-songs".into()),
         Route::Search => Some("search".into()),
         Route::LocalFiles => Some("local-files".into()),
+        Route::Subsonic(SubsonicTab::Songs) => Some("subsonic-songs".into()),
         Route::Artist { id, .. } if local_group(&s.route) => Some(format!("artist:{id}")),
         // A catalog artist page: its top songs.
         Route::Artist { id, .. } => super::artist::top_songs(s, id).map(|_| super::artist::list_id(id)),
@@ -91,6 +101,7 @@ pub fn scroll_key(s: &State) -> Option<String> {
         Route::Collection { id, .. } => Some(format!("coll-{id}")),
         Route::Library(LibraryTab::Songs) => Some("lib-songs".into()),
         Route::LocalFiles => Some("local-songs".into()),
+        Route::Subsonic(SubsonicTab::Songs) => Some("subsonic-songs".into()),
         Route::Artist { id, .. } if local_group(&s.route) => Some(format!("local-artist-{id}-scroll")),
         Route::Folders { path: Some(p) } => Some(format!("folder-{}-scroll", p.display())),
         Route::Search => Some(format!("search-{}", s.search_seq)),
@@ -103,6 +114,7 @@ pub fn filter_list_id(s: &State) -> Option<String> {
     match &s.route {
         Route::Library(LibraryTab::Albums) => Some("lib-albums".into()),
         Route::LocalAlbums => Some("local-albums".into()),
+        Route::Subsonic(SubsonicTab::Albums) => Some("subsonic-albums".into()),
         Route::Search => None,
         // Ten or twenty top songs: nothing to filter.
         Route::Artist { .. } if !local_group(&s.route) => None,
@@ -154,6 +166,8 @@ pub fn songs(s: &State) -> Songs<'_> {
         },
         Route::Library(LibraryTab::Songs) => &s.library_songs.items,
         Route::LocalFiles => &s.local_lib.songs,
+        Route::Subsonic(SubsonicTab::Songs) => &s.subsonic.lib.songs,
+        r if subsonic_artist(r) => s.subsonic.page_songs(r),
         r if local_group(r) => s.local_lib.page_songs(r),
         Route::Artist { id, .. } => super::artist::top_songs(s, id).unwrap_or(&[]),
         Route::Search if s.ui.search_tab == SearchTab::Library => {
@@ -161,6 +175,9 @@ pub fn songs(s: &State) -> Songs<'_> {
         }
         Route::Search if s.ui.search_tab == SearchTab::Local => {
             return Songs::Shared(super::lib_search::find_local(s).map_or_else(Default::default, |f| f.songs.clone()));
+        }
+        Route::Search if s.ui.search_tab == SearchTab::Subsonic => {
+            return Songs::Shared(super::lib_search::find_subsonic(s).map_or_else(Default::default, |f| f.songs.clone()));
         }
         Route::Search => match &s.search {
             Load::Ready(r) => &r.songs,
@@ -176,9 +193,11 @@ pub fn name(s: &State) -> String {
         Route::Collection { id, .. } => s.collections.get(id).and_then(Load::ready).map(|c| c.title.clone()).unwrap_or_default(),
         Route::Library(_) => "Library".into(),
         Route::LocalFiles => "Local Files".into(),
+        Route::Subsonic(_) => super::subsonic::server_name(s),
         Route::Artist { name, .. } => name.clone(),
         Route::Folders { path: Some(p) } => p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()),
         Route::Search if s.ui.search_tab == SearchTab::Local => "Local Files".into(),
+        Route::Search if s.ui.search_tab == SearchTab::Subsonic => super::subsonic::server_name(s),
         _ => String::new(),
     }
 }
@@ -187,7 +206,7 @@ pub fn name(s: &State) -> String {
 fn sorted_by(s: &State) -> Option<Which> {
     match &s.route {
         Route::Library(LibraryTab::Songs) => Some(Which::Library),
-        Route::LocalFiles => Some(Which::Local),
+        Route::LocalFiles | Route::Subsonic(SubsonicTab::Songs) => Some(Which::Local),
         r if local_group(r) => Some(Which::Group),
         Route::Collection { kind: CollectionKind::Playlist, .. } if s.ui.table.songs_view => Some(Which::Playlist),
         _ => None,

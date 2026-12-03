@@ -3,8 +3,9 @@
 //! [`Tap`] wraps the decoder inside the rodio sink. The samples it passes on to the sink are the
 //! decoder's, unchanged, or silence while a speaker takes the audio (so this computer stays quiet
 //! without touching the user's volume). A copy, resampled to stereo 44.1 kHz s16 (what the AirPlay
-//! helper takes, as the bridge's capture) and scaled by the app's volume (as MusicKit's volume
-//! scales the bridge's capture), goes to a [`CastSink`] in 4096-frame chunks. While no speaker is
+//! helper takes, as the bridge's capture; with the local player's sinc filter, so a 48 kHz file
+//! has no aliasing) and scaled by the app's volume (as MusicKit's volume scales the bridge's
+//! capture), goes to a [`CastSink`] in 4096-frame chunks. While no speaker is
 //! connected the tap only looks at a flag every few milliseconds; in tests and headless runs the
 //! player doesn't build a `Tap` at all.
 
@@ -14,6 +15,8 @@ use std::time::Duration;
 
 use rodio::source::SeekError;
 use rodio::{ChannelCount, SampleRate, Source};
+
+use super::resample::{Converter, Pop};
 
 /// The helper's input rate.
 pub const OUT_RATE: u32 = 44100;
@@ -118,34 +121,61 @@ impl Gain {
     }
 }
 
-/// Streaming linear-interpolation resampler for stereo frames, any rate → 44.1 kHz.
-/// Equal rates are an exact copy (one frame late).
-#[derive(Default)]
+/// The copy's conversion to stereo 44.1 kHz s16: the local player's windowed-sinc filter
+/// ([`Converter`]), so a 48 kHz file or a speed other than 1 reaches the speaker without
+/// aliasing. 44.1 kHz in is copied bit for bit (`Converter`'s bypass), ~1 ms late (the filter's
+/// look-ahead), and the end of the song is drained, so the copy has as many frames as the song.
 pub struct Resampler {
-    prev: Option<[f32; 2]>,
-    /// Position of the next output frame after `prev`, in input frames (0..1).
-    t: f64,
+    /// Made at the first frame copied (the song's rate is known then), kept after a reset.
+    conv: Option<Converter>,
+    pushed: bool,
+    frame: [f32; 2],
+}
+
+impl Default for Resampler {
+    fn default() -> Self {
+        Self { conv: None, pushed: false, frame: [0.0; 2] }
+    }
 }
 
 impl Resampler {
+    /// Forgets what was pushed (a seek, the speaker switched): the next frame starts afresh.
     pub fn reset(&mut self) {
-        self.prev = None;
-        self.t = 0.0;
+        if self.pushed
+            && let Some(c) = &mut self.conv
+        {
+            c.reset();
+        }
+        self.pushed = false;
     }
 
     /// Feeds one input frame at `rate`; appends the output frames it completes to `out`.
     pub fn push(&mut self, frame: [f32; 2], rate: u32, gain: f32, out: &mut Vec<i16>) {
-        let Some(p) = self.prev.replace(frame) else { return };
-        let step = f64::from(rate.max(1)) / f64::from(OUT_RATE);
-        while self.t < 1.0 {
-            let t = self.t as f32;
-            for ch in 0..2 {
-                let v = (p[ch] + (frame[ch] - p[ch]) * t) * gain;
-                out.push((v.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-            }
-            self.t += step;
+        let conv = self.conv.get_or_insert_with(|| Converter::new(2, rate, OUT_RATE));
+        conv.push(&frame, rate);
+        self.pushed = true;
+        self.drain(gain, out);
+    }
+
+    /// The input has ended: appends what the filter still holds.
+    pub fn finish(&mut self, gain: f32, out: &mut Vec<i16>) {
+        if !self.pushed {
+            return;
         }
-        self.t -= 1.0;
+        if let Some(c) = &mut self.conv {
+            c.finish();
+        }
+        self.drain(gain, out);
+        self.reset();
+    }
+
+    fn drain(&mut self, gain: f32, out: &mut Vec<i16>) {
+        let Some(conv) = &mut self.conv else { return };
+        while conv.pop(&mut self.frame) == Pop::Frame {
+            for v in self.frame {
+                out.push(((v * gain).clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            }
+        }
     }
 }
 
@@ -287,7 +317,10 @@ impl<S: Source> Source for Tap<S> {
 impl<S: Source> Drop for Tap<S> {
     fn drop(&mut self) {
         if self.copying {
-            self.flush(); // the end of the song
+            // The end of the song: what the filter still holds, then the last chunk.
+            let gain = self.gain.get();
+            self.resampler.finish(gain, &mut self.chunk);
+            self.flush();
         }
     }
 }
@@ -365,14 +398,14 @@ pub mod tests {
         let played: Vec<f32> = tap.collect();
         assert_eq!(played, data, "the sink gets the decoder's samples unchanged");
         let got = rec.samples();
-        // One frame late (the resampler needs a next frame), otherwise the same samples.
-        assert_eq!(got.len(), data.len() - 2);
+        // The same samples, all of them (the filter's look-ahead is drained at the end).
+        assert_eq!(got.len(), data.len());
         for (g, d) in got.iter().zip(&data) {
             assert_eq!(*g, (d.clamp(-1.0, 1.0) * 32767.0).round() as i16);
         }
-        // 9998 frames: two full chunks and the rest at the end.
+        // 10000 frames: two full chunks and the rest at the end.
         let sizes: Vec<usize> = rec.chunks.lock().unwrap().iter().map(Vec::len).collect();
-        assert_eq!(sizes, vec![8192, 8192, 19998 - 16384]);
+        assert_eq!(sizes, vec![8192, 8192, 20000 - 16384]);
     }
 
     #[test]
@@ -479,21 +512,101 @@ pub mod tests {
         assert!((back.last().unwrap() - 0.5).abs() < 1e-4);
     }
 
+    /// A sine computed in f64 (an f32 phase is itself a spur at −90 dB over seconds).
+    fn pure(rate: u32, channels: u16, secs: f64, hz: f64, amp: f64) -> SamplesBuffer {
+        let n = (f64::from(rate) * secs) as usize;
+        let data: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let v = (amp * (2.0 * std::f64::consts::PI * hz * i as f64 / f64::from(rate)).sin()) as f32;
+                std::iter::repeat_n(v, usize::from(channels))
+            })
+            .collect();
+        SamplesBuffer::new(channels, rate, data)
+    }
+
+    /// The speaker's copy of `src`, one channel as f32, after a 0.1 s settle.
+    fn copy_of(src: SamplesBuffer, ch: usize) -> Vec<f32> {
+        let rec = Recorder::casting();
+        Tap::new(src, rec.clone(), Gain::new(1.0)).for_each(drop);
+        let got: Vec<f32> = rec.samples().iter().map(|&v| f32::from(v) / 32767.0).collect();
+        spectrum::channel(&got, 2, ch).split_off(OUT_RATE as usize / 10)
+    }
+
+    use super::super::resample::spectrum;
+
     #[test]
-    fn resampler_rate_change_and_reset() {
+    fn the_speakers_copy_has_no_audible_spurs() {
+        // The linear interpolation this replaced: 48 kHz 15 kHz → −14 dB at 11.1 kHz; 18 kHz →
+        // −8.8 dB at 14.1 kHz; 96 kHz → −29 dB; ×1.5 → −21 dB. Rates as `chain::Fx` reports them
+        // (file × speed). The floor is the copy's 16 bits.
+        let cases: &[(u32, &[f64])] = &[
+            (48000, &[1000.0, 10000.0, 15000.0, 18000.0, 19500.0]),
+            (96000, &[1000.0, 15000.0, 19500.0]),
+            (88200, &[15000.0, 19000.0]),
+            (32000, &[5000.0, 12000.0]),
+            (22050, &[3000.0, 9000.0]),
+            (66150, &[12000.0]), // 44.1 kHz at ×1.5
+            (33075, &[8000.0]),  // 44.1 kHz at ×0.75
+            (60000, &[15000.0]), // 48 kHz at ×1.25
+            (36603, &[8000.0]),  // ×0.83: no small ratio, the blended table
+        ];
+        for (from, tones) in cases {
+            for hz in *tones {
+                let s = spectrum::spurs(&copy_of(pure(*from, 2, 2.0, *hz, 0.5), 0), OUT_RATE);
+                assert!((s.tone_hz - hz).abs() < 2.0, "{from} {hz}: tone at {}", s.tone_hz);
+                assert!(s.worst_db < -90.0, "{from} Hz, {hz} Hz tone: spur {:.1} dB at {:.0} Hz", s.worst_db, s.worst_hz);
+            }
+        }
+        // Mono, and 44.1 kHz itself (the bypass: only the 16 bits).
+        let s = spectrum::spurs(&copy_of(pure(48000, 1, 2.0, 15000.0, 0.5), 1), OUT_RATE);
+        assert!(s.worst_db < -90.0, "mono: {s:?}");
+        let s = spectrum::spurs(&copy_of(pure(44100, 2, 2.0, 15000.0, 0.5), 0), OUT_RATE);
+        assert!(s.worst_db < -90.0, "44.1 kHz: {s:?}");
+    }
+
+    #[test]
+    fn a_speed_change_mid_song_keeps_the_copys_length() {
+        // 0.5 s at 48 kHz, then the same song at ×1.5 (Fx reports 72 kHz): 0.5 + 0.5 s of copy.
+        let (q_in, q_out) = rodio::queue::queue(false);
+        q_in.append(pure(48000, 2, 0.5, 440.0, 0.5));
+        q_in.append(pure(72000, 2, 0.5, 440.0, 0.5));
+        let rec = Recorder::casting();
+        Tap::new(q_out, rec.clone(), Gain::new(1.0)).for_each(drop);
+        let frames = rec.samples().len() as i64 / 2;
+        assert!((frames - 44100).abs() <= 2, "{frames} frames");
+    }
+
+    #[test]
+    fn a_seek_starts_the_copy_afresh() {
+        let rec = Recorder::casting();
+        let mut tap = Tap::new(pure(48000, 2, 2.0, 440.0, 0.5), rec.clone(), Gain::new(1.0));
+        let _: Vec<f32> = tap.by_ref().take(96000).collect(); // 1 s
+        let before = rec.samples().len() as i64 / 2;
+        tap.try_seek(Duration::from_millis(1500)).unwrap();
+        tap.for_each(drop); // plays out the last 0.5 s
+        let after = rec.samples().len() as i64 / 2;
+        // Whole chunks before the seek (what was collected is dropped), then 0.5 s.
+        assert_eq!(before % CHUNK_FRAMES as i64, 0);
+        assert!((after - before - 22050).abs() <= 2, "{} frames after the seek", after - before);
+    }
+
+    #[test]
+    fn resampler_reset_and_finish() {
         let mut r = Resampler::default();
         let mut out = Vec::new();
-        r.push([0.0, 0.0], 44100, 1.0, &mut out);
-        assert!(out.is_empty(), "the first frame waits for the next");
-        r.push([1.0, -1.0], 44100, 1.0, &mut out);
-        assert_eq!(out, vec![0, 0]);
+        // 44.1 kHz: copied as is, ~1 ms late (the filter's look-ahead), drained by `finish`.
+        for i in 0..100 {
+            r.push([i as f32 / 200.0, -(i as f32) / 200.0], 44100, 1.0, &mut out);
+        }
+        assert!(out.len() < 200);
+        r.finish(1.0, &mut out);
+        assert_eq!(out.len(), 200);
+        assert_eq!(&out[..4], &[0, 0, 164, -164]);
+        // After a reset nothing of the old input comes out.
         out.clear();
-        // Half the rate: two output frames per input frame, the middle one interpolated.
-        r.push([0.0, 0.0], 22050, 1.0, &mut out);
-        assert_eq!(out, vec![32767, -32767, 16384, -16384]);
+        r.push([0.9, 0.9], 48000, 1.0, &mut out);
         r.reset();
-        out.clear();
-        r.push([0.5, 0.5], 44100, 1.0, &mut out);
+        r.finish(1.0, &mut out);
         assert!(out.is_empty());
     }
 }

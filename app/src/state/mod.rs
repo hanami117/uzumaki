@@ -47,6 +47,7 @@ mod resume;
 mod signin;
 mod source;
 pub mod sound;
+pub mod subsonic;
 pub mod tray_modes;
 mod update;
 
@@ -103,6 +104,19 @@ pub enum Route {
     Folders { path: Option<std::path::PathBuf> },
     /// Listening stats (`ui/stats.rs`), in both modes.
     Stats,
+    /// The Subsonic server's library (`ui/subsonic.rs`), when it is set up. An album or playlist
+    /// opens as `Collection`, an artist as `Artist` (`subsonic::` ids).
+    Subsonic(SubsonicTab),
+}
+
+/// The tabs of the Subsonic page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum SubsonicTab {
+    #[default]
+    Albums,
+    Artists,
+    Songs,
+    Playlists,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -662,6 +676,8 @@ pub struct State {
     pub library_songs_rev: u64,
     /// Stars on local files, kept on this computer (`local::favourites`).
     pub local_favs: crate::local::favourites::LocalFavs,
+    /// The Subsonic server (`state/subsonic.rs`).
+    pub subsonic: subsonic::Subsonic,
     /// Local files given to the New Playlist dialog: they join the new Apple playlist's overlay.
     new_playlist_locals: Vec<Song>,
     /// The picture chosen in the New Playlist dialog, for the playlist Apple is creating.
@@ -776,6 +792,7 @@ impl State {
             mixed: mixed::Mixed::new(persist),
             library_songs_rev: 0,
             local_favs: crate::local::favourites::LocalFavs::new(persist),
+            subsonic: Default::default(),
             new_playlist_locals: Vec::new(),
             motion: motion::MotionState::default(),
             airplay: airplay::AirPlay::new(persist),
@@ -834,8 +851,10 @@ impl State {
     /// Applies one message. Returns whether anything the view reads changed.
     pub fn apply(&mut self, msg: Msg, tx: &mut Tx) -> bool {
         let time = matches!(msg, Msg::Bridge(Event::Time { .. }) | Msg::Local { event: Event::Time { .. }, .. });
-        let changed = self.apply_msg(msg);
+        let mut changed = self.apply_msg(msg);
         self.listening_sync();
+        self.subsonic_observe();
+        changed |= self.mixed_follow_subsonic();
         if let (true, Some(song)) = (self.hooks.observe(self.playback.song.as_ref(), self.playback.state), self.playback.song.as_ref()) {
             self.notifier.song_changed(song, self.playback.state);
         }

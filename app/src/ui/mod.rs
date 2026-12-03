@@ -49,7 +49,8 @@ pub mod settings;
 pub(crate) mod settings_search;
 mod sidebar;
 mod songs_table;
-mod stats;
+pub(crate) mod stats;
+mod subsonic;
 pub use songs_table::TableView;
 pub use songs_table::Which;
 mod tour;
@@ -203,7 +204,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let a = dnd::poll(s, t, landed, tx);
     let b = now_playing::poll(s, landed, tx);
     let c = right_panel::poll(s, landed, tx);
-    let d = new_playlist::poll(s);
+    let d = new_playlist::poll(s) | s.mixed_follow_subsonic();
     let e = intro::poll(s, t, tx);
     let f = intro::poll_sync(s, t, tx);
     let g = player_bar::poll(s, t, tx);
@@ -268,6 +269,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Route::RecentlyAdded => grids::recently_added_page(s, grid),
         Route::Artists | Route::LocalArtists => artists::page(s, win[1]),
         Route::Artist { id, name } if crate::local::view::is_artist_id(id) => local_lib::artist_page(s, id, name, grid, avail),
+        Route::Artist { id, name } if crate::subsonic::is_artist_id(id) => subsonic::artist_page(s, id, name, grid, avail),
+        Route::Subsonic(tab) => subsonic::page(s, *tab, grid, avail, win[1]),
         Route::Artist { id, name } => artist::page(s, id, name, grid, avail),
         Route::ArtistShelf { id, name, shelf } => artist::shelf_page(s, id, name, *shelf, grid),
         Route::LocalAlbums => local_lib::albums_page(s, grid),

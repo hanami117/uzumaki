@@ -151,9 +151,10 @@ pub fn explicit_badge() -> El {
         .child(text("E").font(rune::TextStyle::new(10.0, 700.0)).color(PAL.text2))
 }
 
-/// `r` dimmed when the account refuses explicit songs and `song` is one (it will be skipped).
+/// `r` dimmed when `song` will be skipped: the account refuses explicit songs and it is one, or it
+/// can't play here (a missing file, a Subsonic server that can't be reached, ...).
 pub fn dim_if_blocked(s: &State, song: &crate::models::Song, r: El) -> El {
-    if s.is_blocked(song) || crate::mixed::is_missing(song) { r.opacity(0.45) } else { r }
+    if s.is_blocked(song) || s.unavailable_note(song).is_some() { r.opacity(0.45) } else { r }
 }
 
 pub fn chip(key: String, label: &'static str, on: bool) -> El {

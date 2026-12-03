@@ -9,7 +9,8 @@ impl Route {
     /// Pages that show Apple Music: hidden in local only mode.
     pub fn needs_apple(&self) -> bool {
         match self {
-            Route::Search | Route::LocalFiles | Route::Stats => false,
+            Route::Search | Route::LocalFiles | Route::Stats | Route::Subsonic(_) => false,
+            r if r.subsonic() => false,
             Route::Collection { id, .. } => {
                 !crate::local::view::is_album_id(id) && !crate::mixed::is_uzu_id(id) && !crate::local::favourites::is_page_id(id)
             }

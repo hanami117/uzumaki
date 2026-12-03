@@ -1,5 +1,5 @@
 //! LRCLIB in the app (`local::lrclib` does the asking): lyrics for a local song without its own
-//! when it starts, the two settings (Settings → Local Files), and "Download lyrics for all local
+//! when it starts (and for a Subsonic song its server has none for, `subsonic_lyrics`), the two settings (Settings → Local Files), and "Download lyrics for all local
 //! songs", which fills the cache one song at a time on a background thread.
 //!
 //! Nothing is asked while "Download lyrics from LRCLIB" is off, in tests, or in a headless run
@@ -32,6 +32,29 @@ pub(super) fn local_lyrics(path: &Path, ask: Ask) -> (Option<Lyrics>, bool) {
     }
     let Some((lr, q, save)) = ask else { return (None, false) };
     match lr.find(path, &q, save) {
+        Outcome::Answer { answer, .. } => (answer.lyrics(), false),
+        Outcome::Later(f) => {
+            if !matches!(f, Failure::Held(_)) {
+                eprintln!("uzumaki: lyrics: LRCLIB didn't answer ({f:?}); asking again later");
+            }
+            (None, true)
+        }
+    }
+}
+
+/// A Subsonic song's lyrics (on its thread): the server's, else LRCLIB's (when `ask`; cached by
+/// `remote`, the server and the song). Second: the server or LRCLIB couldn't answer this time.
+pub(super) fn subsonic_lyrics(client: &crate::subsonic::Client, song: &Song, structured: bool, remote: &str, ask: Ask) -> (Option<Lyrics>, bool) {
+    match client.lyrics(&song.id, &song.artist, &song.title, structured) {
+        Ok(Some(l)) => return (Some(l), false),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("uzumaki: lyrics: the Subsonic server didn't answer ({e}); asking again later");
+            return (None, true);
+        }
+    }
+    let Some((lr, q, _save)) = ask else { return (None, false) };
+    match lr.find_remote(remote, &q) {
         Outcome::Answer { answer, .. } => (answer.lyrics(), false),
         Outcome::Later(f) => {
             if !matches!(f, Failure::Held(_)) {
@@ -137,7 +160,7 @@ impl State {
     fn lrclib_done(&mut self, note: String) {
         self.lrclib_batch = BatchView { running: None, note: Some(note), cancel: None };
         // The playing song may have just got lyrics.
-        if let Some(song) = self.playback.song.clone().filter(|s| s.is_local())
+        if let Some(song) = self.playback.song.clone().filter(|s| s.is_file())
             && matches!(self.lyrics_of(&song), Some(Load::Ready(None)))
         {
             self.want_lyrics(&song);
@@ -254,6 +277,56 @@ mod tests {
         })
     }
 
+    fn remote_song(id: &str, title: &str) -> Song {
+        crate::subsonic::song(&serde_json::json!({"id": id, "title": title, "artist": "Ann", "album": "One", "albumId": "al1", "duration": 100})).unwrap()
+    }
+
+    #[test]
+    fn a_subsonic_song_takes_the_server_s_lyrics_else_lrclib_s_once() {
+        let d = tmp("subsonic");
+        let srv = server();
+        let ss = crate::subsonic::fake::start();
+        let client = crate::subsonic::Client::new(&ss.url, crate::subsonic::Auth::Password { user: "ann".into(), password: crate::subsonic::fake::PASSWORD.into() });
+        let lr = Arc::new(Lrclib::new(&srv.base, d.join("cache")));
+        let ask = |song: &Song| Some((lr.clone(), Query::of(song).unwrap(), true));
+
+        // On the server: LRCLIB isn't asked.
+        let s1 = remote_song("s1", "Known");
+        let (l, later) = subsonic_lyrics(&client, &s1, true, "srv\0subsonic:s1", ask(&s1));
+        assert_eq!((l.unwrap().lines[0].text.as_str(), later), ("From the server", false));
+        assert!(srv.asked().is_empty(), "{:?}", srv.asked());
+
+        // None on the server: LRCLIB's, credited, then from the cache.
+        let s2 = remote_song("s2", "Known");
+        let (l, _) = subsonic_lyrics(&client, &s2, true, "srv\0subsonic:s2", ask(&s2));
+        let l = l.unwrap();
+        assert_eq!((l.lines[0].text.as_str(), l.credit), ("From LRCLIB", Some(crate::local::lrclib::CREDIT)));
+        let asked = srv.asked().len();
+        let (again, _) = subsonic_lyrics(&client, &s2, true, "srv\0subsonic:s2", ask(&s2));
+        assert_eq!(again.unwrap().lines[0].text, "From LRCLIB");
+        assert_eq!(srv.asked().len(), asked, "the second time comes from the cache");
+
+        // LRCLIB off: nothing. Server down: asked again later, never "none for good".
+        assert_eq!(subsonic_lyrics(&client, &s2, true, "srv\0subsonic:s2", None), (None, false));
+        let down = crate::subsonic::Client::new("http://127.0.0.1:9", crate::subsonic::Auth::Password { user: "ann".into(), password: "x".into() });
+        assert_eq!(subsonic_lyrics(&down, &s2, true, "srv\0subsonic:s2", ask(&s2)), (None, true));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_subsonic_song_keeps_lyrics_it_found() {
+        let mut s = State::offline();
+        let song = remote_song("s1", "A");
+        s.want_lyrics(&song);
+        assert!(matches!(s.lyrics_of(&song), Some(Load::Ready(None))), "no server here: none, not stuck loading");
+        s.local_lyrics_read(song.id.clone(), crate::lyrics::parse_lrc("[00:01.00]hi"), false);
+        s.want_lyrics(&song);
+        assert!(matches!(s.lyrics_of(&song), Some(Load::Ready(Some(_)))), "found lyrics stay when the song starts again");
+        // A late failure never replaces them.
+        s.local_lyrics_read(song.id.clone(), None, true);
+        assert!(matches!(s.lyrics_of(&song), Some(Load::Ready(Some(_)))));
+    }
+
     fn state(srv: &Server, dir: &Path) -> State {
         let mut s = State::offline();
         s.lrclib = Some(Arc::new(Lrclib::new(&srv.base, dir.join("cache"))));
@@ -358,7 +431,7 @@ mod tests {
         s.lyrics.insert(song.id.clone(), Load::Ready(Some(l)));
         s.want_lyrics(&song);
         assert!(shown(&s, &song).is_some());
-        assert_eq!(s.lrclib.as_ref().unwrap().cache.get(song.local_path().unwrap(), &Query::of(&song).unwrap()), None, "nothing cached");
+        assert_eq!(s.lrclib.as_ref().unwrap().cache.get(crate::local::lrclib::Ident::File(song.local_path().unwrap()), &Query::of(&song).unwrap()), None, "nothing cached");
         let _ = fs::remove_dir_all(&d);
     }
 

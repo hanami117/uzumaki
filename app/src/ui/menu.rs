@@ -298,7 +298,7 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
             })
         })));
     }
-    if local && s.local_only() && one.as_ref().is_some_and(|x| x.is_local()) {
+    if local && s.local_only() && one.as_ref().is_some_and(|x| x.is_file()) {
         p.add(closes(item("menu-artist".into(), "Go to Artist", false).on_press(|s: &mut State| {
             super::now_playing::close(s);
             act(s, |s, m| {

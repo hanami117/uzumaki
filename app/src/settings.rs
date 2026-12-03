@@ -345,7 +345,7 @@ pub struct Settings {
     /// Chromecast: Cast devices in the AirPlay picker (Settings → Speakers; `state/cast.rs`).
     /// Off by default: while off, nothing looks for them on the network.
     pub chromecast: bool,
-    /// Lyrics from lrclib.net for local files without their own (Settings → Local Files;
+    /// Lyrics from lrclib.net for local files and Subsonic songs without their own (Settings → Local Files;
     /// `local::lrclib`): sends title, artist, album and length. On by default.
     pub lrclib: bool,
     /// Also write what LRCLIB finds beside the song (`.lrc`, `.txt` for plain lyrics), never over
@@ -368,6 +368,9 @@ pub struct Settings {
     /// Settings → Sound: ReplayGain, equalizer, crossfade, gapless and speed for local files
     /// (`local::dsp`). Apple Music songs are never affected.
     pub sound: crate::local::dsp::Sound,
+    /// Settings → Subsonic: the server, the account name, quality. The password or API key is
+    /// in the OS credential store (`subsonic::secret`), never here.
+    pub subsonic: crate::subsonic::Config,
 }
 
 /// `$XDG_DATA_HOME/uzumaki/playlist-art`, else `~/.local/share/uzumaki/playlist-art`: kept
@@ -432,6 +435,7 @@ impl Default for Settings {
             storefront: None,
             listening_log: true,
             sound: Default::default(),
+            subsonic: Default::default(),
         }
     }
 }

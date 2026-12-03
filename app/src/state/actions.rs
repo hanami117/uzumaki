@@ -82,6 +82,20 @@ impl State {
             }
             return;
         }
+        if c.tracks.is_empty() && (crate::subsonic::is_album_id(&c.id) || crate::subsonic::is_playlist_id(&c.id)) {
+            // A Subsonic card: an album's songs come from the saved library, a playlist's (or an
+            // album the library lacks) from the server first.
+            let known = self.collections.get(&c.id).and_then(|l| l.ready()).filter(|x| !x.tracks.is_empty()).cloned();
+            if let Some(full) = known.or_else(|| self.subsonic_collection(&c.id).filter(|f| !f.tracks.is_empty())) {
+                self.pending_play = None;
+                return self.play_loaded(&full, start);
+            }
+            self.pending_play = Some(PendingPlay { id: c.id.clone(), title: c.title.clone(), start });
+            if !matches!(self.collections.get(&c.id), Some(Load::Loading)) {
+                self.subsonic_fetch_collection(&c.id);
+            }
+            return;
+        }
         if crate::local::favourites::is_page_id(&c.id) {
             let full = self.local_favourites_page();
             return self.play_loaded(&full, start);
@@ -185,12 +199,8 @@ impl State {
     /// With shuffle on, the rest of the list follows in random order.
     pub fn play_list(&mut self, songs: &[Song], index: usize, source: &str) {
         let Some(first) = songs.get(index) else { return };
-        if crate::mixed::is_missing(first) {
-            self.toast = Some(format!("“{}” isn't in your music folders any more.", first.title));
-            return;
-        }
         if !first.playable {
-            self.toast = Some(format!("“{}” isn't available on Apple Music.", first.title));
+            self.toast = Some(self.unavailable_toast(first));
             return;
         }
         // Clicking the song that is already starting again would only restart its loading.
@@ -336,6 +346,8 @@ impl State {
                 s.playable = false;
             }
         });
+        // Uzumaki playlists and overlays build their rows from the store: they keep it too.
+        self.mixed_unavailable(song);
     }
 
     /// Runs `f` on every copy of a song this session holds in its queue, pages and library.
@@ -520,6 +532,12 @@ impl State {
                     p.resume();
                 }
             } else if let Some(song) = self.playback.song.clone().filter(|s| s.is_local()) {
+                // A Subsonic song stopped by the server (it was down, the stream broke) goes on
+                // where it stopped; one that ended plays again from the start.
+                let at = self.playback.position;
+                if song.is_subsonic() && self.playback.state == PlayState::Stopped && at >= 1.0 {
+                    return self.begin_current_at(song, at);
+                }
                 self.begin_current(song);
             }
         } else if let Some(b) = &self.bridge {
@@ -683,8 +701,8 @@ impl State {
     }
 
     /// Adds `songs` to one of the user's library playlists, or to an Uzumaki playlist. Local
-    /// files can't go to Apple: in an Apple playlist they join its overlay on this computer
-    /// (`mixed.rs`), and only the Apple songs are sent.
+    /// files and Subsonic songs can't go to Apple: in an Apple playlist they join its overlay on
+    /// this computer (`mixed.rs`), and only the Apple songs are sent.
     pub fn add_to_playlist(&mut self, playlist: &Collection, songs: &[Song]) {
         if crate::mixed::is_uzu_id(&playlist.id) {
             return self.add_to_uzu(&playlist.id, songs);
@@ -696,8 +714,15 @@ impl State {
         let locals: Vec<Song> = songs.iter().filter(|s| s.is_local()).cloned().collect();
         if !locals.is_empty() {
             let n = self.add_local_to_playlist(playlist, &locals);
-            let what = if n == 1 { format!("“{}”", locals[0].title) } else { format!("{n} local songs") };
-            self.toast = Some(format!("Added {what} to “{}” on this computer (Apple Music can't hold local files)", playlist.title));
+            let what = if n == 1 { format!("“{}”", locals[0].title) } else { format!("{n} songs") };
+            let kind = if locals.iter().all(Song::is_subsonic) {
+                "songs from your Subsonic server"
+            } else if locals.iter().any(Song::is_subsonic) {
+                "local files or Subsonic songs"
+            } else {
+                "local files"
+            };
+            self.toast = Some(format!("Added {what} to “{}” on this computer (Apple Music can't hold {kind})", playlist.title));
         }
         let data = super::playlists::song_refs(songs);
         if data.is_empty() {
@@ -755,6 +780,12 @@ impl State {
 
     /// Opens the album a song is on: catalog songs know it from their URL; library songs ask.
     pub fn go_to_album(&mut self, song: &Song) {
+        if song.is_subsonic() {
+            if let Some(id) = &song.album_id {
+                return self.navigate(Route::Collection { kind: CollectionKind::Album, id: id.clone() });
+            }
+            return self.navigate(Route::Subsonic(SubsonicTab::Albums));
+        }
         if song.is_local() {
             // Local only mode has an album page for it; Apple mode keeps Local Files.
             return match &song.album_id {
