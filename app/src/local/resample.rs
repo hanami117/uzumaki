@@ -28,9 +28,14 @@
 //!   the output reaches its first frame. A seek inside the sink leaves about one millisecond of
 //!   the old place in that memory, which is inaudible.
 //!
+//! The filter itself is [`Converter`], fed a frame at a time; [`Resample`] pulls the player's
+//! queue through it, and the AirPlay/Chromecast copy (`tap::Resampler`, to 44.1 kHz) pushes each
+//! song through one of its own. Their tables come from one small cache.
+//!
 //! Cost: one dot product of 96 per output sample, ~0.1 % of one core for stereo 44.1 → 48 kHz
 //! (`resample_cost`, release). A new ratio builds a table once (0.3–0.9 ms; the last 4 are kept).
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rodio::source::SeekError;
@@ -46,8 +51,9 @@ const RING: usize = 1024;
 const PHASES_MAX: u64 = 512;
 /// The Kaiser window's β (stopband ~ −117 dB).
 const BETA: f64 = 12.0;
-/// Tables kept for ratios seen lately (speed toggled back and forth, songs of two rates).
-const TABLES_KEPT: usize = 4;
+/// Tables kept for ratios seen lately (speed toggled back and forth, songs of two rates, the
+/// AirPlay copy at 44.1 kHz beside the device's rate).
+const TABLES_KEPT: usize = 8;
 
 /// One ratio's filter.
 struct Kernel {
@@ -120,18 +126,48 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
-/// `inner` at `rate`/`channels` of the output. See the module comment.
-pub struct Resample<S: Source> {
-    inner: S,
-    out_ch: u16,
+/// The filter for `in / out` = `m / l`, from a small process-wide cache: the local player's
+/// output and the AirPlay/Chromecast copy (one per song) share it, so a table is built once per
+/// ratio and not on every song.
+fn kernel(m: u64, l: u64) -> Arc<Kernel> {
+    static CACHE: Mutex<Vec<Arc<Kernel>>> = Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = cache.iter().position(|k| k.m == m && k.l == l) {
+        let k = cache.remove(i);
+        cache.push(k.clone());
+        return k;
+    }
+    if cache.len() >= TABLES_KEPT {
+        cache.remove(0); // the least recently asked for; users keep their own Arc
+    }
+    let k = Arc::new(Kernel::new(m, l));
+    cache.push(k.clone());
+    k
+}
+
+/// What [`Converter::pop`] gave.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pop {
+    /// `out` holds the next output frame.
+    Frame,
+    /// Push another input frame first.
+    NeedInput,
+    /// The input has ended ([`Converter::finish`]) and every output frame was given.
+    End,
+}
+
+/// The converter's state, fed one frame at a time: [`push`](Self::push) input frames,
+/// [`pop`](Self::pop) output frames. [`Resample`] pulls through it for the local player; the
+/// AirPlay/Chromecast tap (`tap::Tap`) pushes the song's frames through it.
+pub struct Converter {
+    channels: usize,
     out_rate: u32,
-    /// The format of the input frame read last.
-    in_ch: u16,
+    /// The rate of the input frame pushed last.
     in_rate: u32,
-    /// A new rate read ahead, from this frame on: the ratio changes when the output gets there.
+    /// A new rate pushed, from this frame on: the ratio changes when the output gets there.
     pending: Option<(u64, u32)>,
-    /// Per output channel, `2 * RING` samples: each frame is written twice (`i` and `i + RING`),
-    /// so any `2 * half` frames in a row are one slice.
+    /// Per channel, `2 * RING` samples: each frame is written twice (`i` and `i + RING`), so any
+    /// `2 * half` frames in a row are one slice.
     ring: Vec<f32>,
     /// Frames written (absolute index of the next one; starts at `RING`, so earlier ones are the
     /// ring's zeros).
@@ -141,63 +177,53 @@ pub struct Resample<S: Source> {
     /// The next output frame is at input frame `pos + k / l`.
     pos: u64,
     k: u64,
-    kernel: usize,
-    tables: Vec<Kernel>,
+    kernel: Arc<Kernel>,
     /// The phase blend when the table isn't exact.
     scratch: Vec<f32>,
-    frame: Vec<f32>,
-    /// Samples of `frame` already given.
-    given: usize,
 }
 
-impl<S: Source> Resample<S> {
-    pub fn new(inner: S, channels: ChannelCount, rate: SampleRate) -> Self {
-        let out_ch = channels.max(1);
-        let out_rate = rate.max(1);
-        let in_rate = inner.sample_rate().max(1);
-        let mut r = Self {
-            in_ch: inner.channels().max(1),
-            inner,
-            out_ch,
+impl Converter {
+    pub fn new(channels: usize, in_rate: SampleRate, out_rate: SampleRate) -> Self {
+        let channels = channels.max(1);
+        let out_rate = out_rate.max(1);
+        let in_rate = in_rate.max(1);
+        let g = gcd(u64::from(in_rate), u64::from(out_rate));
+        Self {
+            channels,
             out_rate,
             in_rate,
             pending: None,
-            ring: vec![0.0; usize::from(out_ch) * 2 * RING],
+            ring: vec![0.0; channels * 2 * RING],
             written: RING as u64,
             end: None,
             pos: RING as u64,
             k: 0,
-            kernel: 0,
-            tables: Vec::new(),
+            kernel: kernel(u64::from(in_rate) / g, u64::from(out_rate) / g),
             scratch: Vec::new(),
-            frame: vec![0.0; usize::from(out_ch)],
-            given: usize::from(out_ch),
-        };
-        r.set_ratio(in_rate);
-        r
+        }
+    }
+
+    /// Forgets the input so far (a seek): the next frame pushed starts afresh, at the rate it
+    /// comes with.
+    pub fn reset(&mut self) {
+        self.ring.iter_mut().for_each(|v| *v = 0.0);
+        self.written = RING as u64;
+        self.pos = RING as u64;
+        self.k = 0;
+        self.end = None;
+        if let Some((_, r)) = self.pending.take() {
+            self.set_ratio(r);
+        }
     }
 
     /// Follows a new input rate: the position keeps its place (to the nearest phase).
     fn set_ratio(&mut self, in_rate: u32) {
         let g = gcd(u64::from(in_rate), u64::from(self.out_rate));
         let (m, l) = (u64::from(in_rate) / g, u64::from(self.out_rate) / g);
-        let old_l = self.tables.get(self.kernel).map_or(1, |k| k.l);
-        let i = match self.tables.iter().position(|k| k.m == m && k.l == l) {
-            Some(i) => i,
-            None => {
-                if self.tables.len() >= TABLES_KEPT {
-                    // Drop the oldest one that isn't in use.
-                    let drop = usize::from(self.kernel == 0);
-                    self.tables.remove(drop);
-                    if self.kernel > drop {
-                        self.kernel -= 1;
-                    }
-                }
-                self.tables.push(Kernel::new(m, l));
-                self.tables.len() - 1
-            }
-        };
-        self.kernel = i;
+        let old_l = self.kernel.l;
+        if self.kernel.m != m || old_l != l {
+            self.kernel = kernel(m, l);
+        }
         // The same instant in the new grid.
         let mut k = (self.k * l + old_l / 2) / old_l;
         if m == l {
@@ -210,16 +236,11 @@ impl<S: Source> Resample<S> {
         self.k = k;
     }
 
-    /// Reads one input frame into the ring. False when the input has ended.
-    fn read_frame(&mut self) -> bool {
-        let Some(first) = self.inner.next() else {
-            return false;
-        };
-        // The format, asked after the frame's first sample: a queue reports the next song's
-        // format only once it gave a sample of it (and before its first one, a stale one), and
-        // `chain::Fx` changes the speed's rate at a block start. Spans aren't trusted for this.
-        self.in_ch = self.inner.channels().max(1);
-        let rate = self.inner.sample_rate().max(1);
+    /// One input frame of `channels` samples (extra ones are ignored, missing ones are 0) at
+    /// `rate`. Not after [`finish`](Self::finish).
+    pub fn push(&mut self, frame: &[f32], rate: SampleRate) {
+        debug_assert!(self.end.is_none(), "pushed after the end");
+        let rate = rate.max(1);
         if rate != self.in_rate {
             if let Some((_, r)) = self.pending.take() {
                 self.set_ratio(r);
@@ -228,72 +249,55 @@ impl<S: Source> Resample<S> {
             self.pending = Some((self.written, rate));
         }
         let idx = (self.written % RING as u64) as usize;
-        let out_ch = usize::from(self.out_ch);
-        let in_ch = usize::from(self.in_ch);
-        for c in 0..in_ch {
-            let x = if c == 0 {
-                first
-            } else {
-                match self.inner.next() {
-                    Some(x) => x,
-                    None => return false,
-                }
-            };
-            if c < out_ch {
-                let base = c * 2 * RING;
-                self.ring[base + idx] = x;
-                self.ring[base + idx + RING] = x;
-            }
-        }
-        // Mono on more channels: the second copies the first; the rest are silent (as rodio).
-        for c in in_ch..out_ch {
-            let x = if c == 1 { self.ring[idx] } else { 0.0 };
+        for c in 0..self.channels {
+            let x = frame.get(c).copied().unwrap_or(0.0);
             let base = c * 2 * RING;
             self.ring[base + idx] = x;
             self.ring[base + idx + RING] = x;
         }
         self.written += 1;
-        true
     }
 
-    /// Makes the next output frame. False at the end.
-    fn make_frame(&mut self) -> bool {
-        // The filter needs frames up to `pos + half`.
+    /// The input has ended: [`pop`](Self::pop) gives what is left, then [`Pop::End`].
+    pub fn finish(&mut self) {
+        if self.end.is_none() {
+            self.end = Some(self.written);
+        }
+    }
+
+    /// The next output frame into `out` (`channels` samples).
+    pub fn pop(&mut self, out: &mut [f32]) -> Pop {
         loop {
-            let half = self.tables[self.kernel].half;
-            let need = self.pos + half as u64 + 1;
-            if self.written >= need {
-                break;
-            }
-            if self.end.is_none() && !self.read_frame() {
-                self.end = Some(self.written);
-            }
-            if self.end.is_some() {
+            // The filter needs frames up to `pos + half`.
+            let need = self.pos + self.kernel.half as u64 + 1;
+            while self.written < need {
+                if self.end.is_none() {
+                    return Pop::NeedInput;
+                }
                 // Silence after the end, for the filter's tail.
                 let idx = (self.written % RING as u64) as usize;
-                for c in 0..usize::from(self.out_ch) {
+                for c in 0..self.channels {
                     self.ring[c * 2 * RING + idx] = 0.0;
                     self.ring[c * 2 * RING + idx + RING] = 0.0;
                 }
                 self.written += 1;
             }
+            if self.end.is_some_and(|e| self.pos >= e) {
+                return Pop::End;
+            }
+            match self.pending {
+                // A longer filter may need frames further ahead: look again.
+                Some((at, rate)) if self.pos >= at => {
+                    self.pending = None;
+                    self.set_ratio(rate);
+                }
+                _ => break,
+            }
         }
-        if self.end.is_some_and(|e| self.pos >= e) {
-            return false;
-        }
-        if let Some((at, rate)) = self.pending
-            && self.pos >= at
-        {
-            self.pending = None;
-            self.set_ratio(rate);
-            // A longer filter may need frames further ahead.
-            return self.make_frame();
-        }
-        let kern = &self.tables[self.kernel];
-        let out_ch = usize::from(self.out_ch);
+        let kern = &*self.kernel;
         if kern.bypass() {
             let idx = (self.pos % RING as u64) as usize;
-            for (c, f) in self.frame.iter_mut().enumerate().take(out_ch) {
+            for (c, f) in out.iter_mut().enumerate().take(self.channels) {
                 *f = self.ring[c * 2 * RING + idx];
             }
         } else {
@@ -313,7 +317,7 @@ impl<S: Source> Resample<S> {
                 self.scratch.extend(a.iter().zip(b).map(|(a, b)| a + w * (b - a)));
                 &self.scratch
             };
-            for (c, f) in self.frame.iter_mut().enumerate().take(out_ch) {
+            for (c, f) in out.iter_mut().enumerate().take(self.channels) {
                 let base = c * 2 * RING + start;
                 *f = dot(&self.ring[base..base + taps], coefs);
             }
@@ -321,7 +325,84 @@ impl<S: Source> Resample<S> {
         self.k += kern.m;
         self.pos += self.k / kern.l;
         self.k %= kern.l;
+        Pop::Frame
+    }
+}
+
+/// `inner` at `rate`/`channels` of the output. See the module comment.
+pub struct Resample<S: Source> {
+    inner: S,
+    conv: Converter,
+    out_ch: u16,
+    out_rate: u32,
+    /// One input frame, laid out for the output's channels.
+    input: Vec<f32>,
+    frame: Vec<f32>,
+    /// Samples of `frame` already given.
+    given: usize,
+}
+
+impl<S: Source> Resample<S> {
+    pub fn new(inner: S, channels: ChannelCount, rate: SampleRate) -> Self {
+        let out_ch = channels.max(1);
+        let out_rate = rate.max(1);
+        let conv = Converter::new(usize::from(out_ch), inner.sample_rate(), out_rate);
+        Self {
+            inner,
+            conv,
+            out_ch,
+            out_rate,
+            input: vec![0.0; usize::from(out_ch)],
+            frame: vec![0.0; usize::from(out_ch)],
+            given: usize::from(out_ch),
+        }
+    }
+
+    /// Reads one input frame into the converter. False when the input has ended.
+    fn read_frame(&mut self) -> bool {
+        let Some(first) = self.inner.next() else {
+            return false;
+        };
+        // The format, asked after the frame's first sample: a queue reports the next song's
+        // format only once it gave a sample of it (and before its first one, a stale one), and
+        // `chain::Fx` changes the speed's rate at a block start. Spans aren't trusted for this.
+        let in_ch = usize::from(self.inner.channels().max(1));
+        let rate = self.inner.sample_rate();
+        let out_ch = usize::from(self.out_ch);
+        for c in 0..in_ch {
+            let x = if c == 0 {
+                first
+            } else {
+                match self.inner.next() {
+                    Some(x) => x,
+                    None => return false,
+                }
+            };
+            if c < out_ch {
+                self.input[c] = x;
+            }
+        }
+        // Mono on more channels: the second copies the first; the rest are silent (as rodio).
+        for c in in_ch..out_ch {
+            self.input[c] = if c == 1 { self.input[0] } else { 0.0 };
+        }
+        self.conv.push(&self.input, rate);
         true
+    }
+
+    /// Makes the next output frame. False at the end.
+    fn make_frame(&mut self) -> bool {
+        loop {
+            match self.conv.pop(&mut self.frame) {
+                Pop::Frame => return true,
+                Pop::End => return false,
+                Pop::NeedInput => {
+                    if !self.read_frame() {
+                        self.conv.finish();
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -376,14 +457,7 @@ impl<S: Source> Source for Resample<S> {
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
         self.inner.try_seek(pos)?;
         // The old place's samples don't belong to the new one.
-        self.ring.iter_mut().for_each(|v| *v = 0.0);
-        self.written = RING as u64;
-        self.pos = RING as u64;
-        self.k = 0;
-        self.end = None;
-        if let Some((_, r)) = self.pending.take() {
-            self.set_ratio(r);
-        }
+        self.conv.reset();
         self.given = self.frame.len();
         Ok(())
     }

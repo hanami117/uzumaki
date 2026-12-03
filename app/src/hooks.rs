@@ -527,7 +527,12 @@ mod tests {
         let mut hooks = Hooks::in_dir(&dir, fast()); // no on-song-change file: nothing to do, no failure
         hooks.observe(Some(&song("a")), PlayState::Stopped); // the first report, not a change
         hooks.observe(Some(&song("a")), PlayState::Playing);
-        assert_eq!(eventually("playing", || fs::read_to_string(&log).ok()), "playing\n");
+        // The shell creates the log (`>>`) before it writes the line: wait for the whole line and
+        // for the hook to be done, then nothing else may be in it. (Reading as soon as the file
+        // existed sometimes saw it empty.)
+        eventually("playing", || fs::read_to_string(&log).ok().filter(|t| t.lines().any(|l| l == "playing")));
+        eventually("the state hook going idle", || (!locked(&hooks.state.as_ref().unwrap().slot).running).then_some(()));
+        assert_eq!(fs::read_to_string(&log).unwrap(), "playing\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

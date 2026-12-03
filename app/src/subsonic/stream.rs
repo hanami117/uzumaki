@@ -468,7 +468,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_far_seek_asks_for_a_range_and_a_near_one_does_not() {
-        let src = mem(3_000_000, true, true);
+        // Longer than the window can ever hold (`AHEAD` ahead, at most `BEHIND` behind), so the
+        // end is out of reach however fast the download runs. (A 3 MB body fitted whole: once
+        // downloaded, every seek was a near one, and the test depended on the download's speed.)
+        let src = mem((AHEAD + BEHIND + (1 << 20)) as usize, true, true);
         let mut s = HttpStream::open(src.clone()).unwrap();
         let mut b = [0u8; 16];
         s.read_exact(&mut b).unwrap();
@@ -476,16 +479,37 @@ pub(crate) mod tests {
         s.seek(SeekFrom::Start(100)).unwrap();
         s.read_exact(&mut b).unwrap();
         assert_eq!(&b[..], &src.data[100..116]);
-        // From the end (m4a's moov atom, ID3v1).
+        assert_eq!(src.opens.load(Ordering::SeqCst), 1, "a near seek is free");
+        // From the end (m4a's moov atom, ID3v1): past what the window may hold.
         s.seek(SeekFrom::End(-128)).unwrap();
         let mut tail = Vec::new();
         s.read_to_end(&mut tail).unwrap();
         assert_eq!(tail, src.data[src.data.len() - 128..]);
-        // Back to the start: the old window is gone, a new request.
+        assert_eq!(src.opens.load(Ordering::SeqCst), 2, "a far seek is one range request");
+        // Back to the start: the window is at the end now, a new request.
         s.seek(SeekFrom::Start(10)).unwrap();
         s.read_exact(&mut b).unwrap();
         assert_eq!(&b[..], &src.data[10..26]);
-        assert!(src.opens.load(Ordering::SeqCst) >= 2);
+        assert_eq!(src.opens.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_body_the_window_holds_whole_seeks_without_new_requests() {
+        // The other side of the same rule: once a short body is all downloaded, the end and the
+        // start are both in the window.
+        let src = mem(300_000, true, true);
+        let mut s = HttpStream::open(src.clone()).unwrap();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).unwrap();
+        s.seek(SeekFrom::End(-128)).unwrap();
+        let mut tail = Vec::new();
+        s.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, src.data[src.data.len() - 128..]);
+        s.seek(SeekFrom::Start(10)).unwrap();
+        let mut b = [0u8; 16];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(&b[..], &src.data[10..26]);
+        assert_eq!(src.opens.load(Ordering::SeqCst), 1);
     }
 
     #[test]

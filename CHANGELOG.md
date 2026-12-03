@@ -60,7 +60,11 @@ takes each release's notes from its section here.
   test tone the unwanted products went from as loud as the tone itself to about −125 dB, far below hearing and on
   par with macOS's own converter. A file at the speakers' own rate is passed through untouched, bit for bit. Gapless
   playback, crossfades, seeking, speed and switching speakers work as before; the cost is about 0.1 % of one CPU
-  core. AirPlay and Chromecast are not affected by this change.
+  core. **AirPlay and Chromecast** had the same kind of conversion for files and Subsonic songs that aren't at
+  44.1 kHz (a 48 or 96 kHz file, or any file at a speed other than 1×): the copy sent to the speaker now goes through
+  the same filter (a 15 kHz tone in a 48 kHz file had an unwanted tone at 11.1 kHz only 14 dB below it; now below
+  −97 dB, the limit of the 16 bits the speaker gets). 44.1 kHz files at normal speed still go to the speaker bit for
+  bit.
 
 ## [0.4.8] - 2026-12-03
 
