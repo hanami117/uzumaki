@@ -5,7 +5,7 @@ use crate::lyrics::{Line, Lyrics};
 use crate::models::{Artist, Artwork, Collection, CollectionKind, SearchResults, Shelf, Song, Station};
 use crate::settings::{AnimatedArtwork, Pin, PinKind};
 use crate::state::PlayQueue;
-use crate::ui::{Col, Sort};
+use crate::ui::{Col, Shown, Sort};
 use crate::state::{LibraryTab, Load, Paged, Route, SHELF_TITLES, State};
 
 pub const SCENES: &[(&str, fn(&mut State))] = &[
@@ -51,6 +51,19 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     }),
     ("library-albums", library_albums),
     ("library-songs", library_songs),
+    ("library-songs-album-artist", |s| {
+        library_songs(s);
+        s.ui.table.shown.set(Col::AlbumArtist, true);
+    }),
+    // Several hidden (Time too): the artist moves under the title, Album widens, the star stays.
+    ("library-songs-few-columns", |s| {
+        library_songs(s);
+        s.ui.table.shown = Shown::of(&[Col::Album, Col::Track]);
+    }),
+    ("library-songs-column-menu", |s| {
+        library_songs(s);
+        crate::ui::scene_column_menu(s, crate::ui::Which::Library, [640.0, 150.0]);
+    }),
     ("library-songs-10k", library_songs_10k),
     ("library-songs-10k-artist", |s| {
         library_songs_10k(s);
@@ -655,6 +668,7 @@ fn library_songs_10k(s: &mut State) {
     s.library_songs = Paged::ready(items);
     s.library_albums = Paged::ready(albums);
     s.fill_album_artists();
+    s.ui.table.shown.set(Col::AlbumArtist, true);
     s.ui.table.lib_sort = Sort { col: Some(Col::AlbumArtist), asc: true };
 }
 

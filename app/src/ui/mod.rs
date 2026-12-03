@@ -51,7 +51,6 @@ mod sidebar;
 mod songs_table;
 mod stats;
 pub use songs_table::TableView;
-#[cfg(test)]
 pub use songs_table::Which;
 mod tour;
 mod tracks;
@@ -65,7 +64,7 @@ use rune::{Cursor, Cx, El, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use crate::state::{Route, State};
 use crate::theme::*;
 pub use search::Tab as SearchTab;
-pub use songs_table::{Col, Sort, fold};
+pub use songs_table::{Col, Shown, Sort, fold};
 use widgets::{Grid, small_button};
 
 /// View-only state.
@@ -614,4 +613,10 @@ pub fn keys_index(id: &str) -> Option<usize> {
 /// Scenes: the song menu as the player bar opens it.
 pub fn scene_song_menu(s: &mut State, song: crate::models::Song, at: [f32; 2]) {
     menu::open_song(s, song, menu::MenuContext::NowPlaying, at);
+}
+
+/// Scenes: the songs table's column menu of table `w`, opened at `at` (as a right-click on the headers).
+pub fn scene_column_menu(s: &mut State, w: Which, at: [f32; 2]) {
+    let items = songs_table::column_items(s, w);
+    ctx_menu::open(s, at, items);
 }
