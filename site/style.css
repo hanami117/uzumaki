@@ -189,7 +189,7 @@ section { scroll-margin-top: 72px; }
 .btn.two { padding: 9px 22px; line-height: 1.2; }
 .btn small { display: block; margin-top: 2px; font-size: .72rem; font-weight: 500; opacity: .72; }
 .cmd-note { margin-top: 8px; color: var(--ink-3); font-size: .8rem; }
-.dl .more { display: inline-block; margin-top: 14px; font-size: .92rem; }
+.dl .more, .features .more, .page .more { display: inline-block; margin-top: 14px; font-size: .92rem; }
 .dl .card .pill { margin: 10px 0 0; }
 
 /* ---------------------------------------------------------------- install pages (/download/*) */
