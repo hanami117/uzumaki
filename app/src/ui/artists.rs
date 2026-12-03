@@ -32,7 +32,11 @@ pub struct Cache(RefCell<Option<(Key, Rc<Index>)>>);
 
 /// The artists listed: the library's, or the music folders' on local only mode's Artists.
 fn items(s: &State) -> &[crate::models::Artist] {
-    if s.route == Route::LocalArtists { &s.local_lib.view.artists } else { &s.library_artists.items }
+    match s.route {
+        Route::LocalArtists => &s.local_lib.view.artists,
+        Route::Subsonic(_) => &s.subsonic.artists,
+        _ => &s.library_artists.items,
+    }
 }
 
 fn index(s: &State) -> Rc<Index> {
@@ -89,9 +93,20 @@ pub fn page(s: &State, win_h: f32) -> El {
         _ => format!("{n} artists in your library"),
     };
     let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).gap(4.0).child(heading("Artists")).child(muted(sub));
-    let mut page = col().key("artists").grow(1.0).min_h(0.0).w_full().child(head);
+    let page = col().key("artists").grow(1.0).min_h(0.0).w_full().child(head);
     if local && n == 0 {
         return page.child(super::local_files::placeholder(s).unwrap_or_else(col));
+    }
+    page.child(body(s, win_h))
+}
+
+/// The list with its A-Z strip (or why there is none), without the page's heading.
+pub fn body(s: &State, win_h: f32) -> El {
+    let local = s.route == Route::LocalArtists;
+    let n = items(s).len();
+    let page = col().key("artists-body").grow(1.0).min_h(0.0).w_full();
+    if n == 0 && matches!(s.route, Route::Subsonic(_)) {
+        return page.child(col().w_full().px(PAGE_PX).child(status("No artists on the server.", false)));
     }
     if n == 0 {
         let msg = match &s.library_artists.load {
@@ -100,6 +115,7 @@ pub fn page(s: &State, win_h: f32) -> El {
         };
         return page.child(col().w_full().px(PAGE_PX).child(msg));
     }
+    let mut page = page;
     let idx = index(s);
     let rows = col().key("rows").growth(GrowthSpec::default())
         .virtual_rows(
@@ -118,7 +134,7 @@ pub fn page(s: &State, win_h: f32) -> El {
                 }
             },
         )
-        .virtual_rows_version((n, items(s).first().map(|a| a.id.clone()), local, s.local_lib.generation));
+        .virtual_rows_version((n, items(s).first().map(|a| a.id.clone()), local, s.local_lib.generation, s.subsonic.lib.synced_at));
     let list = super::widgets::scroll_bar(col().key("artists-scroll").grow(1.0).min_h(0.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
     let mut body = row().grow(1.0).min_h(0.0).w_full().child(list);
     // The strip needs ~410pt; skip it in short windows.

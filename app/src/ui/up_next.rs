@@ -268,7 +268,7 @@ fn song_row_with(s: &State, song: &Song, key: String, up_next_index: Option<usiz
                         r = r.child(super::widgets::explicit_badge());
                     }
                     if song.is_local() {
-                        r = r.child(icon(&icons::LOCAL_MARK, 13.0).color(PAL.dim));
+                        r = r.child(super::tracks::source_mark(song, 13.0));
                     }
                     r
                 })

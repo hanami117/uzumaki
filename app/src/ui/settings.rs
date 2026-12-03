@@ -30,6 +30,8 @@ pub enum Tab {
     /// Song notifications and Discord.
     Notifications,
     Local,
+    /// A Subsonic / OpenSubsonic server: address, sign-in, quality, scrobbles.
+    Subsonic,
     /// ReplayGain, the equalizer, gapless/crossfade and speed: files on this computer only.
     Sound,
     /// Every keyboard shortcut (`ui::keys::BINDINGS`).
@@ -41,7 +43,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub(super) const ALL: [Tab; 12] = [
+    pub(super) const ALL: [Tab; 13] = [
         Tab::General,
         Tab::Account,
         Tab::Playback,
@@ -50,6 +52,7 @@ impl Tab {
         Tab::NowPlaying,
         Tab::Notifications,
         Tab::Local,
+        Tab::Subsonic,
         Tab::Sound,
         Tab::Keyboard,
         Tab::Advanced,
@@ -66,6 +69,7 @@ impl Tab {
             Tab::NowPlaying => ("settings/tab/now-playing", "Now Playing", &icons::LYRICS),
             Tab::Notifications => ("settings/tab/notifications", "Notifications", &icons::BELL),
             Tab::Local => ("settings/tab/local", "Local Files", &icons::LOCAL_FILES),
+            Tab::Subsonic => ("settings/tab/subsonic", "Subsonic", &icons::SUBSONIC_MARK),
             Tab::Sound => ("settings/tab/sound", "Sound", &icons::EQUALIZER),
             Tab::Keyboard => ("settings/tab/keyboard", "Keyboard", &icons::KEYBOARD),
             Tab::Advanced => ("settings/tab/advanced", "Advanced", &icons::WRENCH),
@@ -348,6 +352,7 @@ fn parent(row: Row) -> Option<Row> {
         Row::NpCoverEffect => Some(Row::NpBackground),
         Row::RgPreamp | Row::RgClipGuard => Some(Row::ReplayGain),
         Row::EqPreset | Row::EqBands => Some(Row::Equalizer),
+        Row::SubsonicQuality | Row::SubsonicScrobble => Some(Row::SubsonicServer),
         _ => None,
     }
 }
@@ -368,6 +373,7 @@ fn available(s: &State, row: Row) -> bool {
             Row::NpCoverEffect => ap.np == NpBg::Cover,
             Row::RgPreamp | Row::RgClipGuard => s.settings.sound.replaygain != RgMode::Off,
             Row::EqPreset | Row::EqBands => s.settings.sound.eq,
+            Row::SubsonicQuality | Row::SubsonicScrobble => s.settings.subsonic.enabled,
             _ => true,
         }
 }
@@ -417,6 +423,16 @@ fn row_el(r: &Rx, id: Row) -> El {
     let desc = || Some(note.to_string());
     match id {
         Row::MusicSource => music_source(s, narrow),
+        Row::SubsonicServer => {
+            let on = s.settings.subsonic.enabled;
+            col().w_full()
+                .child(setting(narrow, title, desc(), switch("settings/subsonic/on", title, on, true, |s, on| s.subsonic_set_enabled(on))))
+                .child(super::subsonic::settings_block(s, narrow))
+        }
+        Row::SubsonicQuality => setting(narrow, title, desc(), super::subsonic::quality_control(s)),
+        Row::SubsonicScrobble => {
+            setting(narrow, title, desc(), switch("settings/subsonic/scrobble", title, s.settings.subsonic.scrobble, true, |s, on| s.subsonic_set_scrobble(on)))
+        }
         Row::AppleMusic => apple_music(s, narrow),
         Row::ExplicitContent => setting(
             narrow,
@@ -1043,6 +1059,7 @@ const GENERAL: &[Part] = &[R(Row::OpenOn), R(Row::StartAtLogin), R(Row::StartHid
 const ACCOUNT: &[Part] = &[R(Row::MusicSource), R(Row::AppleMusic), R(Row::ExplicitContent)];
 const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume)];
 const SPEAKERS: &[Part] = &[R(Row::AirPlay), R(Row::Chromecast)];
+const SUBSONIC: &[Part] = &[R(Row::SubsonicServer), R(Row::SubsonicQuality), R(Row::SubsonicScrobble)];
 const APPEARANCE: &[Part] = &[
     R(Row::Theme),
     R(Row::Player),
@@ -1106,6 +1123,7 @@ fn layout(tab: Tab) -> &'static [Part] {
         Tab::Notifications => NOTIFICATIONS,
         Tab::Advanced => ADVANCED,
         Tab::Sound => SOUND,
+        Tab::Subsonic => SUBSONIC,
         Tab::Local | Tab::Keyboard | Tab::About => &[],
     }
 }
@@ -1411,7 +1429,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, win: [f32; 2]) -> Option<El> {
         let items = match tab {
             Tab::Appearance => appearance(&r),
             Tab::Advanced => advanced(&r),
-            Tab::General | Tab::Account | Tab::Playback | Tab::Speakers | Tab::NowPlaying | Tab::Notifications => plain(&r, tab),
+            Tab::General | Tab::Account | Tab::Playback | Tab::Speakers | Tab::NowPlaying | Tab::Notifications | Tab::Subsonic => plain(&r, tab),
             Tab::Local => local(&r),
             Tab::Sound => sound(&r),
             Tab::Keyboard => keyboard(&r),

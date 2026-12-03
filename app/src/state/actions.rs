@@ -82,6 +82,20 @@ impl State {
             }
             return;
         }
+        if c.tracks.is_empty() && (crate::subsonic::is_album_id(&c.id) || crate::subsonic::is_playlist_id(&c.id)) {
+            // A Subsonic card: an album's songs come from the saved library, a playlist's (or an
+            // album the library lacks) from the server first.
+            let known = self.collections.get(&c.id).and_then(|l| l.ready()).filter(|x| !x.tracks.is_empty()).cloned();
+            if let Some(full) = known.or_else(|| self.subsonic_collection(&c.id).filter(|f| !f.tracks.is_empty())) {
+                self.pending_play = None;
+                return self.play_loaded(&full, start);
+            }
+            self.pending_play = Some(PendingPlay { id: c.id.clone(), title: c.title.clone(), start });
+            if !matches!(self.collections.get(&c.id), Some(Load::Loading)) {
+                self.subsonic_fetch_collection(&c.id);
+            }
+            return;
+        }
         if crate::local::favourites::is_page_id(&c.id) {
             let full = self.local_favourites_page();
             return self.play_loaded(&full, start);
@@ -686,6 +700,15 @@ impl State {
     /// files can't go to Apple: in an Apple playlist they join its overlay on this computer
     /// (`mixed.rs`), and only the Apple songs are sent.
     pub fn add_to_playlist(&mut self, playlist: &Collection, songs: &[Song]) {
+        // Subsonic songs stay on their server's playlists (not editable from here yet).
+        let kept: Vec<Song> = songs.iter().filter(|s| !s.is_subsonic()).cloned().collect();
+        if kept.len() != songs.len() {
+            self.toast = Some("Songs from your Subsonic server can't go into these playlists yet.".into());
+            if kept.is_empty() {
+                return;
+            }
+        }
+        let songs = kept.as_slice();
         if crate::mixed::is_uzu_id(&playlist.id) {
             return self.add_to_uzu(&playlist.id, songs);
         }
@@ -755,6 +778,12 @@ impl State {
 
     /// Opens the album a song is on: catalog songs know it from their URL; library songs ask.
     pub fn go_to_album(&mut self, song: &Song) {
+        if song.is_subsonic() {
+            if let Some(id) = &song.album_id {
+                return self.navigate(Route::Collection { kind: CollectionKind::Album, id: id.clone() });
+            }
+            return self.navigate(Route::Subsonic(SubsonicTab::Albums));
+        }
         if song.is_local() {
             // Local only mode has an album page for it; Apple mode keeps Local Files.
             return match &song.album_id {

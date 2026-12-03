@@ -279,6 +279,15 @@ line_icon!(
     "M4.5 14.5h15v3.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z",
     "M16.5 16.8h.01"
 );
+// Small "streamed from your Subsonic server" marker (a server with two units).
+line_icon!(
+    SUBSONIC_MARK,
+    "cad-subsonic-mark",
+    "M5 4.5h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
+    "M5 13.5h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z",
+    "M7.5 7.5h.01",
+    "M7.5 16.5h.01"
+);
 
 #[cfg(test)]
 mod tests {

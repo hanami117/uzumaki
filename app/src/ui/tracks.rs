@@ -95,12 +95,22 @@ pub fn title_line(song: &Song, cur: bool, local_mark: bool) -> El {
         r = r.child(super::widgets::explicit_badge());
     }
     if local {
-        r = r.child(icon(&icons::LOCAL_MARK, 14.0).color(PAL.dim));
+        r = r.child(source_mark(song, 14.0));
     }
     if missing {
         r = r.child(text("File not found").font(SMALL12).color(PAL.dim));
     }
     r
+}
+
+/// The small marker after a title: a drive for a file on this computer, a server for a song
+/// streamed from the Subsonic server.
+pub fn source_mark(song: &Song, size: f32) -> El {
+    if song.is_subsonic() {
+        icon(&icons::SUBSONIC_MARK, size).color(PAL.dim).label("From your Subsonic server")
+    } else {
+        icon(&icons::LOCAL_MARK, size).color(PAL.dim).label("On this computer")
+    }
 }
 
 /// The title, followed by a small "local file" marker for songs from the music folders.
@@ -111,7 +121,7 @@ pub fn title_with_mark(song: &Song, cur: bool) -> El {
         r = r.child(super::widgets::explicit_badge());
     }
     if song.is_local() {
-        r = r.child(icon(&icons::LOCAL_MARK, 14.0).color(PAL.dim));
+        r = r.child(source_mark(song, 14.0));
     }
     if crate::mixed::is_missing(song) {
         // A local song of a mixed playlist whose file isn't in the music folders any more.

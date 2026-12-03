@@ -368,6 +368,9 @@ pub struct Settings {
     /// Settings → Sound: ReplayGain, equalizer, crossfade, gapless and speed for local files
     /// (`local::dsp`). Apple Music songs are never affected.
     pub sound: crate::local::dsp::Sound,
+    /// Settings → Subsonic: the server, the account name, quality. The password or API key is
+    /// in the OS credential store (`subsonic::secret`), never here.
+    pub subsonic: crate::subsonic::Config,
 }
 
 /// `$XDG_DATA_HOME/uzumaki/playlist-art`, else `~/.local/share/uzumaki/playlist-art`: kept
@@ -432,6 +435,7 @@ impl Default for Settings {
             storefront: None,
             listening_log: true,
             sound: Default::default(),
+            subsonic: Default::default(),
         }
     }
 }

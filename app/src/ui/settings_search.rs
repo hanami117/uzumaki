@@ -66,6 +66,12 @@ pub enum Row {
     /// Clear listening history (asks first).
     ListeningClear,
     MusicFolders,
+    /// Settings → Subsonic: the server switch, address, sign-in and buttons.
+    SubsonicServer,
+    /// Streaming quality (Original / High / Data saver).
+    SubsonicQuality,
+    /// Report plays to the server.
+    SubsonicScrobble,
     /// Download lyrics from LRCLIB for local songs without their own (Settings → Local Files).
     Lrclib,
     /// Save what LRCLIB finds next to the songs.
@@ -146,6 +152,9 @@ impl Row {
             Row::ListeningLog => "listening-log",
             Row::ListeningClear => "listening-clear",
             Row::MusicFolders => "music-folders",
+            Row::SubsonicServer => "subsonic-server",
+            Row::SubsonicQuality => "subsonic-quality",
+            Row::SubsonicScrobble => "subsonic-scrobble",
             Row::Lrclib => "lrclib",
             Row::LrclibSave => "lrclib-save",
             Row::LrclibAll => "lrclib-all",
@@ -289,6 +298,10 @@ const SPECS: &[Spec] = &[
     spec(Row::Lrclib, Tab::Local, "Download lyrics from LRCLIB", "For songs without lyrics of their own. Sends the title, artist, album and length to lrclib.net.", "lyrics lrclib lrc synced karaoke download internet online words"),
     spec(Row::LrclibSave, Tab::Local, "Save .lrc files next to the songs", "Writes what LRCLIB finds into your music folders (.txt when not time-synced), never over an existing file. Off: kept in Uzumaki\u{2019}s cache only.", "lyrics lrclib lrc txt save write sidecar file folder"),
     spec(Row::LrclibAll, Tab::Local, "Download lyrics for all local songs", "Asks LRCLIB about every song without lyrics, one at a time. Songs already asked are skipped.", "lyrics lrclib download all library batch fetch"),
+    // ---- Subsonic ----
+    spec(Row::SubsonicServer, Tab::Subsonic, "Use a Subsonic server", "Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers. The password or API key stays in the system keychain, never in Uzumaki\u{2019}s settings.", "subsonic opensubsonic navidrome gonic airsonic server self-hosted stream streaming password api key token connect"),
+    spec(Row::SubsonicQuality, Tab::Subsonic, "Streaming quality", "Original plays the file as it is on the server. High (MP3 320 kbps) and Data saver (MP3 128 kbps) ask the server to convert it.", "subsonic quality bitrate transcode mp3 data saver original lossless flac"),
+    spec(Row::SubsonicScrobble, Tab::Subsonic, "Report plays to the server", "Tells the server what is playing and, once you\u{2019}ve heard half a song (at most 4 minutes), that you played it (its play counts, Last.fm or ListenBrainz if set up there).", "subsonic scrobble scrobbling play count last.fm listenbrainz history now playing"),
     // ---- Sound (files on this computer) ----
     spec(Row::ReplayGain, Tab::Sound, "ReplayGain", "Plays every file at the loudness its tags give. Track: each song alike. Album: an album played in order keeps its own dynamics. Files without tags play as they are.", "replaygain replay gain loudness normalize normalise volume level sound check r128 quiet loud"),
     spec(Row::RgPreamp, Tab::Sound, "Preamp", "Added to the ReplayGain value. Most tagged files play 5\u{2013}9 dB quieter than Apple Music songs.", "replaygain preamp pre-amp gain boost db louder"),
@@ -419,7 +432,7 @@ mod tests {
 
     #[test]
     fn matches_titles_notes_and_page_names() {
-        assert_eq!(rows(Os::Linux, "streaming quality"), vec![Row::Quality]);
+        assert_eq!(rows(Os::Linux, "streaming quality"), vec![Row::Quality, Row::SubsonicQuality], "Apple Music's, then the Subsonic server's");
         assert!(finds(Os::Linux, "atmos", Row::Quality), "a word from the note");
         assert!(finds(Os::Linux, "now playing", Row::Lyrics), "the page name");
         assert!(finds(Os::Linux, "advanced", Row::ArtCache));

@@ -140,6 +140,28 @@ fn local_album_items(c: &Collection) -> Vec<CtxItem> {
     v
 }
 
+/// A Subsonic album or playlist: play and queue it, go to its artist. Nothing of Apple's
+/// (library, sharing, pins).
+fn subsonic_items(s: &State, c: &Collection) -> Vec<CtxItem> {
+    let tracks: Vec<Song> = if c.tracks.is_empty() {
+        s.collections.get(&c.id).and_then(|l| l.ready()).map(|x| x.tracks.clone()).filter(|t| !t.is_empty()).or_else(|| s.subsonic_collection(&c.id).map(|x| x.tracks)).unwrap_or_default()
+    } else {
+        c.tracks.clone()
+    };
+    let (c1, c2) = (c.clone(), c.clone());
+    let mut v = vec![it("Play", move |s| s.play_collection(&c1, 0)), it("Shuffle", move |s| s.shuffle_collection(&c2))];
+    if !tracks.is_empty() {
+        let t2 = tracks.clone();
+        v.push(it("Play Next", move |s| s.play_next(&tracks)));
+        v.push(it("Add to Queue", move |s| s.add_to_queue(&t2)));
+    }
+    if let Some(a) = c.artists.first().cloned() {
+        v.push(sep());
+        v.push(it("Go to Artist", move |s| super::artist_link::open(s, &a)));
+    }
+    v
+}
+
 /// Play, Shuffle, queue actions (when the tracks are known) and Pin.
 pub fn collection_items(s: &State, c: &Collection) -> Vec<CtxItem> {
     items_of_collection(s, c, true)
@@ -152,6 +174,9 @@ fn items_of_collection(s: &State, c: &Collection, pin: bool) -> Vec<CtxItem> {
     }
     if crate::mixed::is_uzu_id(&c.id) {
         return uzu_items(s, c, pin);
+    }
+    if crate::subsonic::is_album_id(&c.id) || crate::subsonic::is_playlist_id(&c.id) {
+        return subsonic_items(s, c);
     }
     if crate::local::favourites::is_page_id(&c.id) {
         return local_favourites_items(s);
@@ -263,6 +288,21 @@ pub fn open_collection(s: &mut State, c: &Collection, at: [f32; 2]) {
 pub fn artist_items(s: &State, a: &Artist) -> Vec<CtxItem> {
     if crate::local::view::is_artist_id(&a.id) {
         return local_items(LocalWhat::Artist(a.id.clone()), a.name.clone());
+    }
+    if crate::subsonic::is_artist_id(&a.id) {
+        // A Subsonic artist: play their songs from the saved library.
+        let songs = s.subsonic.lib.artist_songs(&a.id);
+        if songs.is_empty() {
+            return Vec::new();
+        }
+        let (s1, s2, s3, name) = (songs.clone(), songs.clone(), songs.clone(), a.name.clone());
+        let n2 = name.clone();
+        return vec![
+            it("Play", move |s| s.play_list(&s1, 0, &name)),
+            it("Shuffle", move |s| s.shuffle_play(&s2, &n2)),
+            it("Play Next", move |s| s.play_next(&s3)),
+            it("Add to Queue", move |s| s.add_to_queue(&songs)),
+        ];
     }
     let a2 = a.clone();
     let mut v = Vec::new();

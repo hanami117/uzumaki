@@ -58,7 +58,10 @@ pub struct LocalFound {
 #[derive(Default)]
 pub struct Cache {
     local_index: RefCell<Option<LocalIndex>>,
-    local_last: RefCell<Option<((String, (usize, String, String), bool), Rc<LocalFound>)>>,
+    local_last: Last,
+    /// The same for the Subsonic server's songs (Search's Subsonic tab).
+    sub_index: RefCell<Option<LocalIndex>>,
+    sub_last: Last,
     index: RefCell<Option<Index>>,
     last: RefCell<Option<((String, IndexKey, bool), Rc<Found>)>>,
 }
@@ -136,28 +139,39 @@ pub fn find(s: &State) -> Option<Rc<Found>> {
 
 /// Matches among the local songs for the search field's text, or None while it is empty.
 pub fn find_local(s: &State) -> Option<Rc<LocalFound>> {
+    find_in(s, &s.local_lib.songs, &s.ui.lib.local_index, &s.ui.lib.local_last)
+}
+
+/// Matches among the Subsonic server's songs (the saved library, so offline too).
+pub fn find_subsonic(s: &State) -> Option<Rc<LocalFound>> {
+    find_in(s, &s.subsonic.lib.songs, &s.ui.lib.sub_index, &s.ui.lib.sub_last)
+}
+
+type Last = RefCell<Option<((String, (usize, String, String), bool), Rc<LocalFound>)>>;
+
+fn find_in(s: &State, songs: &[Song], index: &RefCell<Option<LocalIndex>>, last: &Last) -> Option<Rc<LocalFound>> {
     let q = fold(&s.ui.search.text);
     if q.is_empty() {
         return None;
     }
     let all = s.ui.lib_show_all;
-    let songs = &s.local_lib.songs;
     let key = (songs.len(), songs.first().map(|x| x.id.clone()).unwrap_or_default(), songs.last().map(|x| x.id.clone()).unwrap_or_default());
-    let cache = &s.ui.lib;
-    if let Some(((cq, ck, ca), f)) = cache.local_last.borrow().as_ref() {
-        if *cq == q && *ck == key && *ca == all {
-            return Some(f.clone());
-        }
+    if let Some(((cq, ck, ca), f)) = last.borrow().as_ref()
+        && *cq == q
+        && *ck == key
+        && *ca == all
+    {
+        return Some(f.clone());
     }
-    if cache.local_index.borrow().as_ref().is_none_or(|(k, _)| *k != key) {
+    if index.borrow().as_ref().is_none_or(|(k, _)| *k != key) {
         let idx = songs.iter().map(|x| fold(&format!("{}\u{1}{}\u{1}{}", x.title, x.artist, x.album))).collect();
-        *cache.local_index.borrow_mut() = Some((key.clone(), idx));
+        *index.borrow_mut() = Some((key.clone(), idx));
     }
-    let idx = cache.local_index.borrow();
+    let idx = index.borrow();
     let (_, idx) = idx.as_ref()?;
     let words: Vec<&str> = q.split_whitespace().collect();
     let (ix, more) = scan(idx, &words, if all { usize::MAX } else { SONG_CAP });
     let found = Rc::new(LocalFound { songs: Rc::new(ix.iter().map(|&i| songs[i].clone()).collect()), more });
-    *cache.local_last.borrow_mut() = Some(((q, key, all), found.clone()));
+    *last.borrow_mut() = Some(((q, key, all), found.clone()));
     Some(found)
 }
