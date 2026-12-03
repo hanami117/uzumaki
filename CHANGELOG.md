@@ -60,6 +60,10 @@ takes each release's notes from its section here.
   the end. Uzumaki's interface is in English, so only English articles are skipped, as in Apple Music in English.
 
 ### Fixed
+- **Stats and the yearly recap keep their covers** when the newest play of an album, a song or an artist's top song
+  had none (a local file without a cover, a Subsonic song without one): the tile now shows the cover from an earlier
+  play instead of initials, and an artist's tile prefers their most played song that has a cover. Plays from Apple
+  Music, local files and Subsonic all count alike in the sums, the rankings and the recap (now covered by tests).
 - Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
   (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
 

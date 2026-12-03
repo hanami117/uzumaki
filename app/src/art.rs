@@ -1008,6 +1008,12 @@ mod tests {
         assert_eq!(cached_file_in(&dir, &local), None);
         std::fs::write(&thumb, b"jpg").unwrap();
         assert_eq!(cached_file_in(&dir, &local), Some(thumb));
+        // A Subsonic cover is on disk under its stable name (no token), as `fetch` keeps it.
+        let navi = crate::models::Artwork { template: "subsonic-art:al-al1_x@{w}".into(), bg: None };
+        assert_eq!(cached_file_in(&dir, &navi), None);
+        let file = cache_path(&dir, &navi.url(SMALL_PX));
+        std::fs::write(&file, b"jpg").unwrap();
+        assert_eq!(cached_file_in(&dir, &navi), Some(file));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
