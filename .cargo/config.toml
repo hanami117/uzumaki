@@ -2,3 +2,12 @@
 # redistributable. No effect on Linux or macOS.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# macOS: the oldest macOS the programs are built for. rustc's default for Intel Macs
+# (x86_64-apple-darwin) is 10.12, older than the Swift runtime in macOS, so the linker would tie
+# CoreMedia's Swift overlay to @rpath/libswift*.dylib and the app would not start. 11.0 is already
+# the default on Apple silicon (no change there); the bundle itself asks for macOS 13
+# (LSMinimumSystemVersion). An explicit MACOSX_DEPLOYMENT_TARGET in the environment wins.
+# Ignored on Linux and Windows.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "11.0"

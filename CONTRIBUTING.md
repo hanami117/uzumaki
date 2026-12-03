@@ -44,9 +44,11 @@ python3 -m venv /tmp/evs && /tmp/evs/bin/pip install castlabs-evs
 
 ## macOS release files
 
-GitHub Actions builds the Linux files (tarball, AppImage) when a `v*` tag is pushed and makes a draft release.
-The disk image is built on a Mac, because hosted macOS runners are slow and costly. With the draft up, check out
-the tag on the Mac and run:
+GitHub Actions builds every file when a `v*` tag is pushed (with the repository variable `MACOS_CI=true`): the
+Linux files, the Windows files, the Apple silicon disk image (job `macos`) and the Intel one (job `macos-intel`,
+on an Intel runner: `Uzumaki-<release>-x86_64.dmg` and `Uzumaki-macOS-Intel.dmg`). The by-hand way below only
+makes the Apple silicon disk image, so a release made that way has no Intel DMG. With the draft up, check out the
+tag on the Mac and run:
 
 ```sh
 git checkout v0.1.1

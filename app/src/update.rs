@@ -49,7 +49,7 @@ pub const RECHECK: Duration = Duration::from_secs(3600);
 /// The whole request (connect, TLS, body); a slow site never holds anything up.
 const TIMEOUT: Duration = Duration::from_secs(6);
 
-/// `latest.json`: `{version, build, date, notes_url, downloads: {macos_dmg, linux_tarball, appimage, windows_installer, windows_zip, aur, brew}}`.
+/// `latest.json`: `{version, build, date, notes_url, downloads: {macos_dmg, macos_dmg_intel, linux_tarball, appimage, windows_installer, windows_zip, aur, brew}}`.
 /// Every field but `version` may be missing (older files have no `appimage`, no Windows files and no `build`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Latest {
@@ -72,7 +72,10 @@ pub struct Latest {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Downloads {
+    /// The Apple silicon (arm64) disk image.
     pub macos_dmg: String,
+    /// The Intel (x86_64) disk image (from 0.4.8; older files have none).
+    pub macos_dmg_intel: String,
     pub linux_tarball: String,
     /// The Linux x86_64 AppImage.
     pub appimage: String,
@@ -612,7 +615,9 @@ impl Notice {
 /// A skip holds for one (version, build): a higher build of the same version shows again. Below
 /// `minimum_supported` the notice is `required` and shows even when skipped.
 pub fn notice(latest: &Latest, current: (&str, u32), skipped: Option<(&str, u32)>, install: Install, mac: bool) -> Option<Notice> {
-    let system = if mac {
+    let system = if mac && cfg!(target_arch = "x86_64") {
+        System::MacIntel
+    } else if mac {
         System::Mac
     } else if cfg!(windows) {
         System::Windows
@@ -625,7 +630,11 @@ pub fn notice(latest: &Latest, current: (&str, u32), skipped: Option<(&str, u32)
 /// The system a notice is for: which of the release's files its Download button offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
+    /// A Mac with Apple silicon: the arm64 disk image.
     Mac,
+    /// An Intel Mac: the x86_64 disk image; a file without one (before 0.4.8) opens the release's
+    /// page, never the arm64 image (it would not open).
+    MacIntel,
     Linux,
     /// The installer; a file without one (0.2.x) opens the release's page, never another
     /// system's download.
@@ -644,6 +653,7 @@ pub fn notice_on(latest: &Latest, current: (&str, u32), skipped: Option<(&str, u
     let file = match (install, system) {
         (Install::AppImage, _) => Some(&d.appimage),
         (_, System::Mac) => Some(&d.macos_dmg),
+        (_, System::MacIntel) => Some(&d.macos_dmg_intel),
         (_, System::Linux) => Some(&d.linux_tarball),
         (_, System::Windows) => Some(&d.windows_installer),
     };
@@ -1147,9 +1157,23 @@ mod tests {
     #[test]
     fn download_goes_to_this_systems_file() {
         let l = sample();
-        let mac = notice(&l, ("0.1.0", 1), None, Install::Direct, true).unwrap();
+        let mac = notice_on(&l, ("0.1.0", 1), None, Install::Direct, System::Mac).unwrap();
         assert_eq!(mac.download.as_deref(), Some(l.downloads.macos_dmg.as_str()));
         assert_eq!(mac.message(), "Uzumaki 0.2.0 is available.");
+        // An Intel Mac, a feed from before the Intel image: the release page, never the arm64 image.
+        let intel = notice_on(&l, ("0.1.0", 1), None, Install::Direct, System::MacIntel).unwrap();
+        assert_eq!(intel.download.as_deref(), Some(l.notes_url.as_str()));
+        // A feed with it: that file.
+        let both: Latest = serde_json::from_str(
+            r#"{"version":"0.2.0","notes_url":"https://x/notes","downloads":{"macos_dmg":"https://x/Uzumaki-macOS.dmg","macos_dmg_intel":"https://x/Uzumaki-macOS-Intel.dmg"}}"#,
+        )
+        .unwrap();
+        assert_eq!(notice_on(&both, ("0.1.0", 1), None, Install::Direct, System::MacIntel).unwrap().download.as_deref(), Some("https://x/Uzumaki-macOS-Intel.dmg"));
+        assert_eq!(notice_on(&both, ("0.1.0", 1), None, Install::Direct, System::Mac).unwrap().download.as_deref(), Some("https://x/Uzumaki-macOS.dmg"));
+        // `notice` on a Mac picks the file of the architecture it was built for.
+        let own = notice(&both, ("0.1.0", 1), None, Install::Direct, true).unwrap();
+        let want = if cfg!(target_arch = "x86_64") { "https://x/Uzumaki-macOS-Intel.dmg" } else { "https://x/Uzumaki-macOS.dmg" };
+        assert_eq!(own.download.as_deref(), Some(want));
         let linux = notice_on(&l, ("0.1.0", 1), None, Install::Direct, System::Linux).unwrap();
         assert_eq!(linux.download.as_deref(), Some(l.downloads.linux_tarball.as_str()));
         // Windows, a feed from before 0.3.0 (no Windows file): the release page; never the Linux tarball.
@@ -1176,7 +1200,7 @@ mod tests {
         let no_file = Latest { downloads: Downloads::default(), ..l.clone() };
         assert_eq!(notice(&no_file, ("0.1.0", 1), None, Install::Direct, true).unwrap().download.as_deref(), Some(l.notes_url.as_str()));
         let odd = Latest { notes_url: "javascript:alert(1)".into(), downloads: Downloads { macos_dmg: "file:///etc/passwd".into(), ..Default::default() }, ..l };
-        assert_eq!(notice(&odd, ("0.1.0", 1), None, Install::Direct, true).unwrap().download, None);
+        assert_eq!(notice_on(&odd, ("0.1.0", 1), None, Install::Direct, System::Mac).unwrap().download, None);
     }
 
     #[test]
@@ -1204,7 +1228,7 @@ mod tests {
         assert!(!below_minimum(&l, "0.1.9"));
         assert!(!below_minimum(&sample(), "0.0.1"), "no minimum");
         assert!(!below_minimum(&Latest { minimum_supported: Some("soon".into()), ..sample() }, "0.0.1"), "unreadable: no minimum");
-        let n = notice(&l, ("0.1.0", 1), Some(("0.2.0", 1)), Install::Direct, true).expect("shows even when skipped");
+        let n = notice_on(&l, ("0.1.0", 1), Some(("0.2.0", 1)), Install::Direct, System::Mac).expect("shows even when skipped");
         assert!(n.required);
         assert_eq!(n.message(), "This version of Uzumaki no longer works with Apple Music. Please update to Uzumaki 0.2.0.");
         assert_eq!(n.download.as_deref(), Some(l.downloads.macos_dmg.as_str()));
