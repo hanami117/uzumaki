@@ -42,7 +42,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +54,7 @@ use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 use super::chain::{BoxSource, Deck, DeckCtl, Fx, Track, TrackCtl};
 use super::dsp::{self, RgTags, Shared, Sound};
 use super::feed::Feed;
+use super::opus;
 use super::tap::{CastSink, Gain, Tap};
 use crate::bridge::{Event, PlayState};
 use crate::models::Song;
@@ -419,7 +420,7 @@ fn source_of(media: &Media, start_at: f64, length: f64) -> Result<Src, String> {
             let mut decoder = open_decoder(path)?;
             // Seek the decoder itself: `Sink::try_seek` waits for the audio thread.
             let start = if start_at > 0.0 && decoder.try_seek(Duration::from_secs_f64(start_at)).is_ok() { start_at } else { 0.0 };
-            Ok(Src { source: Box::new(decoder), start, reseek: false, feed: None })
+            Ok(Src { source: decoder, start, reseek: false, feed: None })
         }
         Media::Remote(r) => open_remote(r, start_at, length),
         Media::Missing(e) => Err(e.clone()),
@@ -451,15 +452,9 @@ fn open_remote(r: &crate::subsonic::play::Remote, at: f64, length: f64) -> Resul
         let len = o.stream.len();
         let seekable = o.stream.seekable();
         let health = o.stream.health();
-        let mut builder = Decoder::builder().with_data(o.stream).with_seekable(seekable);
-        if let Some(len) = len {
-            builder = builder.with_byte_len(len);
-        }
-        if let Some(h) = &o.hint {
-            builder = builder.with_hint(h);
-        }
         // A stream that broke while the decoder read its header says so, not "can't decode".
-        let mut decoder = builder.build().map_err(|e| health.error().unwrap_or_else(|| format!("can't decode it: {e}")))?;
+        let mut decoder = decoder_of(o.stream, len, seekable, o.hint.as_deref())
+            .map_err(|e| health.error().unwrap_or_else(|| format!("can't decode it: {e}")))?;
         let (start, reseek) = if o.transcoded || !seekable {
             (o.starts_at, true)
         } else {
@@ -470,7 +465,7 @@ fn open_remote(r: &crate::subsonic::play::Remote, at: f64, length: f64) -> Resul
         let failure = move |end: f64| {
             health.error().or_else(|| short.filter(|&s| start + end < s).map(|_| format!("the stream ended early, at {:.0} s", start + end)))
         };
-        let (source, feed) = Feed::start(Box::new(decoder), failure, move || cancel.cancel());
+        let (source, feed) = Feed::start(decoder, failure, move || cancel.cancel());
         feed.wait_ready(PREROLL_S, READY_TIMEOUT)?;
         Ok(Src { source: Box::new(source), start, reseek, feed: Some(feed) })
     };
@@ -485,14 +480,28 @@ fn open_remote(r: &crate::subsonic::play::Remote, at: f64, length: f64) -> Resul
 }
 
 /// Opens `path` for rodio: byte length and extension hint help seeking and m4a.
-fn open_decoder(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
+fn open_decoder(path: &Path) -> Result<BoxSource, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut builder = Decoder::builder().with_data(BufReader::new(file)).with_byte_len(len).with_seekable(true);
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        builder = builder.with_hint(&ext.to_ascii_lowercase());
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    decoder_of(BufReader::new(file), Some(len), true, ext.as_deref())
+}
+
+/// A decoder for `data`: Ogg Opus through `opus::OpusSource` (symphonia 0.5 has no Opus
+/// decoder), everything else through rodio's symphonia. Only Ogg-looking data (by `hint`, or
+/// none) is sniffed, so a stream that can't rewind is never read ahead of its decoder.
+fn decoder_of<R: Read + Seek + Send + Sync + 'static>(mut data: R, len: Option<u64>, seekable: bool, hint: Option<&str>) -> Result<BoxSource, String> {
+    if matches!(hint, None | Some("ogg" | "oga" | "opus")) && opus::sniff(&mut data) {
+        return Ok(Box::new(opus::OpusSource::new(data, len, seekable)?));
     }
-    builder.build().map_err(|e| e.to_string())
+    let mut builder = Decoder::builder().with_data(data).with_seekable(seekable);
+    if let Some(len) = len {
+        builder = builder.with_byte_len(len);
+    }
+    if let Some(h) = hint {
+        builder = builder.with_hint(h);
+    }
+    Ok(Box::new(builder.build().map_err(|e| e.to_string())?))
 }
 
 impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
@@ -1437,6 +1446,52 @@ mod tests {
         assert!(matches!(l.last(), Some((3, Event::PlayState(PlayState::Stopped)))));
     }
 
+    #[test]
+    fn a_subsonic_opus_original_plays_as_it_is_and_seeks_by_bytes() {
+        use crate::subsonic::{self as ss, fake};
+        let f = fake::start();
+        let client = Arc::new(ss::Client::new(&f.url, ss::Auth::Password { user: "ann".into(), password: fake::PASSWORD.into() }));
+        let extra = Some(ss::Extra { suffix: "opus".into(), rg: None, size: fake::OPUS.len() as u64 });
+        let r = ss::play::Remote { client, id: "sopus".into(), extra, quality: ss::Quality::Original, time_offset: true };
+        let src = open_remote(&r, 1.5, 3.0).unwrap();
+        assert!(!src.reseek && src.start == 1.5, "an original seeks inside its stream");
+        assert_eq!((src.source.channels(), src.source.sample_rate()), (2, 48_000));
+        // What plays is the rest of the song: 0.5 s of silence, then the 880 Hz tone at 2 s.
+        let feed = src.feed.clone().unwrap();
+        let mut pcm = Vec::new();
+        let mut source = src.source;
+        while pcm.len() < 72_000 * 2 {
+            match source.next() {
+                Some(s) => pcm.push(s),
+                None => break,
+            }
+        }
+        assert_eq!(feed.failed(), None);
+        let level = |a: usize, b: usize| (pcm[a * 96..b * 96].iter().map(|s| s * s).sum::<f32>() / ((b - a) * 96) as f32).sqrt();
+        // In 10 ms windows (480 frames, 960 samples / 10 = 96 per ms).
+        assert!(level(0, 450) < 0.01, "the silence first: {}", level(0, 450));
+        assert!(level(550, 1400) > 0.2, "then the tone: {}", level(550, 1400));
+        let log = f.log.lock().unwrap().clone();
+        assert!(log.iter().all(|e| !e.contains("transcode")), "no conversion asked for: {log:?}");
+        assert!(log.iter().any(|e| e == "stream bytes=0- format=raw"), "{log:?}");
+    }
+
+    #[test]
+    fn opus_files_open_by_their_content() {
+        let dir = tmp_dir("opus");
+        // A `.ogg` holding Opus, and a `.opus`: both decode, with the right length.
+        for name in ["a.ogg", "b.opus", "c.OPUS"] {
+            let path = dir.join(name);
+            std::fs::write(&path, crate::subsonic::fake::OPUS).unwrap();
+            let mut d = open_decoder(&path).unwrap();
+            assert_eq!(d.total_duration(), Some(Duration::from_secs(3)), "{name}");
+            d.try_seek(Duration::from_secs(2)).unwrap();
+            let n = d.count();
+            assert!(n.abs_diff(96_000) <= 2, "{name}: {n}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // ------------------------------------------------ streams opened off the player thread
 
     fn remote_media(f: &crate::subsonic::fake::Fake, id: &str, quality: crate::subsonic::Quality) -> Media {
@@ -2157,6 +2212,18 @@ mod tests {
         v.chunks(win).map(|w| (w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / w.len() as f64).sqrt()).collect()
     }
 
+    /// The lag (10 ms steps, ±1 s) where envelope `h` lines up best with `w`, and how well.
+    fn best_lag(h: &[f64], w: &[f64]) -> (i32, f64) {
+        (-100i32..=100)
+            .map(|l| {
+                let n = h.len().min(w.len()).saturating_sub(100);
+                let (a, b) = if l >= 0 { (&h[l as usize..], w) } else { (h, &w[(-l) as usize..]) };
+                (l, correlation(&a[..n.min(a.len())], &b[..n.min(b.len())]))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, 0.0))
+    }
+
     fn correlation(a: &[f64], b: &[f64]) -> f64 {
         let n = a.len().min(b.len());
         let (a, b) = (&a[..n], &b[..n]);
@@ -2173,6 +2240,7 @@ mod tests {
     /// bytes). Never part of a normal run (needs the server; no audio device is used).
     /// `UZUMAKI_SUBSONIC_TEST_URL=… UZUMAKI_SUBSONIC_TEST_USER=… UZUMAKI_SUBSONIC_TEST_PASSWORD=…
     /// cargo test -p uzumaki live_subsonic -- --ignored --nocapture --test-threads=1`
+    /// (`UZUMAKI_SUBSONIC_TEST_ONLY=<title part>`, `UZUMAKI_SUBSONIC_TEST_SUFFIX=opus` narrow it).
     #[test]
     #[ignore]
     fn live_subsonic_server_streams_every_song() {
@@ -2185,10 +2253,14 @@ mod tests {
         let (lib, _) = ss::library::sync(&client, &cfg.owner(), &Default::default(), &|_| {}).expect("sync");
         assert!(!lib.songs.is_empty());
         let only = std::env::var("UZUMAKI_SUBSONIC_TEST_ONLY").ok();
+        let only_suffix = std::env::var("UZUMAKI_SUBSONIC_TEST_SUFFIX").ok();
         let mut failures = Vec::new();
         let mut per_format: std::collections::BTreeMap<String, Vec<String>> = Default::default();
         for song in lib.songs.iter().filter(|s| only.as_ref().is_none_or(|o| s.title.contains(o.as_str()))) {
             let suffix = lib.extras.get(&song.id).map_or(String::new(), |e| e.suffix.clone());
+            if only_suffix.as_ref().is_some_and(|o| !suffix.eq_ignore_ascii_case(o)) {
+                continue;
+            }
             for quality in Quality::ALL {
                 let r = Arc::new(ss::play::Remote {
                     client: client.clone(),
@@ -2276,20 +2348,33 @@ mod tests {
                     // size (~26 ms), and ffmpeg's cut at `timeOffset`. Checked against ffmpeg's
                     // own decode of the files (2026-12-03): byte seeks +20 ms, conversions −30 ms.
                     // A song at the wrong place is seconds off, or matches nowhere.
-                    let lag = (-100i32..=100)
-                        .map(|l| {
-                            let n = h.len().min(w.len()).saturating_sub(100);
-                            let (a, b) = if l >= 0 { (&h[l as usize..], &w[..]) } else { (&h[..], &w[(-l) as usize..]) };
-                            (l, correlation(&a[..n.min(a.len())], &b[..n.min(b.len())]))
-                        })
-                        .max_by(|a, b| a.1.total_cmp(&b.1))
-                        .unwrap_or((0, 0.0));
+                    let lag = best_lag(&h, &w);
                     let lag_ms = lag.0 * 10;
                     if secs >= 1.5 && (lag_ms.abs() > 100 || lag.1 < 0.5) {
                         return Err(format!(
                             "audio after the seek isn't the song at {target} s: best match {lag_ms:+} ms off (r {:.2}; same time r {cw:.2}, at 0 s r {cz:.2}; stream from {} s, reseek {})",
                             lag.1, here.start, here.reseek
                         ));
+                    }
+                    // The original's own seek (the reference above) against the original decoded
+                    // from its start up to the target: they must agree to the 10 ms step.
+                    if quality == Quality::Original && secs >= 1.5 {
+                        let mut seeked = open_remote(&orig, target, song.duration)?;
+                        let mut from0 = open_remote(&orig, 0.0, song.duration)?;
+                        let (rate, ch) = (from0.source.sample_rate() as usize, from0.source.channels() as usize);
+                        let mut left = (target * rate as f64) as usize * ch;
+                        while left > 0 {
+                            let n = left.min(rate * ch / 2);
+                            if let Some(f) = &from0.feed {
+                                f.wait_ready(0.5, Duration::from_secs(30))?;
+                            }
+                            left -= from0.source.by_ref().take(n).count();
+                        }
+                        let (s, z) = (envelope(&mut seeked, secs), envelope(&mut from0, secs));
+                        let own = best_lag(&s, &z);
+                        if own.0 != 0 || own.1 < 0.9 {
+                            return Err(format!("the original's seek to {target} s is {:+} ms off its decode from 0 (r {:.2})", own.0 * 10, own.1));
+                        }
                     }
                     Ok(format!(
                         "first audio {:>4} ms, {} Hz × {ch}, loud {:>3}%, seek to {target:>4.0} s {} {seek_ms:>4} ms, audio {lag_ms:+4} ms off (r {:.2}; at 0 s r {cz:.2})",

@@ -129,10 +129,11 @@ impl Quality {
     }
 }
 
-/// File types this build decodes (rodio's symphonia features in Cargo.toml). Anything else
-/// (Opus, WMA, APE, WavPack, DSD, …) is asked for as a transcode even in Original quality.
+/// File types this build decodes (rodio's symphonia features in Cargo.toml, and Opus through
+/// `local::opus`). Anything else (WMA, APE, WavPack, DSD, …) is asked for as a transcode even in
+/// Original quality.
 pub fn decodes(suffix: &str) -> bool {
-    matches!(suffix.to_ascii_lowercase().as_str(), "mp3" | "flac" | "m4a" | "mp4" | "m4b" | "aac" | "alac" | "ogg" | "oga" | "wav" | "wave" | "aif" | "aiff")
+    matches!(suffix.to_ascii_lowercase().as_str(), "mp3" | "flac" | "m4a" | "mp4" | "m4b" | "aac" | "alac" | "ogg" | "oga" | "opus" | "wav" | "wave" | "aif" | "aiff")
 }
 
 // ---------------------------------------------------------------- the active client
@@ -374,7 +375,7 @@ mod tests {
 
     #[test]
     fn decodable_types_and_qualities() {
-        assert!(decodes("FLAC") && decodes("m4a") && !decodes("opus") && !decodes("wma"));
+        assert!(decodes("FLAC") && decodes("m4a") && decodes("opus") && decodes("Opus") && !decodes("wma"));
         assert_eq!(Quality::High.transcode(), Some(("mp3", 320)));
         assert_eq!(Quality::Original.transcode(), None);
     }

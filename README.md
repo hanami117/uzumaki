@@ -50,7 +50,7 @@ The screenshots use made-up albums and artists.
   (Original / Romaji / Both) and translations when Apple has them.
 - **Up Next** with History, Play Next, Add to Queue and drag to reorder. Shuffle, repeat all and repeat one.
 - **Resume where you left off.** The last song, its position and Up Next come back, paused, at the next start.
-- **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis and WAV play inside the app, in the same queue as
+- **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis, Opus and WAV play inside the app, in the same queue as
   Apple Music. You can also use Uzumaki with local files only, without an Apple Music subscription.
   Star them as favourites (kept on this computer), see their lyrics from a `.lrc` or `.txt` beside the file or
   from their tags (or, for songs without any, from [LRCLIB](https://lrclib.net)), and browse them by artist and

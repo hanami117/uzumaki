@@ -122,8 +122,8 @@ pub const VARIOUS_ARTISTS: &str = "Various Artists";
 /// Longest side of a cover thumbnail, pixels.
 const COVER_MAX: u32 = 600;
 
-/// Extensions we can play (lowercase). Opus isn't decodable yet.
-const EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "mp4", "aac", "alac", "ogg", "oga", "wav"];
+/// Extensions we can play (lowercase). Opus (`.opus`, or inside `.ogg`/`.oga`) through `opus`.
+const EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "mp4", "aac", "alac", "ogg", "oga", "opus", "wav"];
 
 /// Cover file names (without extension) looked for beside the audio files.
 const COVER_NAMES: &[&str] = &["cover", "folder", "front", "album"];
@@ -746,7 +746,7 @@ mod tests {
         make(&d.join(".hidden.wav"), &[], None);
         make(&d.join(".hiddendir").join("a.wav"), &[], None);
         fs::write(d.join("notes.txt"), "x").unwrap();
-        fs::write(d.join("song.opus"), "x").unwrap();
+        fs::write(d.join("song.wma"), "x").unwrap();
         fs::write(d.join("noext"), "x").unwrap();
         #[cfg(unix)]
         {
