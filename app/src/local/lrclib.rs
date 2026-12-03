@@ -1,5 +1,6 @@
 //! Lyrics from LRCLIB (<https://lrclib.net>, free, no key) for local files that have none of
-//! their own (`local::lyrics` finds nothing beside the file or in its tags).
+//! their own (`local::lyrics` finds nothing beside the file or in its tags), and for Subsonic
+//! songs their server has none for (`find_remote`, kept only in the cache).
 //!
 //! - **Asking:** `/api/get` with title, artist, album and length first (LRCLIB matches the
 //!   length within ±2 s); when that finds nothing, `/api/search` by title and artist, keeping a
@@ -389,10 +390,8 @@ impl Cache {
         super::cache_base().join("lyrics")
     }
 
-    /// The file for the song at `path`, asked as `q` (None when the file can't be read).
-    fn file(&self, path: &Path, q: &Query) -> Option<PathBuf> {
-        let meta = std::fs::metadata(path).ok()?;
-        let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    /// The cache file for `song` asked as `q` (None when a local file can't be read).
+    fn file(&self, song: Ident<'_>, q: &Query) -> Option<PathBuf> {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for b in bytes {
@@ -400,18 +399,28 @@ impl Cache {
                 h = h.wrapping_mul(0x0100_0000_01b3);
             }
         };
-        eat(path.to_string_lossy().as_bytes());
-        eat(&[0]);
-        eat(&meta.len().to_le_bytes());
-        eat(&mtime.to_le_bytes());
+        match song {
+            Ident::File(path) => {
+                let meta = std::fs::metadata(path).ok()?;
+                let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                eat(path.to_string_lossy().as_bytes());
+                eat(&[0]);
+                eat(&meta.len().to_le_bytes());
+                eat(&mtime.to_le_bytes());
+            }
+            Ident::Remote(id) => {
+                eat(b"remote\0");
+                eat(id.as_bytes());
+            }
+        }
         eat(&[0]);
         eat(q.key().as_bytes());
         Some(self.dir.join(format!("{h:016x}.json")))
     }
 
     /// A kept answer still good: lyrics and instrumental for good, "none" for `NONE_KEEP`.
-    pub fn get(&self, path: &Path, q: &Query) -> Option<Answer> {
-        let bytes = std::fs::read(self.file(path, q)?).ok()?;
+    pub fn get(&self, song: Ident<'_>, q: &Query) -> Option<Answer> {
+        let bytes = std::fs::read(self.file(song, q)?).ok()?;
         let e: Entry = serde_json::from_slice(&bytes).ok()?;
         if e.version != CACHE_VERSION {
             return None;
@@ -422,8 +431,8 @@ impl Cache {
         Some(e.answer)
     }
 
-    pub fn put(&self, path: &Path, q: &Query, answer: &Answer) {
-        let Some(file) = self.file(path, q) else { return };
+    pub fn put(&self, song: Ident<'_>, q: &Query, answer: &Answer) {
+        let Some(file) = self.file(song, q) else { return };
         let e = Entry { version: CACHE_VERSION, at: now_secs(), answer: answer.clone() };
         let Ok(bytes) = serde_json::to_vec(&e) else { return };
         if std::fs::create_dir_all(&self.dir).is_err() {
@@ -434,6 +443,14 @@ impl Cache {
             let _ = std::fs::remove_file(&tmp);
         }
     }
+}
+
+/// Which song a cache entry is for: a local file (by path, size and mtime: a re-tagged file is
+/// asked again), or a song on a server (by its id, `subsonic:<id>`).
+#[derive(Clone, Copy, Debug)]
+pub enum Ident<'a> {
+    File(&'a Path),
+    Remote(&'a str),
 }
 
 fn now_secs() -> u64 {
@@ -492,20 +509,30 @@ impl Lrclib {
     /// The answer for the local file `path` (its song `q`): the cache's, else LRCLIB's (then
     /// kept). With `save`, a found answer is also written beside the file.
     pub fn find(&self, path: &Path, q: &Query, save: bool) -> Outcome {
-        let outcome = match self.cache.get(path, q) {
-            Some(answer) => Outcome::Answer { answer, cached: true },
-            None => match self.client.lookup(q) {
-                Ok(answer) => {
-                    self.cache.put(path, q, &answer);
-                    Outcome::Answer { answer, cached: false }
-                }
-                Err(f) => Outcome::Later(f),
-            },
-        };
+        let outcome = self.find_for(Ident::File(path), q);
         if let (true, Outcome::Answer { answer, .. }) = (save, &outcome) {
             save_beside(path, answer);
         }
         outcome
+    }
+
+    /// The answer for a song with no file here (a Subsonic song, `id`): the cache's, else
+    /// LRCLIB's (then kept, only in the cache).
+    pub fn find_remote(&self, id: &str, q: &Query) -> Outcome {
+        self.find_for(Ident::Remote(id), q)
+    }
+
+    fn find_for(&self, song: Ident<'_>, q: &Query) -> Outcome {
+        match self.cache.get(song, q) {
+            Some(answer) => Outcome::Answer { answer, cached: true },
+            None => match self.client.lookup(q) {
+                Ok(answer) => {
+                    self.cache.put(song, q, &answer);
+                    Outcome::Answer { answer, cached: false }
+                }
+                Err(f) => Outcome::Later(f),
+            },
+        }
     }
 }
 
@@ -716,30 +743,30 @@ mod tests {
         fs::write(&song, b"x").unwrap();
         let cache = Cache::new(d.join("cache"));
         let query = q(100.0);
-        assert_eq!(cache.get(&song, &query), None);
-        cache.put(&song, &query, &Answer::Plain("hi".into()));
-        assert_eq!(cache.get(&song, &query), Some(Answer::Plain("hi".into())));
+        assert_eq!(cache.get(Ident::File(&song), &query), None);
+        cache.put(Ident::File(&song), &query, &Answer::Plain("hi".into()));
+        assert_eq!(cache.get(Ident::File(&song), &query), Some(Answer::Plain("hi".into())));
         // Asked differently (a title read from a better tag or name): asked again.
         let mut better = q(100.0);
         better.title = "Song".into();
-        assert_eq!(cache.get(&song, &better), None);
+        assert_eq!(cache.get(Ident::File(&song), &better), None);
         let mut guessed = q(100.0);
         guessed.strict = true;
-        assert_eq!(cache.get(&song, &guessed), None);
+        assert_eq!(cache.get(Ident::File(&song), &guessed), None);
         // Another size (re-tagged): another entry.
         fs::write(&song, b"xy").unwrap();
-        assert_eq!(cache.get(&song, &query), None);
-        cache.put(&song, &query, &Answer::None);
-        assert_eq!(cache.get(&song, &query), Some(Answer::None));
+        assert_eq!(cache.get(Ident::File(&song), &query), None);
+        cache.put(Ident::File(&song), &query, &Answer::None);
+        assert_eq!(cache.get(Ident::File(&song), &query), Some(Answer::None));
         // An old "none" is asked again; an old instrumental isn't.
-        let file = cache.file(&song, &query).unwrap();
+        let file = cache.file(Ident::File(&song), &query).unwrap();
         let old = |a: Answer| serde_json::to_vec(&Entry { version: CACHE_VERSION, at: now_secs() - NONE_KEEP.as_secs() - 1, answer: a }).unwrap();
         fs::write(&file, old(Answer::None)).unwrap();
-        assert_eq!(cache.get(&song, &query), None);
+        assert_eq!(cache.get(Ident::File(&song), &query), None);
         fs::write(&file, old(Answer::Instrumental)).unwrap();
-        assert_eq!(cache.get(&song, &query), Some(Answer::Instrumental));
+        assert_eq!(cache.get(Ident::File(&song), &query), Some(Answer::Instrumental));
         fs::write(&file, b"{broken").unwrap();
-        assert_eq!(cache.get(&song, &query), None);
+        assert_eq!(cache.get(Ident::File(&song), &query), None);
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -760,7 +787,7 @@ mod tests {
         let srv = Server::start(|_| (500, vec![], "{}".into()));
         let lr = Lrclib::new(&srv.base, d.join("cache"));
         assert!(matches!(lr.find(&other, &q(100.0), false), Outcome::Later(Failure::Busy(500))));
-        assert_eq!(lr.cache.get(&other, &q(100.0)), None, "a failure isn't kept");
+        assert_eq!(lr.cache.get(Ident::File(&other), &q(100.0)), None, "a failure isn't kept");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -910,11 +937,11 @@ mod tests {
         let lr = Lrclib::new(&srv.base, d.join("cache"));
         // Before: no artist, so the title alone found nothing (kept as "none").
         let old = title_only("04 KRILYA", 100.0);
-        lr.cache.put(&song, &old, &Answer::None);
-        assert_eq!(lr.cache.get(&song, &old), Some(Answer::None));
+        lr.cache.put(Ident::File(&song), &old, &Answer::None);
+        assert_eq!(lr.cache.get(Ident::File(&song), &old), Some(Answer::None));
         // Now the name gives artist and title: another question, asked.
         let new = Query { title: "KRILYA".into(), artist: "BATPIIICORE".into(), album: None, duration: 100.0, strict: true };
-        assert_eq!(lr.cache.get(&song, &new), None);
+        assert_eq!(lr.cache.get(Ident::File(&song), &new), None);
         assert!(matches!(lr.find(&song, &new, false), Outcome::Answer { answer: Answer::Plain(_), cached: false }));
         assert!(matches!(lr.find(&song, &new, false), Outcome::Answer { cached: true, .. }));
         let _ = fs::remove_dir_all(&d);

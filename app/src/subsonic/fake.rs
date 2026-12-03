@@ -94,7 +94,7 @@ fn answer(endpoint: &str, q: &HashMap<String, String>) -> Value {
     match endpoint {
         "ping" | "star" | "unstar" | "scrobble" => ok(json!({})),
         "getLicense" => ok(json!({"license": {"valid": true}})),
-        "getOpenSubsonicExtensions" => ok(json!({"openSubsonicExtensions": [{"name": "apiKeyAuthentication", "versions": [1]}, {"name": "transcodeOffset", "versions": [1]}]})),
+        "getOpenSubsonicExtensions" => ok(json!({"openSubsonicExtensions": [{"name": "apiKeyAuthentication", "versions": [1]}, {"name": "transcodeOffset", "versions": [1]}, {"name": "songLyrics", "versions": [1]}]})),
         "getScanStatus" => ok(json!({"scanStatus": {"scanning": false, "count": 3, "lastScan": "2026-12-01T00:00:00Z"}})),
         "getArtists" => ok(json!({"artists": {"lastModified": 1000, "index": [{"name": "A", "artist": [{"id": "ar1", "name": "Ann", "albumCount": 2}]}]}})),
         "getAlbumList2" if page("offset") > 0 => ok(json!({"albumList2": {}})),
@@ -107,6 +107,13 @@ fn answer(endpoint: &str, q: &HashMap<String, String>) -> Value {
         "getPlaylists" => ok(json!({"playlists": {"playlist": [{"id": "p1", "name": "Mix", "owner": "ann", "songCount": 2}]}})),
         "getPlaylist" => ok(json!({"playlist": {"id": "p1", "name": "Mix", "entry": [song("s2", "B", "One", "al1", 2), song("s1", "A", "One", "al1", 1)]}})),
         "getStarred2" => ok(json!({"starred2": {"song": [song("s2", "B", "One", "al1", 2)]}})),
+        // s1 has synced lyrics on the server; the others have none. s404 isn't on the server.
+        "getLyricsBySongId" if q.get("id").is_some_and(|i| i == "s404") => failed(70, "data not found"),
+        "getLyricsBySongId" if q.get("id").is_some_and(|i| i == "s1") => ok(json!({"lyricsList": {"structuredLyrics": [
+            {"lang": "xxx", "synced": true, "offset": 0, "line": [{"start": 1000, "value": "From the server"}, {"start": 4000, "value": "Line two"}]}]}})),
+        "getLyricsBySongId" => ok(json!({"lyricsList": {}})),
+        "getLyrics" if q.get("title").is_some_and(|t| t == "A") => ok(json!({"lyrics": {"artist": "Ann", "title": "A", "value": "Plain from the server"}})),
+        "getLyrics" => ok(json!({"lyrics": {}})),
         _ => failed(70, "no such endpoint"),
     }
 }
@@ -265,6 +272,22 @@ mod tests {
 
     fn client(f: &Fake, password: &str) -> Client {
         Client::new(&f.url, Auth::Password { user: "ann".into(), password: password.into() })
+    }
+
+    #[test]
+    fn lyrics_come_from_the_server_synced_or_plain() {
+        let f = start();
+        let c = client(&f, PASSWORD);
+        assert!(c.test().unwrap().song_lyrics);
+        let l = c.lyrics("subsonic:s1", "Ann", "A", true).unwrap().unwrap();
+        assert!(l.synced);
+        assert_eq!(l.lines.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(1.0, "From the server"), (4.0, "Line two")]);
+        assert_eq!(c.lyrics("subsonic:s2", "Ann", "B", true).unwrap(), None);
+        assert_eq!(c.lyrics("subsonic:s404", "Ann", "X", true).unwrap(), None, "a song gone from the server has none");
+        let plain = c.lyrics("subsonic:s1", "Ann", "A", false).unwrap().unwrap();
+        assert!(!plain.synced);
+        assert_eq!(plain.lines[0].text, "Plain from the server");
+        assert!(f.log.lock().unwrap().iter().any(|e| e == "getLyricsBySongId"));
     }
 
     #[test]

@@ -345,7 +345,7 @@ pub struct Settings {
     /// Chromecast: Cast devices in the AirPlay picker (Settings → Speakers; `state/cast.rs`).
     /// Off by default: while off, nothing looks for them on the network.
     pub chromecast: bool,
-    /// Lyrics from lrclib.net for local files without their own (Settings → Local Files;
+    /// Lyrics from lrclib.net for local files and Subsonic songs without their own (Settings → Local Files;
     /// `local::lrclib`): sends title, artist, album and length. On by default.
     pub lrclib: bool,
     /// Also write what LRCLIB finds beside the song (`.lrc`, `.txt` for plain lyrics), never over

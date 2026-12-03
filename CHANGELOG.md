@@ -35,6 +35,11 @@ takes each release's notes from its section here.
   converted to MP3 by the server (a 128 kbps Opus turned into MP3 lost quality twice). Decoded in-process by a small
   pure-Rust Opus decoder, sample-accurate against the reference decoder, with exact seeking, gapless ends and the
   file's own output gain. Mono and stereo; a surround Opus file on a Subsonic server is still converted.
+- **Lyrics for Subsonic songs.** A song from your Subsonic server shows its lyrics in Now Playing and the side
+  panel, synced when they are: the server's own (Navidrome reads a `.lrc` or `.txt` beside the song and the lyrics in
+  its tags), else LRCLIB's when "Download lyrics from LRCLIB" is on. Lyrics from LRCLIB are kept on this computer;
+  nothing is written on the server. A song without lyrics is asked again the next time it starts, so a `.lrc` you add
+  on the server shows then.
 
 ### Fixed
 - **Songs that can't play say why, and the queue goes on.** In playlists, a song that can't play right now is greyed

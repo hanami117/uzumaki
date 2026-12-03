@@ -148,9 +148,7 @@ impl State {
     /// "none" still fresh. A failed song is asked again at once.
     pub(super) fn want_lyrics(&mut self, song: &Song) {
         if song.is_subsonic() {
-            // The server's lyrics (getLyricsBySongId) come later; none for now.
-            self.lyrics.entry(song.id.clone()).or_insert(Load::Ready(None));
-            return;
+            return self.read_subsonic_lyrics(song);
         }
         if song.is_local() {
             return self.read_local_lyrics(song);
@@ -234,8 +232,43 @@ impl State {
         }
     }
 
-    /// A local file's lyrics landed. `later`: LRCLIB couldn't be asked this time (offline, busy),
-    /// which never replaces lyrics already showing.
+    /// A Subsonic song's lyrics: the server's (a `.lrc` beside the song there, or its tags),
+    /// else LRCLIB's when that is on; off the UI thread. Asked each time the song starts until
+    /// some are found (a `.lrc` put on the server shows the next time). What shows meanwhile stays.
+    fn read_subsonic_lyrics(&mut self, song: &Song) {
+        let id = song.id.clone();
+        if matches!(self.lyrics.get(&id), Some(Load::Ready(Some(_)))) {
+            return;
+        }
+        if self.lyrics.len() > MAX_SONGS {
+            self.lyrics.clear();
+            self.lyrics_fetch.clear();
+        }
+        let (Some(client), Some(handle)) = (self.subsonic_client(), self.handle.clone()) else {
+            self.lyrics.entry(id).or_insert(Load::Ready(None));
+            return;
+        };
+        if !self.lyrics.contains_key(&id) {
+            self.lyrics.insert(id.clone(), Load::Loading);
+        }
+        let structured = self.subsonic.info.as_ref().is_none_or(|i| i.song_lyrics);
+        let ask = self.lrclib_ask(song);
+        let remote = format!("{}\0{id}", self.settings.subsonic.owner());
+        let (song, key) = (song.clone(), id.clone());
+        let spawned = std::thread::Builder::new().name("subsonic-lyrics".into()).spawn(move || {
+            let (found, later) = super::lrclib::subsonic_lyrics(&client, &song, structured, &remote, ask);
+            handle.update(move |s: &mut State, tx| {
+                s.landing(tx);
+                s.local_lyrics_read(id, found, later);
+            });
+        });
+        if spawned.is_err() {
+            self.lyrics.insert(key, Load::Ready(None));
+        }
+    }
+
+    /// A local file's (or a Subsonic song's) lyrics landed. `later`: the server or LRCLIB couldn't
+    /// be asked this time (offline, busy), which never replaces lyrics already showing.
     pub(super) fn local_lyrics_read(&mut self, id: String, mut found: Option<Lyrics>, later: bool) {
         if let Some(l) = &mut found {
             crate::romaji::fill(l);

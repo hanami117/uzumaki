@@ -16,6 +16,7 @@ pub mod client;
 #[cfg(test)]
 pub mod fake;
 pub mod library;
+pub mod lyrics;
 pub mod play;
 pub mod secret;
 pub mod stream;

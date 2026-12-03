@@ -214,7 +214,7 @@ impl State {
         self.fill_subsonic_page();
     }
 
-    fn subsonic_client(&self) -> Option<Client> {
+    pub(super) fn subsonic_client(&self) -> Option<Client> {
         let secret = self.subsonic.secret_value.clone()?;
         Some(self.settings.subsonic.client(secret))
     }
