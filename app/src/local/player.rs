@@ -1458,6 +1458,8 @@ mod tests {
         assert_eq!((src.source.channels(), src.source.sample_rate()), (2, 48_000));
         // What plays is the rest of the song: 0.5 s of silence, then the 880 Hz tone at 2 s.
         let feed = src.feed.clone().unwrap();
+        // The whole rest (1.5 s) decoded first: a feed that runs dry plays silence.
+        feed.wait_ready(1.45, Duration::from_secs(20)).unwrap();
         let mut pcm = Vec::new();
         let mut source = src.source;
         while pcm.len() < 72_000 * 2 {
