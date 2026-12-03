@@ -126,6 +126,9 @@ chmod +x Uzumaki-x86_64.AppImage
 ./Uzumaki-x86_64.AppImage
 ```
 
+`./Uzumaki-x86_64.AppImage uzu status` runs [`uzu`](#uzu-the-command-line). For a plain `uzu` command, link the AppImage under
+that name on your `PATH`: `ln -s "$PWD/Uzumaki-x86_64.AppImage" ~/.local/bin/uzu`.
+
 If it doesn't start, your distro may not have FUSE 2. Install `libfuse2` (`libfuse2t64` on newer Debian and
 Ubuntu) or `fuse2` (Arch), or start it with `--appimage-extract-and-run`.
 

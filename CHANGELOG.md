@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Fixed
+- **AppImage:** a link named `uzu` to the AppImage now runs `uzu` when AppImageLauncher is installed too. It
+  used to start the app instead, because AppImageLauncher hides the name the AppImage was started under.
+
 ## [0.4.8] - 2026-12-03
 
 Songs tables you set up yourself: choose the columns, sort by Album Artist, and scroll bars for long lists. Names now sort the way Apple Music sorts them. Intel Macs get a disk image of their own. You need an Apple Music subscription to stream; local files play without one.

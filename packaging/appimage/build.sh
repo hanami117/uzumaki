@@ -178,15 +178,31 @@ cat >"$appdir/AppRun" <<'APPRUN'
 # Uzumaki's AppImage entry point.
 #   ./Uzumaki-x86_64.AppImage [options]      the app (--version, --snap ..., as the plain binary)
 #   ./Uzumaki-x86_64.AppImage uzu [args]     the uzu command line
-#   a link named uzu to the AppImage          uzu as well (the runtime sets ARGV0 to the link)
-# Sandbox: the app adds --no-sandbox to the bridge's Electron when it runs from an AppImage
+#   a link named uzu to the AppImage          uzu as well (see "name" below)
+# Sandbox:the app adds --no-sandbox to the bridge's Electron when it runs from an AppImage
 # (APPIMAGE and APPDIR set, binary under APPDIR; app/src/bridge.rs, running_from_appimage).
 # Chromium's chrome-sandbox helper needs to be root-owned and setuid, which a file inside an
 # AppImage can never be (the image is mounted nosuid by the user), and on Ubuntu 24.04+ AppArmor
 # blocks the user-namespace sandbox for unprivileged programs, so Electron would refuse to start.
 HERE=$(dirname "$(readlink -f "$0")")
 LIB="$HERE/usr/lib/uzumaki"
-case "${ARGV0##*/}" in
+# The name the AppImage was started under, so that a link named uzu runs uzu. The runtime puts it in
+# ARGV0. AppImageLauncher, which takes over every AppImage through binfmt_misc, starts the runtime
+# with TARGET_APPIMAGE set, and the runtime then puts that resolved path in ARGV0. The name is still
+# the runtime's argv[0], which names the FUSE mount point ($TMPDIR/.mount_ + its first 6 characters
+# + 6 letters or digits) or, with --appimage-extract-and-run, is argv[0] of the runtime that waits
+# for this script.
+name=${ARGV0##*/}
+if [ -n "${TARGET_APPIMAGE:-}" ]; then
+    case "${APPDIR##*/}" in
+        .mount_uzu??????|.mount_uzu.*) name=uzu ;;
+        appimage_extracted_*)
+            name=$(tr '\0' '\n' <"/proc/$PPID/cmdline" 2>/dev/null | head -n 1)
+            name=${name##*/}
+            ;;
+    esac
+fi
+case "$name" in
     uzu|uzu.*) exec "$LIB/uzu" "$@" ;;
 esac
 if [ "${1:-}" = uzu ]; then
