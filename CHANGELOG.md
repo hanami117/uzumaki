@@ -14,7 +14,8 @@ takes each release's notes from its section here.
   page has the server's Albums, Artists, Songs and Playlists (albums and playlists open on the album page; artists
   show their albums and songs), songs from the server carry a small server mark, and Search has a Subsonic tab. The
   library is kept on disk, so it opens at once and browses offline; it is read again only when the server's library
-  changed. Songs stream as they play (no download first) into Uzumaki's own player, so they go in the same queue as
+  changed. Uzumaki checks every 5 minutes (new songs, playlists and stars), and the Sync button on the Subsonic
+  pages checks at once. Songs stream as they play (no download first) into Uzumaki's own player, so they go in the same queue as
   everything else, with shuffle, repeat, media keys, Now Playing, Discord, AirPlay, Chromecast, the equalizer and
   crossfade. **Streaming quality:** Original (the file as it is, Opus included; the rare formats Uzumaki can't
   decode, such as WMA, are converted to MP3 by the server), High (MP3 320 kbps) or Data saver (MP3 128 kbps). A

@@ -57,7 +57,9 @@ fn status_color(s: &State) -> rune::Color {
 fn head(s: &State, tab: SubsonicTab) -> El {
     let lib = &s.subsonic.lib;
     let counts = [plural(lib.albums.len(), "album", "albums"), plural(lib.songs.len(), "song", "songs")].join(" \u{b7} ");
-    let line = if s.subsonic.has_library() && s.subsonic.status == Status::Online { counts } else { s.subsonic.status_line() };
+    // A sync in the background (every few minutes) keeps the counts: only the button says so.
+    let syncing = s.subsonic.status == Status::Connecting;
+    let line = if s.subsonic.has_library() && (s.subsonic.status == Status::Online || syncing) { counts } else { s.subsonic.status_line() };
     let mut tabs = row().gap(8.0).mt(12.0);
     for (t, key, label) in TABS {
         tabs = tabs.child(chip(key.to_string(), label, t == tab).on_press_tx(move |s: &mut State, tx: &mut Tx| {
@@ -66,7 +68,14 @@ fn head(s: &State, tab: SubsonicTab) -> El {
         }));
     }
     col().w_full().px(PAGE_PX).pt(28.0).pb(12.0).gap(6.0)
-        .child(row().gap(10.0).center_y().child(heading(server_name(s)).min_w(0.0).truncate()).child(badge()))
+        .child({
+            let mut top = row().gap(10.0).center_y().child(heading(server_name(s)).min_w(0.0).truncate()).child(badge());
+            if s.subsonic.has_secret {
+                let b = small_button("subsonic/sync", if syncing { "Syncing\u{2026}" } else { "Sync" });
+                top = top.child(el().grow(1.0)).child(if syncing { b.opacity(0.5) } else { b.on_press(|s: &mut State| s.subsonic_sync_now()) });
+            }
+            top
+        })
         .child(text(line).font(SMALL13).color(status_color(s)).wrap())
         .child(tabs)
 }

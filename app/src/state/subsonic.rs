@@ -12,8 +12,9 @@ use super::*;
 use crate::subsonic::library::{self, Library, Synced};
 use crate::subsonic::{self as ss, Client, ServerInfo};
 
-/// Library refresh while the app runs, and retries while the server can't be reached.
-const RESYNC: Duration = Duration::from_secs(30 * 60);
+/// Library refresh while the app runs (Sync on the Subsonic pages and in Settings asks at once).
+/// Cheap when nothing changed: the scan stamp, playlists and stars, a handful of small requests.
+const RESYNC: Duration = Duration::from_secs(5 * 60);
 const RETRY: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(2 * 60), Duration::from_secs(10 * 60)];
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -328,7 +329,7 @@ impl State {
         });
     }
 
-    /// Settings → Subsonic → Sync now.
+    /// Settings → Subsonic → Sync now, and Sync on the Subsonic pages.
     pub fn subsonic_sync_now(&mut self) {
         if self.subsonic.status != Status::Connecting {
             self.subsonic_connect();
