@@ -350,6 +350,7 @@ mod tests {
 
     fn song(id: &str, catalog: Option<&str>, album_id: Option<&str>) -> Song {
         Song {
+            album_artist: None,
             id: id.into(),
             catalog_id: catalog.map(String::from),
             title: "Get Lucky (feat. Pharrell)".into(),

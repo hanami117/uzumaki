@@ -571,6 +571,7 @@ pub fn synthetic_lyrics(words: bool) -> Lyrics {
 
 fn scene_base(s: &mut State, lyr: Lyrics, position: f64) {
     let song = Song {
+        album_artist: None,
         id: "np-scene".into(),
         catalog_id: Some("cat-np".into()),
         title: "Last Service".into(),

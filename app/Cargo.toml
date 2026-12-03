@@ -9,6 +9,8 @@ description = "Uzumaki: a Rust, GPU-rendered frontend for Apple Music (Rune UI)"
 [dependencies]
 # Rune is pre-release: pin a rev of its dev branch.
 rune = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb", features = ["native-file-dialog"] }
+# The overlay scroll bar of long lists (`ui::widgets::scroll_bar`); same rev as rune.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"

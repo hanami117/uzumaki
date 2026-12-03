@@ -51,6 +51,16 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     }),
     ("library-albums", library_albums),
     ("library-songs", library_songs),
+    ("library-songs-10k", library_songs_10k),
+    ("library-songs-10k-artist", |s| {
+        library_songs_10k(s);
+        s.ui.table.lib_sort = Sort { col: Some(Col::Artist), asc: true };
+    }),
+    ("library-songs-10k-title", |s| {
+        library_songs_10k(s);
+        s.ui.table.lib_sort = Sort { col: Some(Col::Title), asc: true };
+    }),
+    ("artists-apple-order", artists_apple_order),
     ("search", search),
     ("album", album),
     ("album-motion", album_motion),
@@ -481,6 +491,7 @@ fn song(album: usize, k: u32) -> Song {
         name = "A Very Long Track Title That Should Be Truncated With an Ellipsis (Extended Anniversary Mix)".into();
     }
     Song {
+        album_artist: None,
         id: format!("s-{album}-{k}"),
         catalog_id: None,
         title: name,
@@ -598,6 +609,62 @@ fn library_songs(s: &mut State) {
     s.route = Route::Library(LibraryTab::Songs);
     let items = (0..400).map(|i| song(i % 8, (i / 8) as u32 % 9)).collect();
     s.library_songs = Paged::ready(items);
+}
+
+/// Names from issue #2 and other awkward ones: leading "The"/"A", symbols, digits, accents,
+/// lowercase, another script, a compilation.
+const SORT_NAMES: [&str; 16] = [
+    "The Weeknd", "$uicideboy$", "21 Savage", "A$AP Rocky", "Édith Piaf", "billie eilish", "Metro Boomin", "Various Artists",
+    "The Beatles", "2Pac", "Aaliyah", "ZZ Top", "Bad Bunny", "A Tribe Called Quest", "a-ha", "宇多田ヒカル",
+];
+
+/// 10,000 library songs on 834 library albums by `SORT_NAMES` (12 per album): compilations by
+/// Various Artists and features ("Metro Boomin, 21 Savage") whose album artist differs from the
+/// song's artist, filled in from the albums as at a library load. Sorted by Album Artist.
+fn library_songs_10k(s: &mut State) {
+    base(s);
+    s.route = Route::Library(LibraryTab::Songs);
+    let n_albums = 10_000usize.div_ceil(12);
+    let album_artist = |a: usize| SORT_NAMES[a % SORT_NAMES.len()];
+    let album_title = |a: usize| format!("{} {}", WORDS[(a * 7) % WORDS.len()], a / SORT_NAMES.len() + 1);
+    let items: Vec<Song> = (0..10_000)
+        .map(|i| {
+            let (a, k) = (i / 12, (i % 12) as u32);
+            let mut x = song(a % 8, k % 9);
+            x.id = format!("big-{i}");
+            x.track_number = Some(k + 1);
+            x.album = album_title(a);
+            x.title = format!("{} {}", WORDS[(i * 4 + a) % WORDS.len()], k + 1);
+            x.artist = match album_artist(a) {
+                "Various Artists" => SORT_NAMES[(i * 5 + 1) % 7].to_string(),
+                "Metro Boomin" if k % 2 == 1 => "Metro Boomin, 21 Savage".to_string(),
+                aa => aa.to_string(),
+            };
+            x
+        })
+        .collect();
+    let albums: Vec<Collection> = (0..n_albums)
+        .map(|a| {
+            let mut c = album_item(a % 8, false);
+            c.id = format!("big-a{a}");
+            c.title = album_title(a);
+            c.subtitle = album_artist(a).to_string();
+            c
+        })
+        .collect();
+    s.library_songs = Paged::ready(items);
+    s.library_albums = Paged::ready(albums);
+    s.fill_album_artists();
+    s.ui.table.lib_sort = Sort { col: Some(Col::AlbumArtist), asc: true };
+}
+
+/// Library > Artists with `SORT_NAMES` among others: Apple Music's order, "#" last.
+fn artists_apple_order(s: &mut State) {
+    base(s);
+    s.route = Route::Artists;
+    let mut list: Vec<Artist> = SORT_NAMES.iter().enumerate().map(|(i, n)| Artist { id: format!("sn{i}"), name: n.to_string() }).collect();
+    list.extend(fake_artists(40));
+    s.library_artists = Paged::ready(list);
 }
 
 fn search(s: &mut State) {
@@ -1779,6 +1846,7 @@ fn local_songs() -> Vec<Song> {
                 }
                 let n = n as u32 + 1;
                 v.push(Song {
+                    album_artist: None,
                     id: format!("file:///music/{artist}/{album}/{n:02} {title}.flac"),
                     catalog_id: None,
                     title: title.to_string(),

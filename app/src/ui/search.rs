@@ -79,7 +79,7 @@ fn tabs(s: &State) -> El {
 }
 
 fn scroller(key: String, body: El) -> El {
-    col().key(key).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
+    super::widgets::scroll_bar(col().key(key).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body))
 }
 
 fn grid_section(s: &State, title: &str, items: &[Collection], grid: Grid) -> El {

@@ -5,6 +5,25 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Sort songs by Album Artist.** The songs tables (Library → Songs, playlists as Songs, Local Files, a local
+  artist's or folder's songs) have an **Album Artist** column: click its header to sort by it, again to reverse.
+  Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists
+  sit with their album. For local files it is the album artist tag; for Apple Music library songs it is the artist
+  of the library album they are on (Apple doesn't send it with the song); without one it is the song's artist. The
+  column shows when the window is wide enough (it goes before Year and Genre when narrowing).
+- **Scroll bars on long lists:** songs tables, album and artist lists, playlists, search, Home and Stats have a thin
+  scroll bar at the right edge that shows while you scroll or when the pointer nears the edge (always, if your system
+  is set to show scroll bars always). Drag its thumb to go anywhere at once, even in a list of 20,000 songs, or click
+  above or below it to page.
+
+### Changed
+- **Names sort the way Apple Music sorts them,** in artists, albums and songs (and in `uzu`'s sort menu): a leading
+  "The", "A" or "An" is skipped (The Weeknd under W), leading symbols are skipped ($uicideboy$ under U), names
+  starting with a number come after Z with the other "#" names (21 Savage), accents and case don't count
+  (Édith Piaf under E), and numbers compare by value (Track 2 before Track 10). The A–Z strip on Artists has "#" at
+  the end. Uzumaki's interface is in English, so only English articles are skipped, as in Apple Music in English.
+
 ## [0.4.7] - 2026-11-30
 
 Listening stats with a yearly recap, romaji and translations for lyrics, and sound tools for the files on your computer: ReplayGain, an equalizer, gapless playback, crossfade and speed. You need an Apple Music subscription to stream; local files play without one.

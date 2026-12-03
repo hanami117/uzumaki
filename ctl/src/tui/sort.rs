@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use uzumaki_ctl::sortkey::key as name_key;
 use uzumaki_ctl::{CollectionInfo, SongInfo};
 
 /// What a sort compares.
@@ -256,12 +257,16 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 
 enum Val<'a> {
     Text(&'a str),
+    /// A name, as its `sortkey::key` (Apple Music's order: no leading "The", symbols skipped,
+    /// numbers after letters).
+    Name(String),
     Num(f64),
 }
 
 fn compare(a: &Val, b: &Val) -> Ordering {
     match (a, b) {
         (Val::Text(x), Val::Text(y)) => natural_cmp(x, y),
+        (Val::Name(x), Val::Name(y)) => x.cmp(y),
         (Val::Num(x), Val::Num(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         _ => Ordering::Equal,
     }
@@ -281,12 +286,14 @@ where
         }
         return idx;
     }
-    idx.sort_by(|&a, &b| match (value(&items[a], s.key), value(&items[b], s.key)) {
+    // Each item's value once (name keys allocate), not once per comparison.
+    let values: Vec<Option<Val>> = items.iter().map(|it| value(it, s.key)).collect();
+    idx.sort_by(|&a, &b| match (&values[a], &values[b]) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
         (Some(x), Some(y)) => {
-            let o = compare(&x, &y);
+            let o = compare(x, y);
             if s.desc { o.reverse() } else { o }
         }
     });
@@ -295,9 +302,9 @@ where
 
 fn song_value(s: &SongInfo, key: Key) -> Option<Val<'_>> {
     match key {
-        Key::Title => Some(Val::Text(&s.title)),
-        Key::Artist => Some(Val::Text(&s.artist)),
-        Key::Album => Some(Val::Text(&s.album)),
+        Key::Title => Some(Val::Name(name_key(&s.title))),
+        Key::Artist => Some(Val::Name(name_key(&s.artist))),
+        Key::Album => Some(Val::Name(name_key(&s.album))),
         Key::Duration => (s.duration > 0.0).then_some(Val::Num(s.duration)),
         _ => None,
     }
@@ -305,8 +312,8 @@ fn song_value(s: &SongInfo, key: Key) -> Option<Val<'_>> {
 
 fn collection_value(c: &CollectionInfo, key: Key) -> Option<Val<'_>> {
     match key {
-        Key::Name => Some(Val::Text(&c.title)),
-        Key::Artist => Some(Val::Text(&c.subtitle)),
+        Key::Name => Some(Val::Name(name_key(&c.title))),
+        Key::Artist => Some(Val::Name(name_key(&c.subtitle))),
         Key::Count => c.count.map(|n| Val::Num(f64::from(n))),
         Key::Year => c.year.as_deref().filter(|y| !y.trim().is_empty()).map(Val::Text),
         _ => None,
@@ -445,6 +452,20 @@ mod tests {
         std::fs::write(&path, r#"{"sort":{"songs":{"key":"title","desc":false},"search":null}}"#).unwrap();
         assert_eq!(load(&path).songs, by(Key::Title, false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_sort_as_apple_music_lists_them() {
+        let songs = vec![
+            song("x", "21 Savage", "", 1.0),
+            song("x", "The Weeknd", "", 1.0),
+            song("x", "$uicideboy$", "", 1.0),
+            song("x", "A$AP Rocky", "", 1.0),
+            song("x", "édith piaf", "", 1.0),
+        ];
+        assert_eq!(order_songs(&songs, by(Key::Artist, false)), [3, 4, 2, 1, 0]);
+        let items = vec![coll("The Wall", "", None, None), coll("1989", "", None, None), coll("Abbey Road", "", None, None)];
+        assert_eq!(order_collections(&items, by(Key::Name, false)), [2, 0, 1]);
     }
 
     #[test]

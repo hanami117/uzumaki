@@ -100,6 +100,7 @@ fn navigation_keeps_a_back_stack() {
 
 pub(super) fn song(id: &str) -> Song {
     Song {
+        album_artist: None,
         id: id.into(),
         catalog_id: None,
         title: format!("Song {id}"),
@@ -3609,3 +3610,37 @@ fn ctl_queue_numbers_each_queue() {
     assert_ne!(s.ctl_queue().run, first, "another search played from the window: same name, new queue");
 }
 
+
+#[test]
+fn library_songs_take_their_album_artist_from_the_library_albums() {
+    let mut s = State::offline();
+    let al = |id: &str, title: &str, artist: &str| Collection { title: title.into(), subtitle: artist.into(), ..album(id) };
+    let sg = |id: &str, artist: &str, album: &str| Song { artist: artist.into(), album: album.into(), ..song(id) };
+    let songs = vec![
+        sg("1", "Drake", "Hits Compilation"),
+        sg("2", "Metro Boomin, 21 Savage", "Savage Mode II"),
+        sg("3", "Queen", "Greatest Hits"),
+        sg("4", "ABBA", "Greatest Hits"),
+        sg("5", "Someone Else", "Greatest Hits"),
+        sg("6", "Nobody", "Not In Library Albums"),
+    ];
+    let albums = vec![
+        al("a", "Hits Compilation", "Various Artists"),
+        al("b", "Savage Mode II", "21 Savage"),
+        al("c", "Greatest Hits", "Queen"),
+        al("d", "Greatest Hits", "ABBA"),
+    ];
+    // Songs land first, albums after: the fill runs when the second list is complete.
+    s.apply_msg(Msg::LibrarySongs(Ok(Page { items: songs, next: None, total: None })));
+    let rev = s.library_songs_rev;
+    s.apply_msg(Msg::LibraryAlbums(Ok(Page { items: albums, next: None, total: None })));
+    assert!(s.library_songs_rev > rev, "a fill moves the revision, so sorted orders rebuild");
+    let got: Vec<&str> = s.library_songs.items.iter().map(Song::album_artist).collect();
+    // One album of that name: its artist. Several: the one whose artist is in the song's; none
+    // of them: the song's own artist. No album: the song's own artist.
+    assert_eq!(got, ["Various Artists", "21 Savage", "Queen", "ABBA", "Someone Else", "Nobody"]);
+    // The same artist as the song's is not stored.
+    assert_eq!(s.library_songs.items[2].album_artist, None);
+    // A second fill changes nothing.
+    assert!(!s.fill_album_artists());
+}

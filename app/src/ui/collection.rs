@@ -445,8 +445,8 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
 
 pub fn page(s: &State, id: &str, avail: f32) -> El {
     let key = format!("coll-{id}");
-    let scroller = |inner: El| col().key(key.clone()).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false })
-        .on_scroll_offset(track_scroll(s.app_handle().cloned(), id.to_string())).child(inner);
+    let scroller = |inner: El| super::widgets::scroll_bar(col().key(key.clone()).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false })
+        .on_scroll_offset(track_scroll(s.app_handle().cloned(), id.to_string())).child(inner));
     let c = match s.collections.get(id) {
         Some(Load::Ready(c)) => c,
         Some(Load::Failed(e)) => {

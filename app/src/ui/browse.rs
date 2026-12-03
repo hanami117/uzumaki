@@ -30,7 +30,7 @@ fn shelves(s: &State, src: Source) -> &Load<Vec<Shelf>> {
 }
 
 pub fn scroll_page(key: &str, body: El) -> El {
-    col().key(key.to_string()).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
+    super::widgets::scroll_bar(col().key(key.to_string()).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body))
 }
 
 pub fn body() -> El {

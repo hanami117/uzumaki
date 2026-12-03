@@ -122,7 +122,7 @@ pub fn page(s: &State, avail: f32) -> El {
 }
 
 fn page_frame(body: El) -> El {
-    col().key("stats").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
+    super::widgets::scroll_bar(col().key("stats").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body))
 }
 
 fn empty() -> El {

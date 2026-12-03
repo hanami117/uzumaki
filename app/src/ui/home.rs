@@ -35,5 +35,5 @@ pub fn page(s: &State, grid: Grid) -> El {
         body = body.child(section);
     }
 
-    col().key("home").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
+    super::widgets::scroll_bar(col().key("home").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(body))
 }

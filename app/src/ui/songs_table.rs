@@ -21,6 +21,8 @@ use crate::theme::*;
 pub enum Col {
     Title,
     Artist,
+    /// The album's artist (`Song::album_artist`): sorts compilations and features with their album.
+    AlbumArtist,
     Album,
     Genre,
     Year,
@@ -69,6 +71,13 @@ pub enum Which {
     Group,
 }
 
+/// A list's sort keys, built once per list (not per sort or per frame).
+struct KeysCached {
+    len: usize,
+    id: String,
+    keys: Rc<Vec<Keys>>,
+}
+
 struct Cached {
     col: Option<Col>,
     asc: bool,
@@ -86,6 +95,7 @@ pub struct TableState {
     pub local_sort: Sort,
     pub group_sort: Sort,
     cache: [RefCell<Option<Cached>>; 4],
+    keys: [RefCell<Option<KeysCached>>; 4],
     /// The columns shown at the last layout, for the hysteresis in `Cols::pick`.
     cols: Cell<Cols>,
 }
@@ -93,7 +103,7 @@ pub struct TableState {
 impl Default for TableState {
     fn default() -> Self {
         let v = TableView::default();
-        Self { songs_view: v.songs_view, pl_sort: v.playlist, lib_sort: v.library, local_sort: v.local, group_sort: Sort { col: None, asc: true }, cache: Default::default(), cols: Cell::new(Cols::ALL) }
+        Self { songs_view: v.songs_view, pl_sort: v.playlist, lib_sort: v.library, local_sort: v.local, group_sort: Sort { col: None, asc: true }, cache: Default::default(), keys: Default::default(), cols: Cell::new(Cols::ALL) }
     }
 }
 
@@ -147,9 +157,20 @@ impl TableState {
         if let Some(c) = slot.as_ref().filter(|c| c.col == sort.col && c.asc == sort.asc && c.len == songs.len() && c.id == id) {
             return c.order.clone();
         }
-        let order = Rc::new(sorted_indices(songs, sort));
+        let order = Rc::new(if sort.col.is_none() { sorted_indices(&[], songs.len(), sort) } else { sorted_indices(&self.keys(w, id, songs), songs.len(), sort) });
         *slot = Some(Cached { col: sort.col, asc: sort.asc, len: songs.len(), id: id.to_string(), order: order.clone() });
         order
+    }
+
+    /// The sort keys of list `id`, built when its identity or length changed.
+    fn keys(&self, w: Which, id: &str, songs: &[Song]) -> Rc<Vec<Keys>> {
+        let mut slot = self.keys[w as usize].borrow_mut();
+        if let Some(c) = slot.as_ref().filter(|c| c.len == songs.len() && c.id == id) {
+            return c.keys.clone();
+        }
+        let keys = Rc::new(songs.iter().map(Keys::of).collect::<Vec<_>>());
+        *slot = Some(KeysCached { len: songs.len(), id: id.to_string(), keys: keys.clone() });
+        keys
     }
 }
 
@@ -170,14 +191,33 @@ pub fn fold(s: &str) -> String {
     }).collect()
 }
 
+/// A song's sort keys: names in Apple Music's order (`uzumaki_ctl::sortkey`: no leading "The",
+/// symbols skipped, numbers after letters).
 struct Keys {
     title: String,
     artist: String,
+    album_artist: String,
     album: String,
     genre: String,
     year: Option<u32>,
     dur: f64,
     track: Option<(u32, u32)>,
+}
+
+impl Keys {
+    fn of(s: &Song) -> Self {
+        use uzumaki_ctl::sortkey::key;
+        Keys {
+            title: key(&s.title),
+            artist: key(&s.artist),
+            album_artist: key(s.album_artist()),
+            album: key(&s.album),
+            genre: s.genre.as_deref().map(key).unwrap_or_default(),
+            year: s.year.as_deref().and_then(|y| y.trim().parse().ok()),
+            dur: s.duration,
+            track: s.track_number.map(|t| (s.disc_number.unwrap_or(1), t)),
+        }
+    }
 }
 
 fn dir(o: Ordering, asc: bool) -> Ordering {
@@ -208,6 +248,13 @@ fn compare(col: Option<Col>, asc: bool, a: &Keys, b: &Keys) -> Ordering {
         None => Ordering::Equal,
         Some(Col::Title) => cmp_str(&a.title, &b.title, asc),
         Some(Col::Artist) => cmp_str(&a.artist, &b.artist, asc),
+        // By album artist: then each album whole, in track order, as Apple Music lists them.
+        Some(Col::AlbumArtist) => {
+            return cmp_str(&a.album_artist, &b.album_artist, asc)
+                .then_with(|| cmp_str(&a.album, &b.album, true))
+                .then_with(|| cmp_opt(a.track, b.track, true))
+                .then_with(|| cmp_str(&a.artist, &b.artist, true));
+        }
         Some(Col::Album) => cmp_str(&a.album, &b.album, asc),
         Some(Col::Genre) => cmp_str(&a.genre, &b.genre, asc),
         Some(Col::Year) => cmp_opt(a.year, b.year, asc),
@@ -219,23 +266,15 @@ fn compare(col: Option<Col>, asc: bool, a: &Keys, b: &Keys) -> Ordering {
         .then_with(|| cmp_opt(a.track, b.track, true))
 }
 
-fn sorted_indices(songs: &[Song], sort: Sort) -> Vec<usize> {
-    let mut idx: Vec<usize> = (0..songs.len()).collect();
-    if sort.col.is_none() {
+/// Indices of a list `len` long in `sort`'s order; `keys` are its songs' (unused for date added).
+fn sorted_indices(keys: &[Keys], len: usize, sort: Sort) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..len).collect();
+    if sort.col.is_none() || keys.len() != len {
         if !sort.asc {
             idx.reverse(); // newest first
         }
         return idx;
     }
-    let keys: Vec<Keys> = songs.iter().map(|s| Keys {
-        title: fold(&s.title),
-        artist: fold(&s.artist),
-        album: fold(&s.album),
-        genre: s.genre.as_deref().map(fold).unwrap_or_default(),
-        year: s.year.as_deref().and_then(|y| y.trim().parse().ok()),
-        dur: s.duration,
-        track: s.track_number.map(|t| (s.disc_number.unwrap_or(1), t)),
-    }).collect();
     // sort_by is stable, so full ties keep the list's own order.
     idx.sort_by(|&a, &b| compare(sort.col, sort.asc, &keys[a], &keys[b]));
     idx
@@ -249,6 +288,7 @@ pub struct Cols {
     pub artist: bool,
     pub num: bool,
     pub album: bool,
+    pub album_artist: bool,
     pub year: bool,
     pub genre: bool,
 }
@@ -268,25 +308,26 @@ const HYSTERESIS: f32 = 16.0;
 const COL_MOTION: Spring = Spring::new(0.2, 0.0);
 
 /// Width needed for each optional column to show, in order of importance (last to go first):
-/// Artist, number, Album, Year, Genre. Each is the sum of everything ranking above it: Title at
+/// Artist, number, Album, Album Artist, Year, Genre. Each is the sum of everything ranking above it: Title at
 /// its minimum, the star and Time, and every column's own width plus the gap before it.
-const NEEDS: [f32; 5] = {
+const NEEDS: [f32; 6] = {
     let base = TITLE_MIN + GAP + END_W; // 328
     let artist = base + GAP + FLEX_MIN; // 460
     let num = artist + GAP + NUM_W; // 532
     let album = num + GAP + FLEX_MIN; // 664
-    let year = album + GAP + YEAR_W; // 732
-    let genre = year + GAP + GENRE_W; // 894
-    [artist, num, album, year, genre]
+    let album_artist = album + GAP + FLEX_MIN; // 796
+    let year = album_artist + GAP + YEAR_W; // 864
+    let genre = year + GAP + GENRE_W; // 1026
+    [artist, num, album, album_artist, year, genre]
 };
 
 impl Cols {
     #[cfg(test)]
-    const NONE: Cols = Cols { artist: false, num: false, album: false, year: false, genre: false };
-    pub const ALL: Cols = Cols { artist: true, num: true, album: true, year: true, genre: true };
+    const NONE: Cols = Cols { artist: false, num: false, album: false, album_artist: false, year: false, genre: false };
+    pub const ALL: Cols = Cols { artist: true, num: true, album: true, album_artist: true, year: true, genre: true };
 
-    fn flags(self) -> [bool; 5] {
-        [self.artist, self.num, self.album, self.year, self.genre]
+    fn flags(self) -> [bool; 6] {
+        [self.artist, self.num, self.album, self.album_artist, self.year, self.genre]
     }
 
     /// The visible columns for `avail` points, given the previous set (for hysteresis: a column
@@ -294,15 +335,15 @@ impl Cols {
     /// shows when all those ranking above it do.
     pub fn pick(avail: f32, prev: Cols) -> Cols {
         let was = prev.flags();
-        let mut f = [false; 5];
-        for i in 0..5 {
+        let mut f = [false; 6];
+        for i in 0..6 {
             let need = if was[i] { NEEDS[i] - HYSTERESIS } else { NEEDS[i] };
             if avail < need {
                 break;
             }
             f[i] = true;
         }
-        Cols { artist: f[0], num: f[1], album: f[2], year: f[3], genre: f[4] }
+        Cols { artist: f[0], num: f[1], album: f[2], album_artist: f[3], year: f[4], genre: f[5] }
     }
 }
 
@@ -315,7 +356,7 @@ fn cell(col: Col, shown: bool, inner: El) -> El {
     let fixed = |outer: El, w: f32, inner: El| outer.w(if shown { w + GAP } else { 0.0 }).min_w(0.0).child(inner.w(w).min_w(w).ml(GAP));
     match col {
         Col::Title => outer.grow(1.3).min_w(TITLE_MIN).child(inner.w_full()),
-        Col::Artist | Col::Album => {
+        Col::Artist | Col::AlbumArtist | Col::Album => {
             let o = outer.min_w(0.0);
             let o = if shown { o.grow(1.0) } else { o.grow(0.0).w(0.0) };
             o.child(row().w_full().pl(GAP).center_y().child(inner.w_full()))
@@ -338,15 +379,17 @@ fn is_shown(cols: Cols, col: Col) -> bool {
         Col::Title | Col::Time => true,
         Col::Artist => cols.artist,
         Col::Album => cols.album,
+        Col::AlbumArtist => cols.album_artist,
         Col::Genre => cols.genre,
         Col::Year => cols.year,
     }
 }
 
-/// All six columns in display order, with their header labels (the number column is separate).
-const COLUMNS: [(Col, &str); 6] = [
+/// All seven columns in display order, with their header labels (the number column is separate).
+const COLUMNS: [(Col, &str); 7] = [
     (Col::Title, "Title"),
     (Col::Artist, "Artist"),
+    (Col::AlbumArtist, "Album Artist"),
     (Col::Album, "Album"),
     (Col::Genre, "Genre"),
     (Col::Year, "Year"),
@@ -355,7 +398,7 @@ const COLUMNS: [(Col, &str); 6] = [
 
 fn head_cell(w: Which, sort: Sort, col: Option<Col>, label: &'static str, base: El, shown: bool) -> El {
     let active = sort.col == col;
-    let mut cell = base.key(format!("h-{}", label.to_lowercase())).role("button").label(label).focusable(shown).h(32.0)
+    let mut cell = base.key(format!("h-{}", label.to_lowercase().replace(' ', "-"))).role("button").label(label).focusable(shown).h(32.0)
         .gap(5.0).cursor(Cursor::Pointer).hover(crate::theme::ov(0.05)).radius(6.0)
         .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
             s.ui.table.click(w, col);
@@ -425,6 +468,7 @@ pub fn song_row_with(s: &State, song: &Song, n: usize, cols: Cols, key: String, 
                             PAL.text,
                         )))),
             Col::Artist => artist_link::link(format!("{row_key}-artist"), dim(&song.artist), artists, PAL.text),
+            Col::AlbumArtist => dim(song.album_artist()),
             Col::Album => dim(&song.album),
             Col::Genre => dim(song.genre.as_deref().unwrap_or("")),
             Col::Year => dim(song.year.as_deref().unwrap_or("")),
@@ -475,20 +519,81 @@ mod tests {
         c
     }
 
+    fn song(id: &str, title: &str, artist: &str, album_artist: Option<&str>, album: &str, track: u32) -> Song {
+        Song {
+            album_artist: album_artist.map(String::from),
+            id: id.into(),
+            catalog_id: None,
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            album_is_fallback: false,
+            guessed: Default::default(),
+            duration: 200.0,
+            track_number: Some(track),
+            disc_number: Some(1),
+            explicit: false,
+            artwork: None,
+            playable: true,
+            genre: None,
+            year: None,
+            album_id: None,
+            artists: Vec::new(),
+        }
+    }
+
+    fn titles(t: &TableState, w: Which, songs: &[Song]) -> Vec<String> {
+        t.order(w, "list", songs).iter().map(|&i| songs[i].title.clone()).collect()
+    }
+
+    #[test]
+    fn album_artist_sort_keeps_each_album_whole_in_track_order() {
+        let songs = vec![
+            song("1", "Ballad", "Drake", Some("Various Artists"), "Hits", 2),
+            song("2", "Mask Off", "Future", None, "Future", 1),
+            song("3", "Opener", "Adele", Some("Various Artists"), "Hits", 1),
+            song("4", "Runnin", "21 Savage, Metro Boomin", Some("21 Savage"), "Savage Mode II", 1),
+            song("5", "Blinding Lights", "The Weeknd", None, "After Hours", 1),
+        ];
+        let mut t = TableState { lib_sort: Sort { col: Some(Col::AlbumArtist), asc: true }, ..Default::default() };
+        // Future, Various Artists (Hits by track), The Weeknd (under W), 21 Savage ("#", last).
+        assert_eq!(titles(&t, Which::Library, &songs), ["Mask Off", "Opener", "Ballad", "Blinding Lights", "Runnin"]);
+        // By artist the compilation splits up: Adele, Drake, Future, Weeknd, then 21 Savage.
+        t.lib_sort = Sort { col: Some(Col::Artist), asc: true };
+        assert_eq!(titles(&t, Which::Library, &songs), ["Opener", "Ballad", "Mask Off", "Blinding Lights", "Runnin"]);
+        // Descending flips the album artists but keeps albums in track order.
+        t.lib_sort = Sort { col: Some(Col::AlbumArtist), asc: false };
+        assert_eq!(titles(&t, Which::Library, &songs), ["Runnin", "Blinding Lights", "Opener", "Ballad", "Mask Off"]);
+    }
+
+    #[test]
+    fn titles_sort_in_apple_music_order() {
+        let names = ["21 Questions", "The Less I Know", "$ave Dat Money", "a lot", "Édith", "zebra", "Track 10", "Track 2"];
+        let songs: Vec<Song> = names.iter().enumerate().map(|(i, n)| song(&i.to_string(), n, "X", None, "Y", 1)).collect();
+        let t = TableState::default(); // the library sorts by title
+        assert_eq!(
+            titles(&t, Which::Library, &songs),
+            // "$ave" under A, "a lot" under L (a leading article), numbers by value, digits last.
+            ["$ave Dat Money", "Édith", "The Less I Know", "a lot", "Track 2", "Track 10", "zebra", "21 Questions"]
+                .map(String::from)
+        );
+    }
+
     #[test]
     fn priority_order_when_narrowing() {
         let none = Cols::NONE;
         assert_eq!(Cols::pick(1400.0, Cols::ALL), Cols::ALL);
         assert_eq!(Cols::pick(300.0, Cols::ALL), none);
-        // Narrowing drops Genre, Year, Album, number, Artist, in that order.
+        // Narrowing drops Genre, Year, Album Artist, Album, number, Artist, in that order.
         let mut c = Cols::ALL;
         let mut order = vec![];
-        let mut w = 1000.0;
+        let mut w = 1200.0;
         while w >= 280.0 {
             let next = Cols::pick(w, c);
             for (name, was, now) in [
                 ("genre", c.genre, next.genre),
                 ("year", c.year, next.year),
+                ("album_artist", c.album_artist, next.album_artist),
                 ("album", c.album, next.album),
                 ("num", c.num, next.num),
                 ("artist", c.artist, next.artist),
@@ -500,7 +605,7 @@ mod tests {
             c = next;
             w -= 1.0;
         }
-        assert_eq!(order, ["genre", "year", "album", "num", "artist"]);
+        assert_eq!(order, ["genre", "year", "album_artist", "album", "num", "artist"]);
     }
 
     #[test]
@@ -510,7 +615,7 @@ mod tests {
             assert_eq!(n(prev), i, "just under {need}");
             assert_eq!(n(Cols::pick(*need, prev)), i + 1, "at {need}");
         }
-        assert_eq!(NEEDS, [460.0, 532.0, 664.0, 732.0, 894.0]);
+        assert_eq!(NEEDS, [460.0, 532.0, 664.0, 796.0, 864.0, 1026.0]);
         // Everything ranking above fits: a wide window shows all, never a lower rank alone.
         for w in 280..1400 {
             let f = Cols::pick(w as f32, Cols::ALL).flags();
@@ -521,13 +626,13 @@ mod tests {
     #[test]
     fn hysteresis_stops_flicker() {
         // Widening to just under the threshold keeps it hidden; narrowing from above keeps it shown.
-        let need = NEEDS[4]; // genre
+        let need = NEEDS[5]; // genre
         assert!(walk(800.0, need + 1.0).genre);
         assert!(!walk(800.0, need - 1.0).genre);
-        assert!(walk(1000.0, need - HYSTERESIS + 1.0).genre);
-        assert!(!walk(1000.0, need - HYSTERESIS - 1.0).genre);
+        assert!(walk(1200.0, need - HYSTERESIS + 1.0).genre);
+        assert!(!walk(1200.0, need - HYSTERESIS - 1.0).genre);
         // Wobbling inside the band changes nothing.
-        let mut c = walk(1000.0, need);
+        let mut c = walk(1200.0, need);
         let before = c;
         for w in [need - 5.0, need + 3.0, need - 12.0, need - 1.0] {
             c = Cols::pick(w, c);

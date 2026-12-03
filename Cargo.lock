@@ -3681,6 +3681,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=f3d04f3f2069d177d04c963b0ba9f6b2065e46eb#f3d04f3f2069d177d04c963b0ba9f6b2065e46eb"
+dependencies = [
+ "rune",
+ "rune-motion",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=f3d04f3f2069d177d04c963b0ba9f6b2065e46eb#f3d04f3f2069d177d04c963b0ba9f6b2065e46eb"
@@ -4801,6 +4811,7 @@ dependencies = [
  "rodio",
  "roxmltree",
  "rune",
+ "rune-kit",
  "serde",
  "serde_json",
  "ureq",

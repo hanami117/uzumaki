@@ -312,3 +312,68 @@ pub fn app_icon_preview(which: crate::settings::AppIcon, size: f32) -> El {
     };
     app_icon_image(fixed, size)
 }
+
+/// A page's vertical scroll viewport (`.scroll(..)`, keyed, sized) with a scroll bar over its
+/// right edge (rune-kit's): a thin thumb sized to the content that shows while the list scrolls
+/// or the pointer nears the edge (macOS overlay style; always shown under the system's "Show
+/// scroll bars: Always"), widens under the pointer, and drags to any point at once. Dragging
+/// moves the viewport with `scroll_to_instant`, so a virtual list (`virtual_rows`) only mounts
+/// the rows it lands on, however long it is; scrolling runs on live values (no view rebuild).
+/// The viewport keeps its key, so `tx.scroll_*` calls by key still reach it.
+#[track_caller]
+pub fn scroll_bar(viewport: El) -> El {
+    use rune_kit::{ScrollBar, ScrollBarStyle};
+    let style = ScrollBarStyle::neutral(!is_light()).thumb(ov(0.30)).thumb_hover(ov(0.50)).width(6.0).hover_width(10.0);
+    viewport.scroll_bar_styled(style)
+}
+
+#[cfg(test)]
+mod scroll_bar_tests {
+    use rune::Runtime;
+
+    use crate::state::State;
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    /// The sorted rows (position, row key) of the songs page now on screen.
+    fn rows_on_screen(rt: &mut Runtime<State>) -> Vec<usize> {
+        let mut keys = Vec::new();
+        rt.update(|s, _| {
+            let order = super::super::lists::order(s);
+            keys = order.iter().enumerate().map(|(i, &k)| (i, format!("song-{i}-{}", s.library_songs.items[k].id))).collect();
+        });
+        keys.into_iter().filter(|(_, k)| rt.presented(k).is_some()).map(|(i, _)| i).collect()
+    }
+
+    #[test]
+    fn dragging_the_thumb_jumps_through_ten_thousand_songs() {
+        let mut s = State::offline();
+        (crate::scenes::SCENES.iter().find(|(n, _)| *n == "library-songs-10k").unwrap().1)(&mut s);
+        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.set_system_scroll_bars(rune::ScrollBars::Always);
+        rt.frame(0.0);
+        settle(&mut rt);
+        let top = rows_on_screen(&mut rt);
+        assert!(top.contains(&0), "starts at the top: {top:?}");
+        let (thumb, _) = rt.presented("thumb").expect("a thumb on the songs list");
+        let (track, _) = rt.presented("scroll-bar").expect("its track");
+        assert!(thumb[3] >= 20.0 && thumb[3] < 60.0, "a short thumb for a long list: {thumb:?}");
+        // Grab the thumb and pull it to the middle of the track in a few moves.
+        let (x, y0) = (thumb[0] + thumb[2] / 2.0, thumb[1] + thumb[3] / 2.0);
+        let y1 = track[1] + track[3] / 2.0;
+        rt.pointer_move(x, y0);
+        rt.pointer_down(x, y0);
+        for k in 1..=4 {
+            rt.pointer_move(x, y0 + (y1 - y0) * k as f32 / 4.0);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_up(x, y1);
+        settle(&mut rt);
+        let mid = rows_on_screen(&mut rt);
+        assert!(!mid.is_empty() && mid.iter().all(|&i| (4000..6000).contains(&i)), "the middle of the list: {mid:?}");
+    }
+}

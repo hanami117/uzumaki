@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod listening;
 pub mod paths;
+pub mod sortkey;
 #[cfg(windows)]
 mod pipe;
 

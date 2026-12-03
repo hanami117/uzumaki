@@ -497,6 +497,7 @@ mod tests {
 
         // The app tells it the state (what `sync_tray_modes` and the song hooks do).
         let song = Song {
+            album_artist: None,
             id: "i.1".into(),
             catalog_id: None,
             title: "Snake_Song".into(),

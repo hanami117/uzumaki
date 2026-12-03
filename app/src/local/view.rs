@@ -15,6 +15,7 @@ use super::LocalTrack;
 use super::scan::hash16;
 use crate::models::{Artist, Collection, CollectionKind, Song};
 use crate::ui::fold;
+use uzumaki_ctl::sortkey::key as sort_key;
 
 /// Id prefix of a local album (`Route::Collection`), then a hash of its grouping key.
 pub const ALBUM_PREFIX: &str = "local-album:";
@@ -231,9 +232,9 @@ pub fn derive(songs: &mut [Song], album_artists: &[String], roots: &[PathBuf]) -
         c.track_count = Some(list.len() as u32);
     }
 
-    // Albums by title, then album artist.
+    // Albums by title, then album artist, in Apple Music's order (`sortkey`).
     let mut order: Vec<usize> = (0..albums.len()).collect();
-    order.sort_by_cached_key(|&k| (fold(&albums[k].title), fold(&albums[k].subtitle), albums[k].id.clone()));
+    order.sort_by_cached_key(|&k| (sort_key(&albums[k].title), sort_key(&albums[k].subtitle), albums[k].id.clone()));
     let mut rank = vec![0u32; albums.len()];
     for (pos, &k) in order.iter().enumerate() {
         rank[k] = pos as u32;
@@ -276,7 +277,7 @@ pub fn derive(songs: &mut [Song], album_artists: &[String], roots: &[PathBuf]) -
         }
     }
     let mut artist_order: Vec<usize> = (0..names.len()).collect();
-    artist_order.sort_by_cached_key(|&k| (fold(&names[k]), k));
+    artist_order.sort_by_cached_key(|&k| (sort_key(&names[k]), k));
     let mut artists = Vec::with_capacity(names.len());
     let mut artist_albums = Vec::with_capacity(names.len());
     let mut artist_songs = Vec::with_capacity(names.len());
@@ -284,7 +285,7 @@ pub fn derive(songs: &mut [Song], album_artists: &[String], roots: &[PathBuf]) -
         let mut own = std::mem::take(&mut a_albums[k]);
         own.sort_by_cached_key(|&a| {
             let c = &albums[a as usize];
-            (c.year.is_none(), c.year.clone(), fold(&c.title))
+            (c.year.is_none(), c.year.clone(), sort_key(&c.title))
         });
         // Their own albums first (in `own`'s order), then the albums they appear on.
         let place: HashMap<u32, usize> = own.iter().enumerate().map(|(p, &a)| (a, p)).collect();

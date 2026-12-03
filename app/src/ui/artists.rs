@@ -7,7 +7,6 @@ use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 
 use super::browse::not_ready;
 use super::cards::artist_row;
-use super::songs_table::fold;
 use super::widgets::{heading, muted, status};
 use super::PAGE_PX;
 use crate::state::{Load, Route, State};
@@ -15,9 +14,10 @@ use crate::theme::*;
 
 /// Row slot height (the row is 52 plus 2 of padding either side), exact so letters can jump.
 const ROW_H: f32 = 56.0;
-const LETTERS: &str = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/// Apple's order: "#" (digits, other scripts) last.
+use uzumaki_ctl::sortkey::{LETTERS, bucket};
 
-/// Artists sorted by folded name, and where each letter starts.
+/// Artists in Apple Music's order (`uzumaki_ctl::sortkey`), and where each letter starts.
 pub struct Index {
     order: Vec<usize>,
     /// Row of the first artist of each of `LETTERS` (or of the next letter present).
@@ -29,13 +29,6 @@ type Key = (usize, String, String);
 /// Cached index, rebuilt only when the list changes.
 #[derive(Default)]
 pub struct Cache(RefCell<Option<(Key, Rc<Index>)>>);
-
-fn bucket(name: &str) -> char {
-    match fold(name).chars().find(|c| c.is_alphanumeric()) {
-        Some(c) if c.is_ascii_lowercase() => c.to_ascii_uppercase(),
-        _ => '#',
-    }
-}
 
 /// The artists listed: the library's, or the music folders' on local only mode's Artists.
 fn items(s: &State) -> &[crate::models::Artist] {
@@ -52,7 +45,7 @@ fn index(s: &State) -> Rc<Index> {
         }
     }
     let key: Key = (items.len(), first.to_string(), last.to_string());
-    let mut keyed: Vec<(String, usize)> = items.iter().enumerate().map(|(i, a)| (fold(&a.name), i)).collect();
+    let mut keyed: Vec<(String, usize)> = items.iter().enumerate().map(|(i, a)| (uzumaki_ctl::sortkey::key(&a.name), i)).collect();
     keyed.sort();
     let order: Vec<usize> = keyed.into_iter().map(|(_, i)| i).collect();
     let mut starts = vec![order.len(); LETTERS.len()];
@@ -126,7 +119,7 @@ pub fn page(s: &State, win_h: f32) -> El {
             },
         )
         .virtual_rows_version((n, items(s).first().map(|a| a.id.clone()), local, s.local_lib.generation));
-    let list = col().key("artists-scroll").grow(1.0).min_h(0.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let list = super::widgets::scroll_bar(col().key("artists-scroll").grow(1.0).min_h(0.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows));
     let mut body = row().grow(1.0).min_h(0.0).w_full().child(list);
     // The strip needs ~410pt; skip it in short windows.
     if win_h >= 640.0 {

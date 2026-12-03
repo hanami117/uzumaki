@@ -80,6 +80,8 @@ impl LocalTrack {
     /// (template without `{w}`, so every size is the same file), `playable: true`.
     pub fn to_song(&self) -> Song {
         Song {
+            // Only a tagged album artist (or a compilation's "Various Artists") says more than the artist.
+            album_artist: (self.album_artist_tagged && self.album_artist != self.artist).then(|| self.album_artist.clone()),
             id: Song::local_id(&self.path),
             catalog_id: None,
             title: self.title.clone(),

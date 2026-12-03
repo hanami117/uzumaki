@@ -367,6 +367,7 @@ mod tests {
 
     fn song(id: &str, duration: f64) -> Song {
         Song {
+            album_artist: None,
             id: id.into(),
             catalog_id: None,
             title: "Title".into(),

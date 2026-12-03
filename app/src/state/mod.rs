@@ -657,6 +657,9 @@ pub struct State {
     favs: favourites::Favourites,
     /// Local songs inserted into Apple playlists and the Uzumaki playlists (`mixed.rs`).
     pub mixed: mixed::Mixed,
+    /// Moves when the library songs are replaced (a load, a refresh, the disk cache) or
+    /// `fill_album_artists` changed one: sorted orders and sort keys built before are stale.
+    pub library_songs_rev: u64,
     /// Stars on local files, kept on this computer (`local::favourites`).
     pub local_favs: crate::local::favourites::LocalFavs,
     /// Local files given to the New Playlist dialog: they join the new Apple playlist's overlay.
@@ -771,6 +774,7 @@ impl State {
             favs: Default::default(),
             new_playlist_picture: None,
             mixed: mixed::Mixed::new(persist),
+            library_songs_rev: 0,
             local_favs: crate::local::favourites::LocalFavs::new(persist),
             new_playlist_locals: Vec::new(),
             motion: motion::MotionState::default(),
@@ -889,7 +893,12 @@ impl State {
                 let ok = result.is_ok();
                 match append_page(&mut self.library_albums, result) {
                     Some(next) => self.request(api::next(&next, 100), |v| Page::parse(v, Collection::parse), Msg::LibraryAlbums),
-                    None if ok => self.save(cache::ALBUMS, self.library_albums.items.clone()),
+                    None if ok => {
+                        self.save(cache::ALBUMS, self.library_albums.items.clone());
+                        if self.fill_album_artists() {
+                            self.save(cache::SONGS, self.library_songs.items.clone());
+                        }
+                    }
                     None => {}
                 }
             }
@@ -909,7 +918,11 @@ impl State {
                 let ok = result.is_ok();
                 match append_page(&mut self.library_songs, result) {
                     Some(next) => self.request(api::next(&next, 100), |v| Page::parse(v, Song::parse), Msg::LibrarySongs),
-                    None if ok => self.save(cache::SONGS, self.library_songs.items.clone()),
+                    None if ok => {
+                        self.library_songs_rev += 1;
+                        self.fill_album_artists();
+                        self.save(cache::SONGS, self.library_songs.items.clone());
+                    }
                     None => {}
                 }
             }

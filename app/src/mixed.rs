@@ -115,6 +115,9 @@ pub struct OverlayEntry {
 /// One song of an Uzumaki playlist.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+// A playlist holds tens to hundreds of these, read once from disk: the size gap doesn't matter,
+// and a Box would only add a pointer chase.
+#[allow(clippy::large_enum_variant)]
 pub enum UzuEntry {
     /// An Apple Music song (catalog or library), as it was when added, so the list shows (and
     /// plays) without asking Apple.
@@ -336,6 +339,7 @@ pub fn resolve(r: &LocalRef, songs: &[Song], index: &LocalIndex, loaded: bool) -
 fn stand_in(r: &LocalRef, playable: bool) -> Song {
     let file = r.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Song {
+        album_artist: None,
         id: Song::local_id(&r.path),
         catalog_id: None,
         title: if r.title.trim().is_empty() { file } else { r.title.clone() },
@@ -505,6 +509,7 @@ mod tests {
 
     fn apple(id: &str) -> Song {
         Song {
+            album_artist: None,
             id: id.into(),
             catalog_id: Some(format!("c{id}")),
             title: id.into(),

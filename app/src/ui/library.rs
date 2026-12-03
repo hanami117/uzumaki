@@ -9,7 +9,7 @@ use super::widgets::{Grid, heading, status};
 use crate::state::{LibraryTab, Load, State};
 
 fn scroller(key: String, rows: El) -> El {
-    col().key(key).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)
+    super::widgets::scroll_bar(col().key(key).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
 }
 
 /// What to show instead of the list, if anything.
@@ -71,7 +71,7 @@ fn songs(s: &State, avail: f32) -> El {
                     }
                 },
             )
-            .virtual_rows_version((count, sort, cols, first, query, s.ui.sel.rev, cur_id, s.favourites_rev())),
+            .virtual_rows_version((count, sort, cols, first, query, s.ui.sel.rev, cur_id, s.favourites_rev(), s.library_songs_rev)),
     );
     col().w_full().grow(1.0).min_h(0.0).child(table::head(Which::Library, sort, cols)).child(rows)
 }

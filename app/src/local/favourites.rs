@@ -225,6 +225,7 @@ mod tests {
 
     fn song(path: &str, title: &str) -> Song {
         Song {
+            album_artist: None,
             id: format!("file://{path}"),
             catalog_id: None,
             title: title.into(),

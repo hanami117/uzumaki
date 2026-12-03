@@ -845,6 +845,7 @@ mod tests {
 
     fn song(title: &str, duration: f64) -> Song {
         Song {
+            album_artist: None,
             id: "file:///x".into(),
             catalog_id: None,
             title: title.into(),

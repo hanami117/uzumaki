@@ -99,7 +99,7 @@ fn songs(s: &State, avail: f32) -> El {
             )
             .virtual_rows_version((count, sort, cols, first, query, s.ui.sel.rev, cur_id, s.local_lib.songs.len())),
     );
-    col().w_full().grow(1.0).min_h(0.0).child(table::head(Which::Local, sort, cols)).child(rows)
+    col().w_full().grow(1.0).min_h(0.0).child(table::head(Which::Local, sort, cols)).child(super::widgets::scroll_bar(rows))
 }
 
 /// What the local pages show instead of their content while there is none: no music folder

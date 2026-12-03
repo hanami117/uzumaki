@@ -431,6 +431,7 @@ mod tests {
             return;
         };
         let song = Song {
+            album_artist: None,
             id: "i.ab-1".into(),
             catalog_id: None,
             title: "Title".into(),

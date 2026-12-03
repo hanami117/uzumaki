@@ -187,6 +187,7 @@ mod tests {
 
     fn test_song() -> crate::models::Song {
         crate::models::Song {
+            album_artist: None,
             id: "a".into(),
             catalog_id: None,
             title: "A".into(),

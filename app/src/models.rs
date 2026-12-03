@@ -82,9 +82,19 @@ pub struct Song {
     /// otherwise (the name then stays plain text).
     #[serde(default)]
     pub artists: Vec<Artist>,
+    /// The album's artist when it differs from what `artist` says or is known apart from it: a
+    /// local file's album artist tag, or for an Apple library song the artist of the library
+    /// album it is on. None: the album artist is the song's artist (see `album_artist()`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_artist: Option<String>,
 }
 
 impl Song {
+    /// The artist the song's album is by, the song's own artist when nothing else is known.
+    pub fn album_artist(&self) -> &str {
+        self.album_artist.as_deref().filter(|a| !a.trim().is_empty()).unwrap_or(&self.artist)
+    }
+
     /// The name a cover tile takes its initials from: the album, unless that is a stand-in or
     /// empty, then the song's title.
     pub fn tile_name(&self) -> &str {
@@ -111,12 +121,15 @@ impl Song {
             year: a["releaseDate"].as_str().map(|d| d.chars().take(4).collect::<String>()).filter(|y| !y.is_empty()),
             album_id: a["url"].as_str().and_then(album_id_from_url),
             artists: Artist::list(v),
+            // Library songs don't say; `fill_album_artists` takes it from the library albums.
+            album_artist: a["albumArtistName"].as_str().filter(|n| !n.trim().is_empty()).map(String::from),
         })
     }
 
     /// The simplified item the bridge sends in `nowPlaying` events.
     pub fn from_bridge_item(v: &Value) -> Option<Self> {
         Some(Self {
+            album_artist: None,
             id: v["id"].as_str()?.to_string(),
             catalog_id: v["catalogId"].as_str().map(String::from),
             title: str_of(&v["title"]),

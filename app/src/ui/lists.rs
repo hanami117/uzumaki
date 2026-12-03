@@ -20,8 +20,9 @@ pub struct Filter {
     pub edit: TextEdit,
 }
 
-/// (list, filter, length, first song, sort, mixed playlists' revision: a local row moved).
-type OrderKey = (String, String, usize, String, Option<Sort>, u64);
+/// (list, filter, length, first song, sort, mixed playlists' revision: a local row moved, the
+/// songs' revision: album artists filled in, or the music folders rescanned).
+type OrderKey = (String, String, usize, String, Option<Sort>, u64, u64);
 
 /// Last computed display order (one list is on screen at a time).
 #[derive(Default)]
@@ -199,14 +200,19 @@ pub fn order(s: &State) -> Rc<Vec<usize>> {
     let q = query(s);
     let which = sorted_by(s);
     let first = list.first().map(|x| x.id.clone()).unwrap_or_default();
-    let key: OrderKey = (list_id(s).unwrap_or_default(), q.clone(), list.len(), first.clone(), which.map(|w| s.ui.table.sort(w)), s.mixed.rev);
+    let rev = match which {
+        Some(Which::Library) => s.library_songs_rev,
+        Some(Which::Local | Which::Group) => s.local_lib.generation,
+        _ => 0,
+    };
+    let key: OrderKey = (list_id(s).unwrap_or_default(), q.clone(), list.len(), first.clone(), which.map(|w| s.ui.table.sort(w)), s.mixed.rev, rev);
     if let Some((k, o)) = s.ui.order.0.borrow().as_ref() {
         if *k == key {
             return o.clone();
         }
     }
     let base: Vec<usize> = match which {
-        Some(w) => (*s.ui.table.order(w, &if w == Which::Playlist { format!("{}@{}", key.0, key.5) } else { first.clone() }, &list)).clone(),
+        Some(w) => (*s.ui.table.order(w, &if w == Which::Playlist { format!("{}@{}", key.0, key.5) } else { format!("{first}@{rev}") }, &list)).clone(),
         None => (0..list.len()).collect(),
     };
     let out: Vec<usize> = if q.is_empty() {

@@ -143,7 +143,7 @@ pub fn artist_page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
     if let Some(bar) = filter::bar(s, m, n_songs) {
         page = page.child(el().h(12.0)).child(bar);
     }
-    page.child(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
+    page.child(super::widgets::scroll_bar(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
 }
 
 // ---------------------------------------------------------------- Folders
@@ -182,7 +182,7 @@ fn roots_page(s: &State) -> El {
         let total = v.folder(root).map_or(0, |f| f.total);
         list = list.child(folder_row(format!("root-{i}"), root, root.display().to_string(), total));
     }
-    page.child(col().key("folders-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
+    page.child(super::widgets::scroll_bar(col().key("folders-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list)))
 }
 
 /// "Music › Rock › 1970s": where the folder sits, from its music folder. Each part opens.
@@ -292,7 +292,7 @@ fn folder(s: &State, path: &Path, avail: f32) -> El {
     if let Some(bar) = filter::bar(s, m, n_files) {
         page = page.child(el().h(12.0)).child(bar);
     }
-    page.child(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
+    page.child(super::widgets::scroll_bar(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
 }
 
 /// Play or Shuffle on a folder's page: everything in it and below it.

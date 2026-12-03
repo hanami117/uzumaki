@@ -604,6 +604,7 @@ mod tests {
 
     fn song(id: &str, album: Option<&str>) -> Song {
         Song {
+            album_artist: None,
             id: id.into(),
             catalog_id: None,
             title: format!("Song {id}"),

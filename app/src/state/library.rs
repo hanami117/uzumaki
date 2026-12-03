@@ -8,6 +8,45 @@ use crate::models::{CollectionKind, Page, api};
 use super::*;
 
 impl State {
+    /// Library songs don't say who their album is by; the library albums do (a library album's
+    /// `artistName` is its album artist). Each song without one takes the artist of the library
+    /// album of the same name; when several share that name, the one whose artist is in the
+    /// song's artist ("Drake" for "Drake & Future"), else none (the song's artist stands in).
+    /// Runs once per loaded list (both lists done, or the disk cache), not per frame. True when
+    /// a song changed.
+    pub fn fill_album_artists(&mut self) -> bool {
+        use crate::ui::fold;
+        use std::collections::HashMap;
+        if self.library_albums.items.is_empty() || self.library_songs.items.is_empty() {
+            return false;
+        }
+        let mut by_title: HashMap<String, Vec<(&str, String)>> = HashMap::new();
+        for c in &self.library_albums.items {
+            if c.kind == CollectionKind::Album && !c.subtitle.trim().is_empty() {
+                by_title.entry(fold(&c.title)).or_default().push((c.subtitle.as_str(), fold(&c.subtitle)));
+            }
+        }
+        let mut changed = false;
+        for song in self.library_songs.items.iter_mut().filter(|x| x.album_artist.is_none() && !x.album.is_empty()) {
+            let Some(albums) = by_title.get(&fold(&song.album)) else { continue };
+            let pick = match albums.as_slice() {
+                [(one, _)] => Some(*one),
+                many => {
+                    let artist = fold(&song.artist);
+                    many.iter().find(|(_, f)| artist.contains(f.as_str())).map(|(a, _)| *a)
+                }
+            };
+            if let Some(a) = pick.filter(|a| *a != song.artist) {
+                song.album_artist = Some(a.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            self.library_songs_rev += 1;
+        }
+        changed
+    }
+
     /// Forgets every list and page of the account in memory (signing in or out), and starts a
     /// new `Session::account`: replies to what was asked before are dropped when they land.
     pub(super) fn clear_personal(&mut self) {
@@ -236,6 +275,8 @@ impl State {
         self.library_songs.seed(c.songs);
         self.library_albums.seed(c.albums);
         self.library_playlists.seed(c.playlists);
+        self.library_songs_rev += 1;
+        self.fill_album_artists();
         for (i, shelf) in c.shelves.into_iter().enumerate() {
             if let (Load::Idle, Some(shelf)) = (&self.shelves[i], shelf) {
                 self.shelves[i] = Load::Ready(shelf);
