@@ -671,6 +671,82 @@ mod tests {
     }
 
 
+    /// One of the user's playlists (`p.dup`, library songs) holding `i.pl-1` three times, at
+    /// rows 1, 5 and 9.
+    fn thrice() -> State {
+        let mut s = duplicated();
+        let Route::Collection { id, .. } = s.route.clone() else { panic!() };
+        let mut c = s.collections.remove(&id).unwrap().ready().unwrap().clone();
+        c.id = "p.dup".into();
+        for t in &mut c.tracks {
+            t.id = format!("i.{}", t.id);
+        }
+        c.tracks[9] = c.tracks[1].clone();
+        s.collections.insert("p.dup".into(), Load::Ready(c));
+        s.route = Route::Collection { id: "p.dup".into(), kind: CollectionKind::Playlist };
+        s
+    }
+
+    fn page(s: &State) -> Vec<String> {
+        s.collections["p.dup"].ready().unwrap().tracks.iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// The live bug: removing one copy of a song the playlist holds three times took every copy.
+    /// `how` removes the row at Apple's position 5 (the middle copy); only that row may go, on
+    /// the page and in what is written to Apple, and the other two copies stay where they were.
+    fn removes_only_the_middle_copy(how: impl Fn(&mut Runtime<State>)) {
+        for table in [false, true] {
+            let mut s = thrice();
+            s.ui.table.songs_view = table;
+            removes_only_the_middle_copy_in(s, &how);
+        }
+    }
+
+    fn removes_only_the_middle_copy_in(s: State, how: &impl Fn(&mut Runtime<State>)) {
+        let mut rt = run(s);
+        rt.on_key = Some(crate::ui::on_key);
+        let before = read(&mut rt, page);
+        assert_eq!(before.iter().enumerate().filter(|(_, x)| *x == "i.pl-1").map(|(i, _)| i).collect::<Vec<_>>(), [1, 5, 9]);
+        how(&mut rt);
+        let mut want = before.clone();
+        want.remove(5);
+        let (now, sent) = read(&mut rt, |s| (page(s), s.sent.borrow().clone()));
+        assert_eq!(now, want, "only the middle copy left the page");
+        settle(&mut rt);
+        assert!(rt.find("t1-i.pl-1").is_some() && rt.find("t8-i.pl-1").is_some(), "the other two copies are still drawn");
+        assert!(rt.find("t5-i.pl-1").is_none());
+        assert!(!sent.iter().any(|r| r.contains("mode=")), "never a DELETE by song id: {sent:?}");
+        assert!(sent.last().unwrap().starts_with("/v1/me/library/playlists/p.dup/tracks "), "Apple's list is read first: {sent:?}");
+        // Apple's list is the one that was on screen: it is written back without position 5.
+        let items = before.iter().map(|x| (x.clone(), "library-songs".to_string())).collect();
+        rt.update(|s, _| {
+            s.apply_msg(crate::state::Msg::PlaylistEntries { id: "p.dup".into(), result: Ok(crate::models::Page { items, next: None, total: None }) });
+        });
+        let put = read(&mut rt, |s| s.sent.borrow().last().unwrap().clone());
+        let data: Vec<serde_json::Value> = want.iter().map(|x| serde_json::json!({"id": x, "type": "library-songs"})).collect();
+        assert_eq!(put, format!("PUT /v1/me/library/playlists/p.dup/tracks {}", serde_json::json!({ "data": data })));
+        assert_eq!(read(&mut rt, page), want);
+    }
+
+    #[test]
+    fn remove_from_playlist_in_the_menu_drops_only_the_clicked_copy_of_three() {
+        removes_only_the_middle_copy(|rt| {
+            right_click(rt, "t5-i.pl-1");
+            assert_eq!(read(rt, |s| s.ui.menu.as_ref().unwrap().rows.iter().map(|r| r.0).collect::<Vec<_>>()), [5]);
+            tap(rt, "menu-remove");
+        });
+    }
+
+    #[test]
+    fn the_delete_key_drops_only_the_selected_copy_of_three() {
+        removes_only_the_middle_copy(|rt| {
+            tap(rt, "t5-i.pl-1");
+            assert_eq!(read(rt, |s| select::selected_rows(s).iter().map(|r| r.0).collect::<Vec<_>>()), [5]);
+            rt.key(rune::KeyEvent { key: rune::Key::Delete, mods: Default::default() });
+            settle(rt);
+        });
+    }
+
     #[test]
     fn menus_open_below_the_pointer_or_flip_above_it() {
         assert_eq!(place_y(100.0, 200.0, 800.0), 100.0, "room below");

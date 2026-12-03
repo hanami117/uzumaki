@@ -39,6 +39,12 @@ takes each release's notes from its section here.
 ### Fixed
 - Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
   (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
+- **Remove from Playlist could take every copy of a song.** In a playlist that holds a song more than once,
+  removing one row could remove all of that song's rows on Apple Music when the page didn't show the whole playlist
+  yet (its later songs still loading, a page that failed to load, past the first 1,000 songs, or a copy added on
+  another device since). Uzumaki now reads the whole playlist from Apple Music before it changes anything, and
+  removes exactly the selected rows; if Apple's playlist isn't the one on screen, nothing is removed and the page
+  reloads. Afterwards it reads the playlist back, and if Apple Music did anything else the page reloads and says so.
 
 ## [0.4.7] - 2026-11-30
 

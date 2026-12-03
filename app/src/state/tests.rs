@@ -1000,11 +1000,19 @@ fn removing_every_copy_of_a_song_from_a_playlist_is_one_delete() {
     let mut s = State::offline();
     let pl = aba(&mut s);
     s.remove_from_playlist(&pl, &[(0, song("i.a")), (2, song("i.a"))]);
-    assert_eq!(s.sent.borrow().as_slice(), ["DELETE /v1/me/library/playlists/p.mix/tracks?ids[library-songs]=i.a&mode=all"]);
+    assert_eq!(s.sent.borrow().as_slice(), [ENTRIES], "Apple's whole list is read before anything is written");
     assert_eq!(page_ids(&s), ["i.b"]);
     assert_eq!(s.collections["p.mix"].ready().unwrap().track_count, Some(1), "both rows counted off");
+    s.apply_msg(entries(&[("i.a", "library-songs"), ("i.b", "library-songs"), ("i.a", "library-songs")], None));
+    assert_eq!(s.sent.borrow().last().unwrap(), "DELETE /v1/me/library/playlists/p.mix/tracks?ids[library-songs]=i.a&mode=all");
+    s.apply_msg(Msg::RemovedFromPlaylist { id: "p.mix".into(), name: "Mix".into(), count: 2, result: Ok(()) });
+    assert_eq!(s.sent.borrow().last().unwrap(), ENTRIES, "read back to check");
+    s.apply_msg(entries(&[("i.b", "library-songs")], None));
+    assert_eq!(s.toast.as_deref(), Some("Removed 2 songs from “Mix”"), "the check found what was asked");
     // A song listed once still goes with its one row (now at position 0).
+    let pl = s.collections["p.mix"].ready().unwrap().clone();
     s.remove_from_playlist(&pl, &[(0, song("i.b"))]);
+    s.apply_msg(entries(&[("i.b", "library-songs")], None));
     assert_eq!(s.sent.borrow().last().unwrap(), "DELETE /v1/me/library/playlists/p.mix/tracks?ids[library-songs]=i.b&mode=all");
     s.apply_msg(Msg::RemovedFromPlaylist { id: "p.mix".into(), name: "Mix".into(), count: 1, result: Err("HTTP 404".into()) });
     assert_eq!(s.toast.as_deref(), Some("Couldn't remove from “Mix”: HTTP 404"));
@@ -1014,6 +1022,46 @@ fn removing_every_copy_of_a_song_from_a_playlist_is_one_delete() {
     let before = s.sent.borrow().len();
     s.remove_from_playlist(&theirs, &[(0, song("i.b"))]);
     assert_eq!(s.sent.borrow().len(), before);
+}
+
+/// The live bug's shape: the page shows a song once, but Apple's list holds it again further on
+/// (a later page not loaded yet or failed, past `TRACKS_CAP`, or added on another device). Judged
+/// from the page, the row looked like every copy and a `DELETE … mode=all` took them all.
+#[test]
+fn a_song_the_page_shows_once_is_never_deleted_by_id_when_apple_has_it_again() {
+    let mut s = State::offline();
+    let pl = Collection {
+        kind: CollectionKind::Playlist,
+        editable: true,
+        tracks: vec![song("i.a"), song("i.b")],
+        title: "Mix".into(),
+        ..album("p.mix")
+    };
+    s.collections.insert("p.mix".into(), Load::Ready(pl.clone()));
+    s.remove_from_playlist(&pl, &[(0, song("i.a"))]);
+    assert_eq!(s.sent.borrow().as_slice(), [ENTRIES], "nothing written before Apple's whole list is read");
+    s.apply_msg(entries(&[("i.a", "library-songs"), ("i.b", "library-songs")], Some("/v1/me/library/playlists/p.mix/tracks?offset=2")));
+    s.apply_msg(entries(&[("i.a", "library-songs")], None));
+    assert!(!s.sent.borrow().iter().any(|r| r.starts_with("DELETE") || r.starts_with("PUT")), "{:?}", s.sent.borrow());
+    assert!(s.toast.as_deref().unwrap().contains("nothing was removed"), "{:?}", s.toast);
+    assert!(!s.collections.get("p.mix").is_some_and(|l| l.ready().is_some()), "reloaded from Apple");
+}
+
+/// After the write Apple's list is read back; if Apple took more than the rows asked, the page
+/// reloads and says so (and the log has the counts).
+#[test]
+fn a_removal_apple_did_differently_is_reloaded_and_said() {
+    let mut s = State::offline();
+    let pl = aba(&mut s);
+    s.remove_from_playlist(&pl, &[(2, song("i.a"))]);
+    s.apply_msg(entries(&[("i.a", "library-songs"), ("i.b", "library-songs"), ("i.a", "library-songs")], None));
+    assert!(s.sent.borrow().last().unwrap().starts_with("PUT "));
+    s.apply_msg(Msg::RemovedFromPlaylist { id: "p.mix".into(), name: "Mix".into(), count: 1, result: Ok(()) });
+    s.apply_msg(entries(&[("i.b", "library-songs")], None));
+    assert_eq!(s.toast.as_deref(), Some("Apple Music removed more than asked from “Mix” (1 more). It has been reloaded."));
+    assert!(!s.collections.get("p.mix").is_some_and(|l| l.ready().is_some()), "reloaded from Apple");
+    // A new removal isn't held back by the finished one.
+    assert!(!s.pl_rewrites.contains_key("p.mix"));
 }
 
 #[test]
