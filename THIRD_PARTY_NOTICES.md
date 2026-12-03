@@ -74,7 +74,8 @@ SOFTWARE.
 
 Rune embeds Inter (Regular, Medium, SemiBold) and IBM Plex Mono (Regular) in the `uzumaki` binary. Both are
 under the SIL Open Font License 1.1, which allows bundling them with any software; the fonts themselves stay
-under the OFL.
+under the OFL. The app also embeds the same three Inter files itself (`assets/fonts/`, unmodified, with their
+licence), because it passes its own font list to Rune.
 
 ### Inter
 

@@ -128,6 +128,15 @@ Built-in token set if wanted: `rune::tok::theme(dark) -> tok::Theme` (`bg, card,
 - Bundle other/full fonts: `AppSpec { fonts: &[include_bytes!("../assets/Inter-Variable.ttf")], families: ("Inter", "Inter"), .. }`.
   A non-empty `fonts` **replaces** the built-in Inter. `families` takes CSS-style lists. Variable axes via
   `TextStyle::variations("'wght' 700")` (CSS syntax). Runtime swap: `tx.set_font_families(sans, mono)`.
+- **Scripts with no fallback:** besides CJK (Han, kana, Hangul, Bopomofo) Rune falls back to system fonts only for
+  Hebrew, Arabic, Devanagari, Bengali and Thai (`text/fallback.rs` `SCRIPT_FONTS`), plus its symbol/emoji families.
+  Yi, Armenian, Ethiopic, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala, Lao, Khmer, Myanmar,
+  Tibetan, Mongolian, Cherokee, Syllabics, Tifinagh, Thaana, N'Ko... draw as tofu (Georgian works on macOS through
+  the System Font). Its per-script fallback table is private. Uzumaki's workaround is `app/src/fonts.rs`: installed
+  fonts for those scripts, each mapped copy-on-write with its `cmap` cut to its own blocks, after Inter and the
+  symbol families in the sans/mono family list (a family list is tried before the per-script fallbacks, first font
+  with the glyph wins, so an uncut Noto Sans Yi would take Japanese 「」、。 from Hiragino). Passing `fonts` means
+  passing Inter too (`assets/fonts/`, Rune's files).
 - Text AA default on Linux is `FontSmoothing::Off` (greyscale, lighter). `App::font_smoothing(FontSmoothing::On)` thickens.
 
 ---------------------------------------------------------------------------------------------------
@@ -579,6 +588,7 @@ take `.build(&k, &mut layer)` and the view root must be `rune_kit::root(body, la
 11. `.border()` takes no layout space and replaces the fill beneath it (translucent border shows the backdrop).
 12. Images: keep `Image` handles alive (cache is weak), request sensible sizes, PNG/JPEG only, Rune cannot fetch URLs.
 13. Fonts: only Inter 400/500/600 bundled; system UI fonts are not used; custom fonts via `AppSpec::fonts` replace Inter.
+    Scripts outside CJK/Hebrew/Arabic/Devanagari/Bengali/Thai have no fallback (tofu): see §2 Fonts and `app/src/fonts.rs`.
 14. `on_key` does not see keys a focused text field consumed (Space, letters); blur after submit. Plain Space is `Key::Text(" ")`,
     Ctrl+letter is `Key::Command('x')`.
 15. Handlers are queued and run between frames with `&mut S`; they cannot return values to the view synchronously.
