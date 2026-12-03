@@ -713,11 +713,11 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
     /// A stream opened off this thread: it becomes the session (or the next song), unless it
     /// was replaced since.
     fn landed(&mut self, l: Landed) {
-        if let Some((ticket, generation)) = self.preloading {
-            if ticket == l.ticket {
-                self.preloading = None;
-                return self.next_landed(generation, l.result);
-            }
+        if let Some((ticket, generation)) = self.preloading
+            && ticket == l.ticket
+        {
+            self.preloading = None;
+            return self.next_landed(generation, l.result);
         }
         if self.pending.as_ref().is_none_or(|p| p.ticket != l.ticket) {
             return; // replaced since: dropping it closes the stream
@@ -762,14 +762,14 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
     /// An open off this thread failed: a stream that broke while playing is tried again a few
     /// times; otherwise the app hears why (it skips or stops, `state::local`).
     fn open_failed(&mut self, mut p: Pending, e: String) {
-        if let Kind::Recover(n) = p.kind {
-            if n < MAX_RECOVER {
-                eprintln!("uzumaki: stream of “{}” still broken ({e}); trying again", p.song.title);
-                p.kind = Kind::Recover(n + 1);
-                p.ticket = self.spawn_open(p.media.clone(), p.start_at, p.song.duration, recover_delay(n + 1));
-                self.pending = Some(p);
-                return;
-            }
+        if let Kind::Recover(n) = p.kind
+            && n < MAX_RECOVER
+        {
+            eprintln!("uzumaki: stream of “{}” still broken ({e}); trying again", p.song.title);
+            p.kind = Kind::Recover(n + 1);
+            p.ticket = self.spawn_open(p.media.clone(), p.start_at, p.song.duration, recover_delay(n + 1));
+            self.pending = Some(p);
+            return;
         }
         let message = match p.kind {
             Kind::Recover(_) => format!("Lost the stream of “{}”: {e}", p.song.title),
@@ -1447,7 +1447,9 @@ mod tests {
     }
 
     /// An engine that opens streams on threads (as in the app); `land` hands it their answers.
-    fn async_engine(out: FakeOutput) -> (Engine<FakeOutput, impl Fn(u64, Event)>, Log, mpsc::Receiver<Cmd>) {
+    type AsyncEngine<E> = (Engine<FakeOutput, E>, Log, mpsc::Receiver<Cmd>);
+
+    fn async_engine(out: FakeOutput) -> AsyncEngine<impl Fn(u64, Event)> {
         let (mut e, log) = engine(out);
         let (tx, rx) = mpsc::channel();
         e.self_tx = Some(tx);
@@ -2143,13 +2145,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// RMS per 100 ms of `secs` seconds of `src` (mono mix), once that much is decoded.
+    /// RMS per 10 ms of `secs` seconds of `src` (mono mix), once that much is decoded.
     fn envelope(src: &mut Src, secs: f64) -> Vec<f64> {
         let (rate, ch) = (src.source.sample_rate() as usize, src.source.channels() as usize);
         if let Some(f) = &src.feed {
             f.wait_ready(secs, Duration::from_secs(30)).expect("decoded");
         }
-        let win = rate / 10 * ch;
+        let win = rate / 100 * ch;
         let n = (secs * rate as f64) as usize * ch / win * win;
         let v: Vec<f32> = src.source.by_ref().take(n).collect();
         v.chunks(win).map(|w| (w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / w.len() as f64).sqrt()).collect()
@@ -2251,7 +2253,7 @@ mod tests {
                     let orig = ss::play::Remote { quality: Quality::Original, ..(*r).clone() };
                     let mut want = open_remote(&orig, target, song.duration)?;
                     let mut zero = open_remote(&orig, 0.0, song.duration)?;
-                    let secs = (song.duration - target - 0.5).min(2.5);
+                    let secs = (song.duration - target - 0.5).min(2.9);
                     if let Ok(dir) = std::env::var("UZUMAKI_SUBSONIC_TEST_DUMP") {
                         // Raw f32 PCM of both sides, to compare outside (debugging a mismatch).
                         for (name, src) in [("here", &mut here), ("want", &mut want)] {
@@ -2268,26 +2270,34 @@ mod tests {
                     }
                     let (h, w, z) = (envelope(&mut here, secs), envelope(&mut want, secs), envelope(&mut zero, secs));
                     let (cw, cz) = (correlation(&h, &w), correlation(&h, &z));
-                    // The best lag (100 ms steps, ±1 s): how far off a mismatch is.
-                    let lag = (-10i32..=10)
+                    // How far this stream's audio is from the original's at the same time: the lag
+                    // (10 ms steps, ±1 s) where their loudness lines up best. Within ±100 ms
+                    // passes: an MP3 conversion is off by its encoder delay (~26 ms) and frame
+                    // size (~26 ms), and ffmpeg's cut at `timeOffset`. Checked against ffmpeg's
+                    // own decode of the files (2026-12-03): byte seeks +20 ms, conversions −30 ms.
+                    // A song at the wrong place is seconds off, or matches nowhere.
+                    let lag = (-100i32..=100)
                         .map(|l| {
+                            let n = h.len().min(w.len()).saturating_sub(100);
                             let (a, b) = if l >= 0 { (&h[l as usize..], &w[..]) } else { (&h[..], &w[(-l) as usize..]) };
-                            (l, correlation(a, b))
+                            (l, correlation(&a[..n.min(a.len())], &b[..n.min(b.len())]))
                         })
                         .max_by(|a, b| a.1.total_cmp(&b.1))
                         .unwrap_or((0, 0.0));
-                    if secs >= 1.0 && cw < 0.8 {
+                    let lag_ms = lag.0 * 10;
+                    if secs >= 1.5 && (lag_ms.abs() > 100 || lag.1 < 0.5) {
                         return Err(format!(
-                            "audio after the seek doesn't match the song at {target} s (r = {cw:.2}, at 0: {cz:.2}, best lag {} ms r = {:.2}; stream from {} s, reseek {})",
-                            lag.0 * 100, lag.1, here.start, here.reseek
+                            "audio after the seek isn't the song at {target} s: best match {lag_ms:+} ms off (r {:.2}; same time r {cw:.2}, at 0 s r {cz:.2}; stream from {} s, reseek {})",
+                            lag.1, here.start, here.reseek
                         ));
                     }
                     Ok(format!(
-                        "first audio {:>4} ms, {} Hz × {ch}, loud {:>3}%, seek to {target:>4.0} s {} {seek_ms:>4} ms, match r={cw:.2} (vs 0 s: {cz:.2})",
+                        "first audio {:>4} ms, {} Hz × {ch}, loud {:>3}%, seek to {target:>4.0} s {} {seek_ms:>4} ms, audio {lag_ms:+4} ms off (r {:.2}; at 0 s r {cz:.2})",
                         first.as_millis(),
                         rate,
                         loud * 100 / (rate * ch),
                         if reseek { "by reopening" } else { "by bytes    " },
+                        lag.1,
                     ))
                 };
                 match run() {

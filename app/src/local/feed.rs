@@ -144,10 +144,12 @@ impl Feed {
         }
     }
 
+    #[cfg(test)]
     pub fn channels(&self) -> ChannelCount {
         self.channels
     }
 
+    #[cfg(test)]
     pub fn rate(&self) -> SampleRate {
         self.rate
     }

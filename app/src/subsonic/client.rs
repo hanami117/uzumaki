@@ -203,17 +203,32 @@ impl Client {
     /// Calls `endpoint` and returns the `subsonic-response` object of a successful answer.
     pub fn get(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value, Error> {
         let url = self.url(endpoint, params);
-        let resp = self.agent.get(&url).call().map_err(|e| Error::Network(short_io(&e.to_string())))?;
+        let resp = retry_connect(|| self.agent.get(&url).call()).map_err(|e| Error::Network(short_io(&e.to_string())))?;
         let status = resp.status().as_u16();
         let body = resp.into_body().with_config().limit(MAX_JSON).read_to_vec().map_err(|e| Error::Network(short_io(&e.to_string())))?;
         parse_response(status, &body)
     }
 }
 
+/// Runs `call` again once when it couldn't connect in time. Seen on a server behind Tailscale
+/// (2026-12-03): about one new connection in twelve took 6.4 s to set up (a lost SYN sent
+/// again), right past `CONNECT_TIMEOUT`, while a fresh one is up in 50 ms. A server that is
+/// really unreachable still fails, after two tries. Refused connections fail at once.
+pub(crate) fn retry_connect<T>(call: impl Fn() -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
+    match call() {
+        Err(ureq::Error::Timeout(ureq::Timeout::Connect)) => call(),
+        other => other,
+    }
+}
+
 /// Short wording for transport errors (ureq's are long and technical).
 pub(crate) fn short_io(e: &str) -> String {
     let l = e.to_ascii_lowercase();
-    if l.contains("timed out") || l.contains("timeout") {
+    if l.contains("timeout: connect") || l.contains("timeout: resolve") {
+        "no answer to the connection, timed out".into()
+    } else if l.contains("timeout: receive response") {
+        "it took the request but didn't answer in time".into()
+    } else if l.contains("timed out") || l.contains("timeout") {
         "timed out".into()
     } else if l.contains("refused") {
         "connection refused".into()
@@ -318,6 +333,37 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connect_timeout_is_tried_once_more_and_nothing_else_is() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let r = super::retry_connect(|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 { Err(ureq::Error::Timeout(ureq::Timeout::Connect)) } else { Ok(7) }
+        });
+        assert_eq!((r.ok(), calls.get()), (Some(7), 2));
+        calls.set(0);
+        let r: Result<u8, _> = super::retry_connect(|| {
+            calls.set(calls.get() + 1);
+            Err(ureq::Error::Timeout(ureq::Timeout::RecvResponse))
+        });
+        assert!(r.is_err() && calls.get() == 1, "a slow answer isn't asked twice");
+        calls.set(0);
+        let r: Result<u8, _> = super::retry_connect(|| {
+            calls.set(calls.get() + 1);
+            Err(ureq::Error::Timeout(ureq::Timeout::Connect))
+        });
+        assert!(r.is_err() && calls.get() == 2, "two tries, then it fails");
+    }
+
+    #[test]
+    fn timeouts_say_which_wait_ran_out() {
+        assert_eq!(super::short_io("timeout: connect"), "no answer to the connection, timed out");
+        assert_eq!(super::short_io("timeout: receive response"), "it took the request but didn't answer in time");
+        assert_eq!(super::short_io("io: operation timed out"), "timed out");
+        assert_eq!(super::short_io("io: Connection refused (os error 61)"), "connection refused");
+    }
+
     use super::*;
 
     #[test]

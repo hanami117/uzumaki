@@ -390,7 +390,8 @@ fn network(e: &str) -> String {
 
 impl Source for HttpSource {
     fn open(&self, from: u64) -> Result<Opened, String> {
-        let resp = self.agent.get(&self.url).header("Range", format!("bytes={from}-")).call().map_err(|e| network(&e.to_string()))?;
+        let resp = super::client::retry_connect(|| self.agent.get(&self.url).header("Range", format!("bytes={from}-")).call())
+            .map_err(|e| network(&e.to_string()))?;
         let status = resp.status().as_u16();
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let content_type = header("content-type").unwrap_or_default().to_ascii_lowercase();
