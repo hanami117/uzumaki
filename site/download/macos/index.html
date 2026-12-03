@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uzumaki for macOS: install with Homebrew or the DMG</title>
-<meta name="description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
+<meta name="description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon or Intel and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0e11">
 <meta property="og:title" content="Uzumaki for macOS: install with Homebrew or the DMG">
-<meta property="og:description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
+<meta property="og:description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon or Intel and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getuzumaki.app/download/macos/">
 <meta property="og:site_name" content="Uzumaki">
@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@Uzumaki_App">
 <meta name="twitter:title" content="Uzumaki for macOS: install with Homebrew or the DMG">
-<meta name="twitter:description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
+<meta name="twitter:description" content="Install Uzumaki, a free Apple Music desktop client, on a Mac with Apple silicon or Intel and macOS 13+: the disk image, first launch, Homebrew, updates and uninstall.">
 <meta name="twitter:image" content="https://getuzumaki.app/assets/og-v2.jpg">
 <link rel="canonical" href="https://getuzumaki.app/download/macos/">
 <link rel="icon" href="/assets/icon-coral.svg" type="image/svg+xml">
@@ -56,25 +56,30 @@
 <section class="wrap page">
   <span class="eyebrow"><b>05</b> &middot; <a href="/#download">download</a></span>
   <h1>Uzumaki for macOS</h1>
-  <p class="lead">Apple silicon, macOS 13 or later. Install from a disk image or with Homebrew.</p>
+  <p class="lead">Apple silicon or Intel, macOS 13 or later. Install from a disk image or with Homebrew.</p>
   <nav class="tabs" aria-label="Install pages"><a href="/download/macos/" aria-current="page">macOS</a><a href="/download/arch/">Arch Linux</a><a href="/download/linux/">AppImage · any distro</a><a href="/download/windows/">Windows</a></nav>
   <div class="body">
     <p class="status"><span class="pill">Beta</span> Version 0.4.7 is out. Release notes and checksums are on the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.7">release page</a>.</p>
     <a class="btn primary" href="https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS.dmg">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-      <span>Download the DMG</span>
+      <span>Download for Apple silicon</span>
     </a>
+    <a class="btn" href="https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS-Intel.dmg">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+      <span>Download for Intel</span>
+    </a>
+    <p>Not sure which Mac you have? Apple menu &rarr; <b>About This Mac</b>: &ldquo;Chip: Apple M&hellip;&rdquo; is Apple silicon, &ldquo;Processor: &hellip; Intel&rdquo; is Intel. Intel builds start with version 0.4.8.</p>
 
     <h2>What you need</h2>
     <ul>
-      <li>A Mac with Apple silicon (M1 or later).</li>
+      <li>A Mac with Apple silicon (M1 or later) or an Intel Mac.</li>
       <li>macOS 13 Ventura or later.</li>
       <li>An Apple Music subscription, to stream. Your own music files play without one.</li>
     </ul>
 
     <h2>Install from the disk image</h2>
     <ol>
-      <li>Download the DMG (the button above, or <code>Uzumaki-0.4.7.dmg</code> from the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.7">release page</a>).</li>
+      <li>Download the DMG for your Mac (the buttons above, or from the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.7">release page</a>: <code>Uzumaki-0.4.7.dmg</code> for Apple silicon; from 0.4.8 on, <code>Uzumaki-&lt;version&gt;-x86_64.dmg</code> for Intel).</li>
       <li>Open it, and drag <b>Uzumaki</b> to your <b>Applications</b> folder.</li>
       <li>Eject the disk image.</li>
     </ol>
@@ -91,7 +96,7 @@
     <p class="callout">Then sign in to Apple Music from the banner in the app. The Widevine module that plays the music downloads by itself on that first start.</p>
 
     <h2>Install with Homebrew</h2>
-    <p>The cask comes from Uzumaki&rsquo;s own tap. It puts Uzumaki in Applications and adds the <code>uzu</code> command. The first-launch steps above still apply.</p>
+    <p>The cask comes from Uzumaki&rsquo;s own tap. It picks the disk image for your Mac (Apple silicon or Intel), puts Uzumaki in Applications and adds the <code>uzu</code> command. The first-launch steps above still apply.</p>
     <span class="cmd"><i>$</i> brew install --cask hanami117/uzumaki/uzumaki</span>
     <p>Homebrew 7 only installs third-party casks you trust. The full name above trusts the cask for you. If you ran <code>brew tap hanami117/uzumaki</code> first and install by the short name, run <code>brew trust --cask hanami117/uzumaki/uzumaki</code> once.</p>
 

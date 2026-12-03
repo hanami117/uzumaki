@@ -5,6 +5,17 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Intel Macs.** Every release now has a disk image for Intel Macs too, `Uzumaki-<version>-x86_64.dmg` (always the
+  newest: `Uzumaki-macOS-Intel.dmg`), built natively for x86_64 with the Intel build of the playback engine and
+  the AirPlay helper. macOS 13 or later. The Apple silicon DMG keeps its names. Homebrew installs the right one for
+  your Mac (`brew install --cask hanami117/uzumaki/uzumaki`), and the update notice on an Intel Mac offers the
+  Intel DMG.
+
+### Fixed
+- Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
+  (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
+
 ## [0.4.7] - 2026-11-30
 
 Listening stats with a yearly recap, romaji and translations for lyrics, and sound tools for the files on your computer: ReplayGain, an equalizer, gapless playback, crossfade and speed. You need an Apple Music subscription to stream; local files play without one.

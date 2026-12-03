@@ -31,6 +31,8 @@
 # Out: target/release-<release>/
 #   Uzumaki-<release>.dmg (+ .sha256)       macOS disk image (packaging/macos/build.sh)
 #   Uzumaki-macOS.dmg (+ .sha256)           the same file under a stable name (the site's button)
+#   (Apple silicon only. The Intel DMG, Uzumaki-<release>-x86_64.dmg + Uzumaki-macOS-Intel.dmg, is
+#   built by the release workflow's macos-intel job on an Intel runner; latest.json links it.)
 #   uzumaki-<release>.tar.gz (+ .sha256)    source tarball, top folder uzumaki-<version>/
 #   SHA256SUMS                              all of them, in `shasum -c` form
 #   notes.md                                release notes (CHANGELOG section + install notes)
@@ -47,6 +49,7 @@ die() { printf 'release.sh: %s\n' "$*" >&2; exit 1; }
 REPO=hanami117/uzumaki
 # Stable file names (the same bytes as the versioned ones) so links can say releases/latest/download/.
 DMG_LATEST=Uzumaki-macOS.dmg
+DMG_INTEL_LATEST=Uzumaki-macOS-Intel.dmg
 APPIMAGE_LATEST=Uzumaki-x86_64.AppImage
 dmg=1
 assets=
@@ -158,9 +161,10 @@ say "Writing release notes from CHANGELOG.md"
     cat <<NOTES
 
 ### Install
-- **macOS** (Apple silicon, macOS 13 or later): download \`Uzumaki-$release.dmg\`, drag Uzumaki to Applications. The
-  app is not notarized, so on first launch macOS refuses it: open **System Settings → Privacy & Security** and click
-  **Open Anyway** (or run \`xattr -dr com.apple.quarantine /Applications/Uzumaki.app\`).
+- **macOS** (13 or later): download \`Uzumaki-$release.dmg\` for a Mac with Apple silicon, or
+  \`Uzumaki-$release-x86_64.dmg\` for an Intel Mac, and drag Uzumaki to Applications. The app is not notarized, so
+  on first launch macOS refuses it: open **System Settings → Privacy & Security** and click **Open Anyway**
+  (or run \`xattr -dr com.apple.quarantine /Applications/Uzumaki.app\`).
   With Homebrew: \`brew install --cask hanami117/uzumaki/uzumaki\`.
 - **Arch Linux**: \`yay -S uzumaki\` (AUR, builds from source) or \`yay -S uzumaki-bin\` (AUR, the prebuilt
   AppImage's files).
@@ -189,6 +193,7 @@ cat >"$out/latest.json" <<JSON
   "notes_url": "https://github.com/$REPO/releases/tag/$tag",
   "downloads": {
     "macos_dmg": "$latest/$DMG_LATEST",
+    "macos_dmg_intel": "$latest/$DMG_INTEL_LATEST",
     "linux_tarball": "$dl/$src",
     "appimage": "$latest/$APPIMAGE_LATEST",
     "windows_installer": "$dl/Uzumaki-$release-windows-x64-setup.exe",

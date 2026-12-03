@@ -4,10 +4,11 @@
 # copies on main, the AUR packages and the Homebrew tap. No manual approvals.
 #
 # Switches (repository variables):
-#   MACOS_CI=true   build the DMG here (environment `build`, castLabs EVS secrets). Otherwise the
-#                   draft has the 8 Linux files and the DMG is added by hand on the Mac
-#                   (packaging/release.sh --assets), before approving.
-#   MACOS_UNSIGNED=true  scratch copies only: the DMG without the castLabs VMP signature.
+#   MACOS_CI=true   build the DMGs here (environment `build`, castLabs EVS secrets): Apple silicon
+#                   (job macos) and Intel (job macos-intel). Otherwise the draft has no DMG and
+#                   publish refuses it (the Intel DMG needs an Intel runner; the Mac can only add
+#                   the Apple silicon one with packaging/macos/release.sh).
+#   MACOS_UNSIGNED=true  scratch copies only: the DMGs without the castLabs VMP signature.
 #   DRY_RUN=true    stop after the draft and the package files: no publish, site, AUR or tap.
 #   PUSH_DRY_RUN=true  publish runs, but the AUR/tap pushes are `git push --dry-run`.
 # Outside hanami117/uzumaki (a scratch copy) pushes are ALWAYS --dry-run and the site job commits to
@@ -17,8 +18,13 @@
 # makes new bytes. Delete the draft and the tag and start again instead (the draft job refuses to
 # touch an existing release).
 #
-# Order: check, linux, windows and macos start together (macos waits only for linux, whose tarball
-# and AppImage it reuses). draft and everything after it need all four green.
+# Order: check, linux, windows and macos-intel start together; macos waits only for linux, whose
+# tarball and AppImage it reuses. draft and everything after it need all five green.
+# Intel Macs get their own DMG (Uzumaki-<release>-x86_64.dmg, stable name Uzumaki-macOS-Intel.dmg),
+# built natively on an Intel runner, not a universal app: a universal bundle would carry castLabs
+# Electron twice (both architectures, ~+250 MB for every download), and cliairplay's prebuilt codec
+# and mDNS archives are per architecture, so a native build is the one that matches what Intel
+# users run.
 # Speed: only `check` uses a cargo cache (restore only; .github/workflows/cargo-cache.yml saves it on
 # main, because a tag run cannot read caches saved by another tag). `linux`, `macos` and `windows` never use a
 # cache: release files come from a clean build.
@@ -216,6 +222,9 @@ jobs:
           cp "$RUNNER_TEMP/linux/uzumaki-$R.tar.gz" "$RUNNER_TEMP/linux/Uzumaki-$R-x86_64.AppImage" \
              "$RUNNER_TEMP/linux/Uzumaki-x86_64.AppImage" "$RUNNER_TEMP/linux/Uzumaki-x86_64.AppImage.zsync" "$a/"
           packaging/release.sh --assets "$a"     # build.sh verifies the VMP signature itself
+          for f in uzumaki uzu; do
+            [ "$(lipo -archs "target/macos.noindex/Uzumaki.app/Contents/MacOS/$f")" = arm64 ] || { echo "::error::$f is not arm64"; exit 1; }
+          done
           cd "target/release-$R" && shasum -a 256 -c SHA256SUMS && ls -l >> "$GITHUB_STEP_SUMMARY"
       - name: Forget the EVS login
         if: always()
@@ -224,6 +233,95 @@ jobs:
         with:
           name: macos
           path: target/release-${{ env.R }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  # 3a. DMG for Intel Macs (x86_64), built natively on an Intel runner: Rust, cliairplay and the
+  # x64 castLabs Electron (npm fetches the runner's architecture) are all x86_64. build.sh as for
+  # Apple silicon; the DMG is renamed Uzumaki-<release>-x86_64.dmg + Uzumaki-macOS-Intel.dmg.
+  # Needs nothing from the other jobs; no cache.
+  macos-intel:
+    if: vars.MACOS_CI == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    environment: build
+    env:
+      EVS_NO_ASK: '1'
+      UNSIGNED: ${{ github.repository != 'hanami117/uzumaki' && vars.MACOS_UNSIGNED == 'true' }}
+    steps:
+      - run: |
+          [ "$(uname -m)" = x86_64 ] || { echo "::error::not an Intel runner: $(uname -m)"; exit 1; }
+          echo "EVS_PYTHON=$RUNNER_TEMP/evs/bin/python" >> "$GITHUB_ENV"
+          echo "EVS_CONFIG_FILE=$RUNNER_TEMP/evs-config/config.json" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: git fetch -f origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+      - name: Release name (Cargo.toml + BUILD; the check job validates the tag)
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          build=$(tr -d '[:space:]' < BUILD)
+          if [ "$build" = 1 ]; then r=$version; else r=$version-$build; fi
+          [ "v$r" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME != v$r"; exit 1; }
+          echo "R=$r" >> "$GITHUB_ENV"
+      - run: brew install librsvg
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - name: castLabs Electron (x64)
+        run: |
+          cd bridge && npm ci --no-audit --no-fund
+          for try in 1 2 3; do node node_modules/electron/install.js && break; [ $try = 3 ] && exit 1; sleep 10; done
+      - name: No VMP signature (scratch copy, MACOS_UNSIGNED)
+        if: env.UNSIGNED == 'true'
+        run: echo "::warning::Intel DMG without the castLabs VMP signature (test only, cannot stream)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: castLabs VMP signature
+        if: env.UNSIGNED != 'true'
+        env:
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+        run: |
+          [ -n "$EVS_ACCOUNT_NAME" ] && [ -n "$EVS_PASSWD" ] || { echo "::error::EVS secrets missing (environment build)"; exit 1; }
+          mkdir -p "$(dirname "$EVS_CONFIG_FILE")"
+          python3 -m venv "$RUNNER_TEMP/evs"
+          "$EVS_PYTHON" -m pip install -q castlabs-evs==1.3.3
+          "$EVS_PYTHON" -m castlabs_evs.account reauth
+          "$EVS_PYTHON" -m castlabs_evs.vmp sign-pkg bridge/node_modules/electron/dist
+          "$EVS_PYTHON" -m castlabs_evs.vmp verify-pkg bridge/node_modules/electron/dist
+      - name: DMG (build.sh verifies the VMP signature itself)
+        run: |
+          packaging/macos/build.sh
+          [ -z "$(git status --porcelain)" ] || { echo "::error::build.sh changed tracked files"; git status --short; exit 1; }
+      - name: Forget the EVS login
+        if: always()
+        run: rm -rf "$(dirname "$EVS_CONFIG_FILE")" "$RUNNER_TEMP/evs"
+      - name: Every binary is x86_64; the app and uzu answer --version
+        run: |
+          app=target/macos.noindex/Uzumaki.app
+          for f in Contents/MacOS/uzumaki Contents/MacOS/uzu Contents/Resources/cliairplay \
+                   Contents/Resources/bridge/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron; do
+            a=$(lipo -archs "$app/$f"); echo "$a  $f"
+            [ "$a" = x86_64 ] || { echo "::error::$f is '$a', not x86_64"; exit 1; }
+          done
+          # Files, not pipes: an early-closing reader would count as a failure under pipefail.
+          "$app/Contents/MacOS/uzumaki" --version > "$RUNNER_TEMP/v.txt"
+          "$app/Contents/MacOS/uzu" --version >> "$RUNNER_TEMP/v.txt"
+          "$app/Contents/Resources/cliairplay" --check > "$RUNNER_TEMP/c.txt" 2>&1
+          for want in '^uzumaki ' '^uzu '; do grep -q "$want" "$RUNNER_TEMP/v.txt" || { cat "$RUNNER_TEMP/v.txt"; exit 1; }; done
+          grep -q '^cliairplay v' "$RUNNER_TEMP/c.txt" || { cat "$RUNNER_TEMP/c.txt"; exit 1; }
+          { cat "$RUNNER_TEMP/v.txt"; sed -n 1p "$RUNNER_TEMP/c.txt"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          codesign --verify --strict "$app"
+      - name: Intel file names
+        run: |
+          d=$RUNNER_TEMP/intel; mkdir "$d"
+          cp "target/macos.noindex/Uzumaki-$R.dmg" "$d/Uzumaki-$R-x86_64.dmg"
+          cp "$d/Uzumaki-$R-x86_64.dmg" "$d/Uzumaki-macOS-Intel.dmg"
+          cd "$d"
+          for f in "Uzumaki-$R-x86_64.dmg" Uzumaki-macOS-Intel.dmg; do shasum -a 256 "$f" > "$f.sha256"; done
+          shasum -a 256 -c ./*.sha256
+          hdiutil imageinfo "Uzumaki-$R-x86_64.dmg" > /dev/null
+          ls -l >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-intel
+          path: ${{ runner.temp }}/intel/
           if-no-files-found: error
           retention-days: 7
 
@@ -335,15 +433,16 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  # 4. Draft release: 20 files (Linux 8, macOS 4, Windows 8); without MACOS_CI 16 and the DMG is
-  # added by hand. The draft is made only once every system's files are here, all in one go.
+  # 4. Draft release: 24 files (Linux 8, macOS Apple silicon 4, macOS Intel 4, Windows 8); without
+  # MACOS_CI 16 (no DMG; publish refuses it). The draft is made only once every system's files are
+  # here, all in one go.
   draft:
-    needs: [check, linux, macos, windows]
+    needs: [check, linux, macos, macos-intel, windows]
     if: >-
       always() && needs.check.result == 'success' && needs.linux.result == 'success' &&
       needs.windows.result == 'success' &&
-      ((vars.MACOS_CI == 'true' && needs.macos.result == 'success') ||
-       (vars.MACOS_CI != 'true' && needs.macos.result == 'skipped'))
+      ((vars.MACOS_CI == 'true' && needs.macos.result == 'success' && needs.macos-intel.result == 'success') ||
+       (vars.MACOS_CI != 'true' && needs.macos.result == 'skipped' && needs.macos-intel.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions: { contents: write }
@@ -359,6 +458,9 @@ jobs:
       - if: vars.MACOS_CI == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: macos, path: '${{ runner.temp }}/a/macos' }
+      - if: vars.MACOS_CI == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: macos-intel, path: '${{ runner.temp }}/a/macos-intel' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: windows, path: '${{ runner.temp }}/a/windows' }
       - name: Assemble and check the files
@@ -380,6 +482,16 @@ jobs:
             want=8
           fi
           cp "$a/linux/Uzumaki-x86_64.AppImage.zsync" "$up/"
+          # Intel Macs: the x86_64 DMG under its versioned and stable names, a .sha256 each, and their
+          # lines in SHA256SUMS (below).
+          if [ -d "$a/macos" ]; then
+            i=$a/macos-intel
+            (cd "$i" && sha256sum -c ./*.sha256)
+            cmp "$i/Uzumaki-$R-x86_64.dmg" "$i/Uzumaki-macOS-Intel.dmg"
+            if cmp -s "$i/Uzumaki-$R-x86_64.dmg" "$up/Uzumaki-$R.dmg"; then echo "::error::the Intel DMG is the Apple silicon one"; exit 1; fi
+            for f in "Uzumaki-$R-x86_64.dmg" Uzumaki-macOS-Intel.dmg; do cp "$i/$f" "$i/$f.sha256" "$up/"; files+=("$f"); done
+            want=$((want + 4))
+          fi
           # Windows: the versioned installer and zip, the same bytes under stable names (the site's
           # buttons), a .sha256 each, and their lines in SHA256SUMS.
           w=$a/windows
@@ -491,13 +603,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       R: ${{ needs.check.outputs.release }}
     steps:
-      - name: The draft has all 20 files and they match SHA256SUMS
+      - name: The draft has all 24 files and they match SHA256SUMS
         run: |
           cd "$RUNNER_TEMP"
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft,assets > rel.json
           [ "$(jq .isDraft rel.json)" = true ] || { echo "::error::not a draft any more"; exit 1; }
           n=$(jq '.assets|length' rel.json)
-          [ "$n" = 20 ] || { echo "::error::draft has $n assets, not 20 (DMG still to add with release.sh --assets?)"; exit 1; }
+          [ "$n" = 24 ] || { echo "::error::draft has $n assets, not 24 (both DMGs need MACOS_CI=true)"; exit 1; }
           gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D sums
           jq -r '.assets[] | select(.name|test("\\.(dmg|tar\\.gz|AppImage|exe|zip)$")) | (.digest|sub("^sha256:";"")) + "  " + .name' rel.json | sort -k2 > remote
           sort -k2 sums/SHA256SUMS | diff - remote
@@ -523,7 +635,7 @@ jobs:
       - name: The stable names lead to this release
         if: github.repository == env.PUBLIC_REPO
         run: |
-          for f in Uzumaki-macOS.dmg Uzumaki-x86_64.AppImage Uzumaki-x86_64.AppImage.zsync Uzumaki-windows-x64-setup.exe Uzumaki-windows-x64.zip; do
+          for f in Uzumaki-macOS.dmg Uzumaki-macOS-Intel.dmg Uzumaki-x86_64.AppImage Uzumaki-x86_64.AppImage.zsync Uzumaki-windows-x64-setup.exe Uzumaki-windows-x64.zip; do
             ok=
             for try in $(seq 1 12); do
               # One request, no early-closing pipe (pipefail): the redirect target, as curl saw it.
@@ -630,7 +742,8 @@ jobs:
       - if: always()
         run: rm -f "$HOME/.ssh/aur" "$HOME/.ssh/known_hosts"
 
-  # 8. Homebrew tap: the cask's version and the published DMG's sha256.
+  # 8. Homebrew tap: the cask from this tag (packaging/homebrew/uzumaki.rb) with the version and the
+  # published DMGs' sha256 (Apple silicon and Intel) filled in.
   tap:
     needs: [check, publish]
     runs-on: ubuntu-24.04
@@ -644,21 +757,35 @@ jobs:
       PRERELEASE: ${{ needs.check.outputs.prerelease }}
       PUSH_FLAGS: ${{ (github.repository != 'hanami117/uzumaki' || vars.PUSH_DRY_RUN == 'true') && '--dry-run' || '' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: src }
       - name: Update and push Casks/uzumaki.rb
         env:
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: |
           [ "$PRERELEASE" != true ] || { echo "::error::no prereleases in the tap"; exit 1; }
           [ -n "$TAP_TOKEN" ] || { echo "::error::TAP_TOKEN missing (environment release)"; exit 1; }
-          sha=$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets \
-                  --jq ".assets[] | select(.name == \"Uzumaki-$R.dmg\") | .digest | sub(\"^sha256:\"; \"\")")
+          digest() {
+            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets \
+              --jq ".assets[] | select(.name == \"$1\") | .digest | sub(\"^sha256:\"; \"\")"
+          }
+          sha=$(digest "Uzumaki-$R.dmg"); isha=$(digest "Uzumaki-$R-x86_64.dmg")
           [[ $sha =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no Uzumaki-$R.dmg on the release"; exit 1; }
+          [[ $isha =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no Uzumaki-$R-x86_64.dmg on the release"; exit 1; }
           if [ "$B" = 1 ]; then cv=$V; else cv=$V,$B; fi
           auth=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0); echo "::add-mask::$auth"
           g() { git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone -q https://github.com/hanami117/homebrew-uzumaki.git "$RUNNER_TEMP/tap"
           cd "$RUNNER_TEMP/tap"
-          sed -i -e "s/^  version \".*\"/  version \"$cv\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/uzumaki.rb
+          # The tag's cask without the repo-only header and fill-in notes, then the values.
+          sed -n '/^cask "uzumaki" do$/,$p' "$GITHUB_WORKSPACE/src/packaging/homebrew/uzumaki.rb" |
+            grep -v '# FILL AT RELEASE' > Casks/uzumaki.rb
+          sed -i -e "s/^  version \".*\"/  version \"$cv\"/" \
+                 -e "s/^  sha256 arm:   \".*\",$/  sha256 arm:   \"$sha\",/" \
+                 -e "s/^         intel: \".*\"$/         intel: \"$isha\"/" Casks/uzumaki.rb
+          for want in "^  version \"$cv\"$" "^  sha256 arm:   \"$sha\",$" "^         intel: \"$isha\"$"; do
+            grep -q "$want" Casks/uzumaki.rb || { echo "::error::not in the cask: $want"; exit 1; }
+          done
           ruby -c Casks/uzumaki.rb
           git diff
           if git diff --quiet; then echo "nothing to do"; exit 0; fi
