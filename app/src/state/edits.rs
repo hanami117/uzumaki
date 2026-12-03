@@ -6,7 +6,8 @@
 //! public API; music.apple.com does it with `DELETE /v1/me/library/playlists/{id}/tracks
 //! ?ids[library-songs]=…&mode=all` (every copy of each song leaves that playlist), and rewrites
 //! the list with `PUT /v1/me/library/playlists/{id}/tracks` `{"data":[{id,type},…]}` (reorders;
-//! the app uses it to remove one copy of a song listed twice; both checked live 2026-11-10).
+//! the app uses it to remove one copy of a song listed more than once; both checked live
+//! 2026-11-10). Which one is chosen from Apple's whole list, read first, never from the page's.
 //! `mode=first` also exists but removes the first copy, not the selected one: never used. For
 //! the library itself, `DELETE /v1/me/library/{songs|albums|playlists}/{id}`, one item a request.
 
@@ -76,10 +77,14 @@ impl State {
     /// updates at once; if Apple refuses, it reloads from Apple. A row that wasn't selected is
     /// never removed.
     ///
-    /// When the rows hold every copy of each of their songs, one `DELETE … mode=all` does it.
-    /// Otherwise (one copy of a song listed twice) the app reads Apple's whole list, checks it
-    /// is the one on screen, and writes it back without those positions (`PUT`); if Apple's
-    /// list differs, nothing is written and the page reloads.
+    /// Nothing is written before Apple's whole list has been read (every page) and found to be
+    /// the one on screen: the page's list can be shorter than Apple's (later pages still
+    /// loading or failed, past `TRACKS_CAP`, or edited on another device since), and a song
+    /// it shows once may be in Apple's list again further on. Then, when the rows hold every
+    /// copy of their songs in Apple's list, one `DELETE … mode=all`; otherwise (one copy of a
+    /// song listed more than once) a `PUT` of Apple's list without those positions. If Apple's
+    /// list differs, nothing is written and the page reloads. After the write Apple's list is
+    /// read once more and checked; a list that isn't the one asked for is reloaded and said.
     pub fn remove_from_playlist(&mut self, playlist: &Collection, rows: &[(usize, Song)]) {
         if !playlist.editable || !playlist.id.starts_with("p.") {
             self.toast = Some("Only your own playlists can be edited.".into());
@@ -105,10 +110,6 @@ impl State {
             return;
         }
         let shown: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
-        let mut ids: Vec<String> = drop.iter().map(|&i| shown[i].clone()).collect();
-        ids.sort();
-        ids.dedup();
-        let every_copy = ids.iter().all(|x| drop.iter().filter(|&&i| shown[i] == *x).count() == shown.iter().filter(|t| *t == x).count());
         let count = drop.len();
         if let Some(Load::Ready(c)) = self.collections.get_mut(&id) {
             for &i in drop.iter().rev() {
@@ -121,13 +122,9 @@ impl State {
             self.save_collection(&c);
         }
         self.ui.sel.clear();
-        if every_copy {
-            let path = format!("/v1/me/library/playlists/{id}/tracks?ids[library-songs]={}&mode=all", ids.join(","));
-            self.write("DELETE", path, None, move |result| Msg::RemovedFromPlaylist { id, name, count, result });
-        } else {
-            self.pl_rewrites.insert(id.clone(), Rewrite { name, shown, drop, entries: Vec::new() });
-            self.request_entries(&id, &format!("/v1/me/library/playlists/{id}/tracks"));
-        }
+        eprintln!("uzumaki: playlist {id}: removing rows {drop:?} of {}; reading Apple's list first", shown.len());
+        self.pl_rewrites.insert(id.clone(), Rewrite { name, shown, drop, entries: Vec::new(), written: false });
+        self.request_entries(&id, &format!("/v1/me/library/playlists/{id}/tracks"));
     }
 
     /// One page of a playlist's entries, as music.apple.com reads them before a reorder.
@@ -140,12 +137,16 @@ impl State {
     }
 
     /// A page of the entries `remove_from_playlist` asked for. After the last page: if Apple's
-    /// list is the one that was on screen, write it back without the removed positions, each
-    /// entry with the type Apple gave it; else reload the page and write nothing.
+    /// list is the one that was on screen, remove the rows (`write_removal`); else reload the
+    /// page and write nothing. After the write, the same read checks what Apple did.
     pub(super) fn playlist_entries(&mut self, id: String, result: Result<Page<(String, String)>, String>) {
         let Some(mut rw) = self.pl_rewrites.remove(&id) else { return };
         let page = match result {
             Ok(page) => page,
+            Err(e) if rw.written => {
+                eprintln!("uzumaki: playlist {id}: couldn't read it back after the removal: {e}");
+                return;
+            }
             Err(e) => {
                 self.toast = Some(format!("Couldn't remove from “{}”: {e}", rw.name));
                 self.reload_collection(&id);
@@ -158,22 +159,50 @@ impl State {
             self.pl_rewrites.insert(id, rw);
             return;
         }
+        if rw.written {
+            return self.check_removal(id, rw);
+        }
         let same = rw.entries.len() == rw.shown.len() && rw.entries.iter().zip(&rw.shown).all(|((a, _), b)| a == b);
         if !same {
+            eprintln!("uzumaki: playlist {id}: Apple's list ({} entries) isn't the page's ({}); nothing written", rw.entries.len(), rw.shown.len());
             self.toast = Some(format!("“{}” changed on Apple Music, so nothing was removed. It has been reloaded.", rw.name));
             self.reload_collection(&id);
             return;
         }
-        let data: Vec<serde_json::Value> = rw
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| rw.drop.binary_search(i).is_err())
-            .map(|(_, (eid, kind))| serde_json::json!({"id": eid, "type": kind}))
-            .collect();
-        let (name, count) = (rw.name, rw.drop.len());
-        let path = format!("/v1/me/library/playlists/{id}/tracks");
-        self.write("PUT", path, Some(serde_json::json!({ "data": data })), move |result| Msg::RemovedFromPlaylist { id, name, count, result });
+        self.write_removal(id, rw);
+    }
+
+    /// Apple's whole list is `rw.entries` (the page's): drop `rw.drop` from it. One `DELETE …
+    /// mode=all` when those rows are every copy of their songs in it, else a `PUT` of the list
+    /// without them, each entry with the type Apple gave it.
+    fn write_removal(&mut self, id: String, mut rw: Rewrite) {
+        let mut ids: Vec<&str> = rw.drop.iter().map(|&i| rw.entries[i].0.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let copies = |x: &str| rw.entries.iter().filter(|(e, _)| e == x).count();
+        let every_copy = ids.iter().all(|x| rw.drop.iter().filter(|&&i| rw.entries[i].0 == *x).count() == copies(x));
+        let (name, count) = (rw.name.clone(), rw.drop.len());
+        let (cb_id, cb_name) = (id.clone(), name.clone());
+        let done = move |result| Msg::RemovedFromPlaylist { id: cb_id, name: cb_name, count, result };
+        if every_copy {
+            eprintln!("uzumaki: playlist {id}: DELETE mode=all of {} song(s), every copy of each", ids.len());
+            let path = format!("/v1/me/library/playlists/{id}/tracks?ids[library-songs]={}&mode=all", ids.join(","));
+            self.write("DELETE", path, None, done);
+        } else {
+            let data: Vec<serde_json::Value> = rw
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| rw.drop.binary_search(i).is_err())
+                .map(|(_, (eid, kind))| serde_json::json!({"id": eid, "type": kind}))
+                .collect();
+            eprintln!("uzumaki: playlist {id}: PUT {} of {} entries (rows {:?} left out)", data.len(), rw.entries.len(), rw.drop);
+            let path = format!("/v1/me/library/playlists/{id}/tracks");
+            self.write("PUT", path, Some(serde_json::json!({ "data": data })), done);
+        }
+        rw.written = true;
+        rw.entries.clear();
+        self.pl_rewrites.insert(id, rw);
     }
 
     pub(super) fn removed_from_playlist(&mut self, id: String, name: String, count: usize, result: Result<(), String>) {
@@ -183,12 +212,36 @@ impl State {
                     1 => format!("Removed from “{name}”"),
                     n => format!("Removed {n} songs from “{name}”"),
                 });
+                // Read Apple's list back to check that only those rows went.
+                if self.pl_rewrites.get(&id).is_some_and(|rw| rw.written) {
+                    self.request_entries(&id, &format!("/v1/me/library/playlists/{id}/tracks"));
+                }
             }
             Err(e) => {
+                self.pl_rewrites.remove(&id);
                 self.toast = Some(format!("Couldn't remove from “{name}”: {e}"));
                 self.reload_collection(&id);
             }
         }
+    }
+
+    /// Apple's list after a removal (`rw.entries`) against the list asked for: the one that was
+    /// on screen without the removed rows. Anything else is reloaded, said and logged.
+    fn check_removal(&mut self, id: String, rw: Rewrite) {
+        let want: Vec<&String> = rw.shown.iter().enumerate().filter(|(i, _)| rw.drop.binary_search(i).is_err()).map(|(_, x)| x).collect();
+        let got: Vec<&String> = rw.entries.iter().map(|(x, _)| x).collect();
+        if got == want {
+            eprintln!("uzumaki: playlist {id}: checked, Apple's list is the one asked for ({} entries)", got.len());
+            return;
+        }
+        let lost = want.len().saturating_sub(got.len());
+        eprintln!("uzumaki: playlist {id}: Apple's list after the removal has {} entries, {} were asked for", got.len(), want.len());
+        self.toast = Some(if lost > 0 {
+            format!("Apple Music removed more than asked from “{}” ({lost} more). It has been reloaded.", rw.name)
+        } else {
+            format!("“{}” on Apple Music isn't what was asked for. It has been reloaded.", rw.name)
+        });
+        self.reload_collection(&id);
     }
 
     /// Forgets the copy of playlist `id` (memory and disk) and loads what Apple really has.
@@ -289,13 +342,15 @@ impl State {
     }
 }
 
-/// A pending single-copy removal (`State::remove_from_playlist`): the list that was on screen,
-/// the positions to drop (sorted) and Apple's entries read so far.
+/// A pending removal from a playlist (`State::remove_from_playlist`): the list that was on
+/// screen, the positions to drop (sorted) and Apple's entries read so far; `written` once the
+/// DELETE or PUT went out (the entries read after it are the check).
 pub(super) struct Rewrite {
     name: String,
     shown: Vec<String>,
     drop: Vec<usize>,
     entries: Vec<(String, String)>,
+    written: bool,
 }
 
 /// Library ids: albums "l.…", playlists "p.…", songs "i.…" (catalog ids are digits / "pl.…").

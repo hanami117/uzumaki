@@ -1,0 +1,35 @@
+# Uzumaki
+
+> Uzumaki is a free, open source desktop app for Apple Music, and for the music files on your computer. It runs on Linux, macOS and Windows, is written in Rust and draws its interface on the GPU. Streaming Apple Music needs your own Apple Music subscription; your own files play without one.
+
+Uzumaki plays Apple Music by running Apple's own web player hidden in the background, inside a licensed browser engine, and drawing everything you see itself. You sign in on Apple's own page, so Uzumaki never sees your password. It does not download, convert or decrypt music.
+
+It is an independent project. It is not made by Apple and is not affiliated with or endorsed by Apple. The licence is GPL-3.0-or-later.
+
+## Site
+
+- [Home](https://getuzumaki.app/): what Uzumaki is, an interactive preview of the window, how it works, the uzu terminal player, requirements, download links and a FAQ.
+- [Features](https://getuzumaki.app/features/): the full list of what the app does, by area, with screenshots.
+- [Apple Music on Linux](https://getuzumaki.app/apple-music-linux/): why there is no official Apple Music app for Linux and what Uzumaki does instead.
+
+## Install
+
+- [Uzumaki for macOS](https://getuzumaki.app/download/macos/): the disk image for Apple silicon or Intel, Homebrew, first launch, updates and uninstall.
+- [Uzumaki for Arch Linux](https://getuzumaki.app/download/arch/): the AUR packages uzumaki-bin (prebuilt) and uzumaki (from source).
+- [Uzumaki for Linux, any distro](https://getuzumaki.app/download/linux/): the AppImage for x86_64, or a build from source.
+- [Uzumaki for Windows](https://getuzumaki.app/download/windows/): the per-user installer or a zip, for Windows 10 and 11 on x64.
+
+## Project
+
+- [Source code on GitHub](https://github.com/hanami117/uzumaki): the Rust app, the uzu command and the playback bridge.
+- [README](https://github.com/hanami117/uzumaki/blob/main/README.md): how to build and run it, and the bridge protocol.
+- [Changelog](https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md): every release and what it changed.
+- [Releases](https://github.com/hanami117/uzumaki/releases): the downloads and their checksums.
+- [Licence](https://github.com/hanami117/uzumaki/blob/main/LICENSE): GPL-3.0-or-later.
+
+## Optional
+
+- [Everything in one file](https://getuzumaki.app/llms-full.txt): the whole of the above expanded, for when you want the detail without fetching each page.
+- [Latest version](https://getuzumaki.app/latest.json): the JSON the app itself reads once a day to see whether a new version is out.
+- [Ko-fi](https://ko-fi.com/hanami117): how to support the project.
+- [@Uzumaki_App on X](https://x.com/Uzumaki_App): news about releases.

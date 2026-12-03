@@ -5098,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "apple-native-keyring-store",
  "block2 0.6.2",
@@ -5111,16 +5111,19 @@ dependencies = [
  "libc",
  "lofty",
  "md-5",
+ "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-media-player",
+ "parley",
  "rodio",
  "roxmltree",
  "rune",
  "rune-kit",
  "serde",
  "serde_json",
+ "skrifa",
  "ureq",
  "uzumaki-airplay",
  "uzumaki-cast",
@@ -5136,7 +5139,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-airplay"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "if-addrs",
  "libc",
@@ -5145,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-cast"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "if-addrs",
  "mdns-sd",
@@ -5158,14 +5161,14 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-cli"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "uzumaki-ctl"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "image",
  "libc",
@@ -5180,7 +5183,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-fx"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "image",
  "serde",
@@ -5188,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-fx-web"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "image",
  "uzumaki-fx",

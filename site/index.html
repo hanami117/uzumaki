@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uzumaki: a free Apple Music app for Linux, macOS and Windows</title>
-<meta name="description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics, local files, media keys, a terminal player. AUR, AppImage, Homebrew, Windows installer.">
+<meta name="description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0e11">
 <meta property="og:title" content="Uzumaki: a free Apple Music app for Linux, macOS and Windows">
-<meta property="og:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics, local files, media keys, a terminal player. AUR, AppImage, Homebrew, Windows installer.">
+<meta property="og:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getuzumaki.app/">
 <meta property="og:site_name" content="Uzumaki">
@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@Uzumaki_App">
 <meta name="twitter:title" content="Uzumaki: a free Apple Music app for Linux, macOS and Windows">
-<meta name="twitter:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics, local files, media keys, a terminal player. AUR, AppImage, Homebrew, Windows installer.">
+<meta name="twitter:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta name="twitter:image" content="https://getuzumaki.app/assets/og-v2.jpg">
 <link rel="canonical" href="https://getuzumaki.app/">
 <link rel="icon" href="assets/icon-coral.svg" type="image/svg+xml">
@@ -47,11 +47,11 @@
    "@id": "https://getuzumaki.app/#app",
    "name": "Uzumaki",
    "alternateName": "Uzumaki music player",
-   "description": "A free, GPU-rendered Apple Music desktop client for Linux, macOS and Windows, written in Rust. Synced lyrics, local files in the same queue, media keys and a terminal player, uzu. Streaming needs an Apple Music subscription.",
+   "description": "A free, GPU-rendered Apple Music desktop client for Linux, macOS and Windows, written in Rust. Synced lyrics with romaji and translations, your own music files in the same queue with an equalizer and ReplayGain, listening stats, AirPlay and Chromecast, media keys and a terminal player, uzu. Streaming needs an Apple Music subscription.",
    "url": "https://getuzumaki.app/",
    "operatingSystem": "Linux, macOS, Windows",
    "applicationCategory": "MultimediaApplication",
-   "softwareVersion": "0.4.7",
+   "softwareVersion": "0.4.8",
    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
    "offers": {
     "@type": "Offer",
@@ -342,7 +342,7 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     </li>
     <li class="reveal">
       <h3>Synced lyrics, word by word</h3>
-      <p>Lyrics glide along with the song and fill in word by word when Apple has word timing, or line by line when it doesn't. Read them full screen, or in a panel beside whatever you're browsing.</p>
+      <p>Lyrics glide along with the song and fill in word by word when Apple has word timing. Read them full screen, or in a panel beside whatever you're browsing. Japanese, Korean and Chinese songs can show romaji under each line, and a translation under that. Your own files get lyrics too: a <code>.lrc</code> file, their own tags, or LRCLIB.</p>
     </li>
     <li class="reveal">
       <h3>Now Playing, with backgrounds</h3>
@@ -350,15 +350,27 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     </li>
     <li class="reveal">
       <h3>Your own files, in the same queue</h3>
-      <p>Point it at your music folders. FLAC, MP3, AAC/M4A, ALAC, Vorbis and WAV play inside the app and mix with Apple Music songs in one queue. Local files have their own page and search tab.</p>
+      <p>Point it at your music folders. FLAC, MP3, AAC/M4A, ALAC, Vorbis and WAV play inside the app and mix with Apple Music songs in one queue. Files with no tags are named from their file and folders. Star them, add them to your Apple Music playlists, or use Uzumaki as a local player with no subscription at all.</p>
     </li>
     <li class="reveal">
       <h3>Media keys, tray and notifications</h3>
-      <p>MPRIS on Linux, Now Playing on macOS and the media overlay on Windows, so media keys and desktop widgets just work. A tray icon with playback controls, optional close-to-tray, song-change notifications, and hook scripts that run on every song change. AirPlay speakers on macOS and Linux, and Chromecast (off by default) on macOS and Linux.</p>
+      <p>MPRIS on Linux, Now Playing on macOS and the media overlay on Windows, so media keys and desktop widgets just work. The tray menu holds the song, the controls, Shuffle, Repeat and a volume submenu; on a Mac the same menu sits in the menu bar, with a volume slider. Song notifications, close-to-tray, start at login and hook scripts too.</p>
     </li>
     <li class="reveal">
       <h3>Your whole library, fast</h3>
-      <p>Library, albums, artists, playlists, Favourite Songs, New, Radio and Made for You. The library is kept on disk, so it opens at once and you can browse it offline. Create and edit playlists, mark favourites, and pick light or dark.</p>
+      <p>Library, albums, artists, playlists, Favourite Songs, New, Radio and Made for You, kept on disk so it opens at once and browses offline. Songs tables show the columns you choose, sort names the way Apple Music sorts them, and have a scroll bar you can drag across 20,000 songs.</p>
+    </li>
+    <li class="reveal">
+      <h3>Sound tools for your files</h3>
+      <p>Settings &rsaquo; Sound, for the music on your computer: ReplayGain so everything plays at one loudness, a ten-band equalizer with presets, gapless playback, crossfade, and a speed control from 0.5&times; to 2&times;. It reaches AirPlay and Chromecast speakers too. Apple Music songs always play as Apple sends them.</p>
+    </li>
+    <li class="reveal">
+      <h3>What you really listened to</h3>
+      <p>A Stats page that counts the time songs actually played, not the time the app was open: this month, your streak, your top songs, artists and albums, and when in the day you listen. From December, a yearly recap you can save as a picture. It stays on your computer and is never sent anywhere.</p>
+    </li>
+    <li class="reveal">
+      <h3>Speakers around the house</h3>
+      <p>AirPlay on macOS and Linux: HomePods and other speakers, one or several in sync, each with its own volume. A stereo pair or an Apple TV&rsquo;s home theater plays on every HomePod of the set. Chromecast too (off by default), which plays your own files on the TV itself.</p>
     </li>
     <li class="reveal wide" id="discord">
       <div>
@@ -377,6 +389,8 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
       </div>
     </li>
   </ul>
+
+  <p class="reveal"><a class="more" href="/features/">Everything Uzumaki does, in full &rarr;</a></p>
 
   <div class="gallery stagger">
     <figure class="shot reveal">
@@ -398,6 +412,26 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
       <img src="assets/shots/appearance.webp" width="1360" height="860" loading="lazy" decoding="async"
            alt="Settings, Appearance: a halftone swirl preview, theme choice, three app icon styles and a docked or floating player.">
       <figcaption>Appearance settings: backgrounds, theme, icon and player style.</figcaption>
+    </figure>
+    <figure class="shot reveal">
+      <img src="assets/shots/lyrics-romaji.webp" width="1360" height="860" loading="lazy" decoding="async"
+           alt="An album page with the lyrics panel open: buttons for Original, Romaji, Both and Translation, and each Japanese line with its romaji and its English translation underneath.">
+      <figcaption>Romaji under each line, and the translation under that.</figcaption>
+    </figure>
+    <figure class="shot reveal">
+      <img src="assets/shots/equalizer.webp" width="1360" height="860" loading="lazy" decoding="async"
+           alt="Settings, Sound: the equalizer switched on, a row of presets with Custom selected, and ten band sliders from 31 Hz to 16 kHz.">
+      <figcaption>A ten-band equalizer for the files on your computer.</figcaption>
+    </figure>
+    <figure class="shot reveal">
+      <img src="assets/shots/stats.webp" width="1360" height="860" loading="lazy" decoding="async"
+           alt="The Stats page: 13 hours 19 minutes this month, a 6 day streak, 237 plays, and lists of top songs and top artists with their times.">
+      <figcaption>Stats: the time you really listened.</figcaption>
+    </figure>
+    <figure class="shot reveal">
+      <img src="assets/shots/speakers.webp" width="1360" height="860" loading="lazy" decoding="async"
+           alt="The AirPlay picker: a Bedroom HomePod and a Living Room stereo pair ticked and playing together, each with its own volume, plus two Chromecast televisions.">
+      <figcaption>Two AirPlay speakers in sync, one of them a stereo pair.</figcaption>
     </figure>
   </div>
 </section>
@@ -533,7 +567,7 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     <li class="reveal">
       <span class="n">01</span>
       <h3>Install</h3>
-      <p>On Arch, from the AUR; on other Linux, as an AppImage or from source; on macOS, the DMG or Homebrew; on Windows, the installer or a zip. Version 0.4.7 is out for Linux, macOS and Windows: see <a href="#download">Download</a>.</p>
+      <p>On Arch, from the AUR; on other Linux, as an AppImage or from source; on macOS, the DMG or Homebrew; on Windows, the installer or a zip. Version 0.4.8 is out for Linux, macOS and Windows: see <a href="#download">Download</a>.</p>
     </li>
     <li class="reveal">
       <span class="n">02</span>
@@ -543,7 +577,7 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     <li class="reveal">
       <span class="n">03</span>
       <h3>Play</h3>
-      <p>Open a song, an album or a playlist. Apple Music songs and your own files share one queue, with synced lyrics, media keys and a tray icon.</p>
+      <p>Open a song, an album or a playlist. Apple Music songs and your own files share one queue, with synced lyrics, media keys and a tray icon. Send the music to a HomePod or a Chromecast, and see what you really listened to on the Stats page.</p>
     </li>
     <li class="reveal">
       <span class="n">04</span>
@@ -632,7 +666,7 @@ Juniper Vale - Small Rooms
 <section class="wrap dl" id="download" aria-labelledby="dl-h">
   <span class="eyebrow reveal"><b>05</b> &middot; download</span>
   <h2 id="dl-h" class="reveal">Get Uzumaki</h2>
-  <p class="lead reveal">The latest beta, version 0.4.7, is out for Linux, macOS and Windows. Free and open source under the GPL. Each system has an install page, and <a href="/apple-music-linux/">Apple Music on Linux</a> sums up what you get on Linux.</p>
+  <p class="lead reveal">The latest beta, version 0.4.8, is out for Linux, macOS and Windows. Free and open source under the GPL. Each system has an install page, and <a href="/apple-music-linux/">Apple Music on Linux</a> sums up what you get on Linux.</p>
   <div class="dl-grid stagger">
     <div class="card reveal" id="download-macos">
       <h3>macOS</h3>
@@ -683,7 +717,7 @@ Juniper Vale - Small Rooms
       <a class="more" href="/download/windows/">Windows install guide &rarr;</a>
     </div>
   </div>
-  <p class="note reveal">Once a day Uzumaki asks this site whether a new version is out and tells you; it never downloads or installs anything by itself. Settings &rarr; Advanced turns it off. Checksums are on the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.7">release page</a>.</p>
+  <p class="note reveal">Once a day Uzumaki asks this site whether a new version is out and tells you; it never downloads or installs anything by itself. Settings &rarr; Advanced turns it off. Checksums are on the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.8">release page</a>.</p>
 </section>
 
 <section class="wrap faq" id="faq" aria-labelledby="faq-h">
@@ -717,7 +751,7 @@ Juniper Vale - Small Rooms
 
   <details class="reveal">
     <summary>Do lyrics work for every song?</summary>
-    <p>Lyrics come from Apple Music, so they show when Apple has them. Many songs are timed word by word, others line by line, and some have plain lyrics only. Local files don't have lyrics yet.</p>
+    <p>Lyrics come from Apple Music, so they show when Apple has them. Many songs are timed word by word, others line by line, and some have plain lyrics only. Where Apple has a pronunciation or a translation, you can read the song in romaji, or with the translation under each line. Your own files have lyrics too: a <code>.lrc</code> file beside the song, the lyrics tags inside it, a <code>.txt</code> beside it, or a look-up at <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>.</p>
   </details>
 
   <details class="reveal">
@@ -731,8 +765,28 @@ Juniper Vale - Small Rooms
   </details>
 
   <details class="reveal">
+    <summary>Can I use Uzumaki without an Apple Music subscription?</summary>
+    <p>Yes, as a player for the music files on your computer. At the first start, choose local files only and pick your music folders. You get the songs, albums, artists and folders, favourites, playlists, lyrics, the sound tools, the stats and <code>uzu</code>. Only the Apple Music parts need a subscription, and you can sign in later.</p>
+  </details>
+
+  <details class="reveal">
+    <summary>Is there an equalizer?</summary>
+    <p>Yes, for the files on your computer (Settings &rarr; Sound): ten bands from 31 Hz to 16 kHz, &plusmn;12 dB, with presets and your own Custom bands. The same page has ReplayGain, gapless playback, crossfade and a speed control. It all reaches AirPlay and Chromecast speakers too. Apple Music songs always play as Apple sends them, so none of it applies to them.</p>
+  </details>
+
+  <details class="reveal">
+    <summary>Does Uzumaki count what I listen to?</summary>
+    <p>Yes, on your computer only. The Stats page counts the time songs actually played, with your top songs, artists and albums, your streak and a listening clock, and from December a yearly recap you can save as a picture. The history is one small file a month on your disk and is never sent anywhere. Settings &rarr; Advanced can pause it or clear it.</p>
+  </details>
+
+  <details class="reveal">
+    <summary>Can it play to HomePods or a Chromecast?</summary>
+    <p>Yes, on macOS and Linux. AirPlay plays to one speaker or several in sync, each with its own volume; a stereo pair of HomePods, or the HomePods of an Apple TV&rsquo;s home theater, counts as one speaker and plays on all of them. Chromecast is off by default (Settings &rarr; Speakers): Google TVs and Cast speakers then show up in the same picker, and your own files are played by the TV itself when it can. Neither is available on Windows.</p>
+  </details>
+
+  <details class="reveal">
     <summary>When can I download it?</summary>
-    <p>Now: version 0.4.7 is out for Linux (AUR and AppImage), macOS and Windows. The <a href="#download">Download</a> section has an install page for each system, and releases appear on the <a href="https://github.com/hanami117/uzumaki/releases">GitHub releases page</a>.</p>
+    <p>Now: version 0.4.8 is out for Linux (AUR and AppImage), macOS and Windows. The <a href="#download">Download</a> section has an install page for each system, and releases appear on the <a href="https://github.com/hanami117/uzumaki/releases">GitHub releases page</a>.</p>
   </details>
 
   <details class="reveal">
@@ -742,7 +796,7 @@ Juniper Vale - Small Rooms
 
   <details class="reveal">
     <summary>Is there a Windows version?</summary>
-    <p>Yes, since version 0.3.0, for Windows 10 and 11 on x64. Download the installer or a zip: see the <a href="/download/windows/">Windows install guide</a>. It plays Apple Music, local files and has media keys, a tray icon, notifications, Discord status and the <code>uzu</code> command. AirPlay isn&rsquo;t available on Windows. Uzumaki isn&rsquo;t code-signed yet, so SmartScreen warns you the first time.</p>
+    <p>Yes, since version 0.3.0, for Windows 10 and 11 on x64. Download the installer or a zip: see the <a href="/download/windows/">Windows install guide</a>. It plays Apple Music, local files and has media keys, a tray icon, notifications, Discord status and the <code>uzu</code> command. AirPlay, Chromecast and hook scripts aren&rsquo;t available on Windows. Uzumaki isn&rsquo;t code-signed yet, so SmartScreen warns you the first time.</p>
   </details>
 
   <details class="reveal">
@@ -766,7 +820,7 @@ Juniper Vale - Small Rooms
     </div>
     <p class="foot-social"><a href="https://x.com/Uzumaki_App" target="_blank" rel="me noopener"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.78L17.75 3zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43z"/></svg> Follow @Uzumaki_App on X</a> <a href="https://ko-fi.com/hanami117" target="_blank" rel="me noopener"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3 5.5h14V13a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V5.5zm7 9.3 2.7-2.6a1.7 1.7 0 0 0-2.4-2.4l-.3.3-.3-.3a1.7 1.7 0 0 0-2.4 2.4L10 14.8zM17 7.5h1.2a3.3 3.3 0 0 1 0 6.6H17v-2h1.2a1.3 1.3 0 0 0 0-2.6H17v-2zM2.5 19.8h15v1.7h-15z"/></svg> Support Uzumaki on Ko-fi</a></p>
     <p class="foot-contact">Install: <a href="/download/macos/">macOS</a> · <a href="/download/arch/">Arch Linux</a> · <a href="/download/linux/">AppImage · any distro</a> · <a href="/download/windows/">Windows</a></p>
-    <p class="foot-contact"><a href="/apple-music-linux/">Apple Music on Linux</a> · <a href="https://github.com/hanami117/uzumaki">GitHub</a> · <a href="https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md">Changelog</a> · License: <a href="https://github.com/hanami117/uzumaki/blob/main/LICENSE">GPL-3.0</a></p>
+    <p class="foot-contact"><a href="/features/">Features</a> · <a href="/apple-music-linux/">Apple Music on Linux</a> · <a href="https://github.com/hanami117/uzumaki">GitHub</a> · <a href="https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md">Changelog</a> · License: <a href="https://github.com/hanami117/uzumaki/blob/main/LICENSE">GPL-3.0</a></p>
     <p class="foot-contact">Questions or ideas: <a href="mailto:hello@getuzumaki.app">hello@getuzumaki.app</a> · Help with the app: <a href="mailto:support@getuzumaki.app">support@getuzumaki.app</a></p>
     <p class="disclaimer">Uzumaki is an independent project, not affiliated with or endorsed by Apple. Apple Music is a trademark of Apple Inc.</p>
     <p class="fine">Uzumaki streams through Apple's own web player and does not download, convert or decrypt music.</p>

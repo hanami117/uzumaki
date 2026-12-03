@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-03
+
+Songs tables you set up yourself: choose the columns, sort by Album Artist, and scroll bars for long lists. Names now sort the way Apple Music sorts them. Intel Macs get a disk image of their own. You need an Apple Music subscription to stream; local files play without one.
+
 ### Added
 - **Subsonic servers** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third source,
   beside Apple Music and your own files, in either mode. Settings → Subsonic: the server's address, your user name
@@ -29,12 +33,6 @@ takes each release's notes from its section here.
   the AirPlay helper. macOS 13 or later. The Apple silicon DMG keeps its names. Homebrew installs the right one for
   your Mac (`brew install --cask hanami117/uzumaki/uzumaki`), and the update notice on an Intel Mac offers the
   Intel DMG.
-- **Sort songs by Album Artist.** The songs tables (Library → Songs, playlists as Songs, Local Files, a local
-  artist's or folder's songs) have an **Album Artist** column: click its header to sort by it, again to reverse.
-  Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists
-  sit with their album. For local files it is the album artist tag; for Apple Music library songs it is the artist
-  of the library album they are on (Apple doesn't send it with the song); without one it is the song's artist. The
-  column is hidden by default, as in Apple Music: right-click the column headers to show it.
 - **Choose the songs table's columns,** as in Apple Music: right-click (or Control-click) the column headers for a
   menu of the columns with checkmarks, and click one to show or hide it: Artist, Album Artist, Album, Track Number
   (new), Genre, Year and Time. Title always shows. The choice applies to every songs table (Library → Songs,
@@ -42,6 +40,12 @@ takes each release's notes from its section here.
   table shows what it showed in 0.4.7 (Title, Artist, Album, Genre, Year, Time). Hiding the column a list is
   sorted by puts that list back to its usual sort, and a message says so. In a narrow window the columns you chose
   still make room for the title, the least important first.
+- **Sort songs by Album Artist.** The songs tables (Library → Songs, playlists as Songs, Local Files, a local
+  artist's or folder's songs) have an **Album Artist** column: click its header to sort by it, again to reverse.
+  Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists
+  sit with their album. For local files it is the album artist tag; for Apple Music library songs it is the artist
+  of the library album they are on (Apple doesn't send it with the song); without one it is the song's artist. The
+  column is hidden by default, as in Apple Music: right-click the column headers to show it.
 - **Scroll bars on long lists:** songs tables, album and artist lists, playlists, search, Home and Stats have a thin
   scroll bar at the right edge that shows while you scroll or when the pointer nears the edge (always, if your system
   is set to show scroll bars always). Drag its thumb to go anywhere at once, even in a list of 20,000 songs, or click
@@ -57,6 +61,18 @@ takes each release's notes from its section here.
 ### Fixed
 - Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
   (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
+- **Names in more scripts no longer show as empty boxes.** Song titles, artists and albums written in Yi (such as
+  the duo of Sheena Ringo and Daiki Tsuneta), Armenian, Ethiopic (Amharic), Gurmukhi, Gujarati, Oriya, Tamil, Telugu,
+  Kannada, Malayalam, Sinhala, Lao, Khmer, Myanmar, Tibetan, Mongolian, Cherokee, Canadian Syllabics, Tifinagh,
+  Thaana and N'Ko now draw, in the player bar, Now Playing, Up Next, lists and search. Uzumaki uses the fonts your
+  system already has for them (on Linux, the Noto fonts of those scripts); none is bundled. Japanese, Chinese,
+  Korean, Cyrillic, Greek, Arabic, Hebrew, Thai, Hindi and emoji looked right before and look exactly the same.
+- **Remove from Playlist could take every copy of a song.** In a playlist that holds a song more than once,
+  removing one row could remove all of that song's rows on Apple Music when the page didn't show the whole playlist
+  yet (its later songs still loading, a page that failed to load, past the first 1,000 songs, or a copy added on
+  another device since). Uzumaki now reads the whole playlist from Apple Music before it changes anything, and
+  removes exactly the selected rows; if Apple's playlist isn't the one on screen, nothing is removed and the page
+  reloads. Afterwards it reads the playlist back, and if Apple Music did anything else the page reloads and says so.
 
 ## [0.4.7] - 2026-11-30
 

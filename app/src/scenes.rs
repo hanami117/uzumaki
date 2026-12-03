@@ -117,6 +117,14 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("player-bar-no-art", player_bar_no_art),
     ("now-playing-untagged", now_playing_untagged),
     ("player-bar-untagged", player_bar_untagged),
+    // Song data in other scripts (Japanese, Chinese, Korean, Cyrillic, Greek, Arabic, Hebrew,
+    // Thai, emoji): every glyph must draw, none as tofu boxes.
+    ("scripts-songs", scripts_songs),
+    ("scripts-player-bar", |s| { scripts_songs(s); s.route = Route::Home; }),
+    ("scripts-now-playing", |s| { scripts_songs(s); s.ui.now_playing = true; }),
+    ("scripts-up-next", scripts_up_next),
+    ("scripts-search", scripts_search),
+    ("scripts-coverage", scripts_coverage),
     ("up-next", up_next),
     ("up-next-station", up_next_station),
     ("now-playing-queue-station", now_playing_queue_station),
@@ -3133,4 +3141,116 @@ fn settings_subsonic(s: &mut State, what: &str) {
 /// First visit: the switch is off and nothing is set up.
 fn settings_subsonic_empty(s: &mut State) {
     settings_page(s, crate::ui::settings::Tab::Subsonic);
+}
+
+/// (title, artist, album) in the scripts a library holds besides Latin.
+pub const SCRIPT_SONGS: [(&str, &str, &str); 12] = [
+    ("丸の内サディスティック", "ꉈꀧ꒒꒒ꁄꍈꍈꀧ꒦ꉈ ꉣꅔꎡꅔꁕꁄ, Sheena Ringo & Daiki Tsuneta", "無罪モラトリアム"),
+    ("あなた", "宇多田ヒカル", "初恋"),
+    ("稻香", "周杰倫", "魔杰座"),
+    ("팔레트", "아이유", "Palette"),
+    ("Звезда по имени Солнце", "Кино", "Звезда по имени Солнце"),
+    ("Искала", "Земфира", "Вендетта"),
+    ("Τα παιδιά του Πειραιά", "Μάνος Χατζιδάκις", "Ποτέ την Κυριακή"),
+    ("شايف البحر", "فيروز", "معرفتي"),
+    ("שיר לשלום", "עומר אדם", "מוזיקה"),
+    ("คิดถึง", "ปาล์มมี่", "ปาล์มมี่"),
+    ("Fire 🔥 & Rain 🌧\u{fe0f}", "BTS (방탄소년단)", "Love Yourself 結 ❤\u{fe0f}"),
+    ("群青日和", "東京事変", "教育"),
+];
+
+fn script_song(i: usize) -> Song {
+    let (title, artist, album) = SCRIPT_SONGS[i % SCRIPT_SONGS.len()];
+    let mut t = song(i % 8, i as u32 % 9);
+    t.id = format!("script-{i}");
+    t.title = title.into();
+    t.artist = artist.into();
+    t.album = album.into();
+    t
+}
+
+/// Library → Songs, all of them in other scripts, playing Sheena Ringo's song (the bug report).
+fn scripts_songs(s: &mut State) {
+    base(s);
+    s.route = Route::Library(LibraryTab::Songs);
+    s.library_songs = Paged::ready((0..SCRIPT_SONGS.len()).map(script_song).collect());
+    s.playback.song = Some(script_song(0));
+}
+
+fn scripts_up_next(s: &mut State) {
+    scripts_songs(s);
+    let context: Vec<Song> = (0..SCRIPT_SONGS.len()).map(script_song).collect();
+    s.queue = PlayQueue::start(&context, 0, false, "無罪モラトリアム", Default::default());
+    s.playback.song = s.queue.current().cloned();
+    s.settings.right_panel = true;
+    s.settings.right_tab = crate::settings::RightTab::Queue;
+}
+
+fn scripts_search(s: &mut State) {
+    base(s);
+    s.playback.song = Some(script_song(0));
+    s.route = Route::Search;
+    s.search_query = "椎名林檎".into();
+    s.search_seq = 1;
+    s.search = Load::Ready(SearchResults {
+        songs: (0..8).map(script_song).collect(),
+        albums: vec![],
+        playlists: vec![playlist_item(2, "日本の歌 🌸"), playlist_item(5, "Русский рок")],
+    });
+}
+
+/// One line per script a song's tags can be in: (script, sample). Yi first, the bug report's
+/// artist (Apple's name for Sheena Ringo & Daiki Tsuneta's duo is written in Yi syllables).
+pub const SCRIPT_SAMPLES: [(&str, &str); 34] = [
+    ("Yi", "ꉈꀧ꒒꒒ꁄꍈꍈꀧ꒦ꉈ ꉣꅔꎡꅔꁕꁄ"),
+    ("Japanese", "椎名林檎 「丸の内」、ｱｲｳ"),
+    ("Chinese", "周杰倫 稻香 ㄅㄆㄇ"),
+    ("Korean", "아이유 팔레트"),
+    ("Fullwidth", "ＡＢＣ　１２３！"),
+    ("Cyrillic", "Земфира Ӂ Ґ Є Љ"),
+    ("Greek", "Μάνος Χατζιδάκις ἄλφα"),
+    ("Vietnamese", "Tiếng Việt Mỹ Tâm"),
+    ("Arabic", "فيروز"),
+    ("Hebrew", "עומר אדם"),
+    ("Thai", "ปาล์มมี่"),
+    ("Devanagari", "हिन्दी गाना"),
+    ("Bengali", "বাংলা গান"),
+    ("Tamil", "தமிழ் பாடல்"),
+    ("Telugu", "తెలుగు పాట"),
+    ("Kannada", "ಕನ್ನಡ ಹಾಡು"),
+    ("Malayalam", "മലയാളം പാട്ട്"),
+    ("Gujarati", "ગુજરાતી ગીત"),
+    ("Gurmukhi", "ਪੰਜਾਬੀ ਗੀਤ"),
+    ("Sinhala", "සිංහල ගීතය"),
+    ("Georgian", "ქართული სიმღერა"),
+    ("Armenian", "Հայերեն երգ"),
+    ("Ethiopic", "አማርኛ ዘፈን"),
+    ("Khmer", "ចម្រៀងខ្មែរ"),
+    ("Lao", "ເພງລາວ"),
+    ("Myanmar", "မြန်မာ သီချင်း"),
+    ("Tibetan", "བོད་ཀྱི་གཞས"),
+    ("Mongolian", "ᠮᠣᠩᠭᠣᠯ"),
+    ("Cherokee", "ᏣᎳᎩ"),
+    ("Syllabics", "ᐃᓄᒃᑎᑐᑦ"),
+    ("Tifinagh", "ⵜⴰⵎⴰⵣⵉⵖⵜ"),
+    ("Emoji", "🔥🌧\u{fe0f}❤\u{fe0f}🎵👩‍🎤"),
+    ("Symbols", "♪ ★ → ✓ ⌘"),
+    ("Math", "𝐀𝔸 ℝ"),
+];
+
+/// Every sample as a library song (title: the sample, artist: the script's name in English,
+/// album: the sample again), and the Yi one playing: one look shows any tofu.
+fn scripts_coverage(s: &mut State) {
+    base(s);
+    s.route = Route::Library(LibraryTab::Songs);
+    let items: Vec<Song> = SCRIPT_SAMPLES.iter().enumerate().map(|(i, (name, sample))| {
+        let mut t = song(i % 8, i as u32 % 9);
+        t.id = format!("sample-{i}");
+        t.title = (*sample).into();
+        t.artist = (*name).into();
+        t.album = (*sample).into();
+        t
+    }).collect();
+    s.playback.song = Some(script_song(0));
+    s.library_songs = Paged::ready(items);
 }

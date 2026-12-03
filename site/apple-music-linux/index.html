@@ -87,7 +87,7 @@
       <span>Uzumaki</span>
     </a>
     <nav aria-label="Sections">
-      <a href="/#features">Features</a>
+      <a href="/features/">Features</a>
       <a href="/#how">How it works</a>
       <a href="/#uzu">uzu</a>
       <a href="/#requirements">Requirements</a>
@@ -134,17 +134,24 @@
     <h2>What you get</h2>
     <ul>
       <li><b>Synced lyrics, word by word.</b> Lyrics fill in word by word when Apple has word timing, or line by line when it doesn&rsquo;t. Read them full screen in Now Playing or in a side panel next to whatever you&rsquo;re browsing.</li>
+      <li><b>Romaji and translations.</b> Where Apple has a pronunciation (romaji for Japanese, romanised Korean and Chinese) or a translation, you can read the song as written, in romaji, or both, with the translation under each line. Japanese songs without Apple&rsquo;s own get an approximate romaji worked out on your computer.</li>
       <li><b>AutoPlay and stations.</b> When your queue, album or playlist ends, AutoPlay keeps going with similar songs, as in Apple&rsquo;s apps. Create a station from any song or artist.</li>
       <li><b>Animated artwork.</b> Albums with a motion cover play it on the album page and in Now Playing (on Linux this uses <code>ffmpeg</code>). Always, Now Playing only, or off.</li>
       <li><b>Your library, fast.</b> Albums, artists, songs, playlists, Favourite Songs, New, Radio and Made for You. The library is kept on disk, so it opens at once and you can browse it offline. Create and edit playlists.</li>
-      <li><b>Local files in the same queue.</b> FLAC, MP3, AAC/M4A, ALAC, Vorbis and WAV from your own music folders play inside the app, mixed with Apple Music songs. Add them to your Apple Music playlists too (they stay on this computer), or make an Uzumaki playlist that mixes both. No subscription? Use Uzumaki as a local music player only.</li>
-      <li><b>AirPlay speakers.</b> Play to HomePods and other AirPlay speakers on your network, one or several in sync. The AUR packages, the AppImage and <code>install.sh</code> include the AirPlay helper; a VPN kill switch or firewall must let mDNS multicast through (see the <a href="/#faq">FAQ</a>).</li>
-      <li><b>Media keys and desktop widgets.</b> Uzumaki registers with MPRIS, so media keys, the KDE and GNOME media widgets and <code>playerctl</code> control it. There&rsquo;s also a tray icon, song-change notifications and hook scripts.</li>
+      <li><b>Local files in the same queue.</b> FLAC, MP3, AAC/M4A, ALAC, Vorbis and WAV from your own music folders play inside the app, mixed with Apple Music songs. Files with no tags are named from their file and folders. Add them to your Apple Music playlists too (they stay on this computer), or make an Uzumaki playlist that mixes both. No subscription? Use Uzumaki as a local music player only.</li>
+      <li><b>Lyrics for your own files.</b> A <code>.lrc</code> file beside the song, the lyrics tags inside it, a <code>.txt</code> beside it, or a look-up at <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>, which can also be saved as <code>.lrc</code> files next to your songs.</li>
+      <li><b>Sound tools for those files.</b> ReplayGain so everything plays at one loudness, a ten-band equalizer with presets, gapless playback, crossfade and a speed control from 0.5&times; to 2&times;. Apple Music songs always play as Apple sends them.</li>
+      <li><b>Listening stats.</b> A Stats page that counts the time songs actually played, with your top songs, artists and albums, a streak and a listening clock, and a yearly recap from December that you can save as a picture. It stays on your computer: one small file a month in <code>~/.local/share/uzumaki/listening/</code>.</li>
+      <li><b>AirPlay speakers.</b> Play to HomePods and other AirPlay speakers on your network, one or several in sync, each with its own volume. A stereo pair of HomePods, or the HomePods of an Apple TV&rsquo;s home theater, counts as one speaker and plays on all of them. The AUR packages, the AppImage and <code>install.sh</code> include the AirPlay helper; a VPN kill switch or firewall must let mDNS multicast through (see the <a href="/#faq">FAQ</a>).</li>
+      <li><b>Chromecast,</b> off by default (Settings &rsaquo; Speakers). Google TVs and Cast speakers show up in the same picker. Your own files are played by the TV itself when it can, so there is no delay and seeks are instant.</li>
+      <li><b>Media keys and desktop widgets.</b> Uzumaki registers with MPRIS, so media keys, the KDE and GNOME media widgets and <code>playerctl</code> control it. There&rsquo;s also song-change notifications, hook scripts and start at login.</li>
+      <li><b>A proper tray menu.</b> Its own StatusNotifierItem, with the song on top, Play/Pause, Previous, Next, Shuffle and AutoPlay with checkmarks, Repeat as a submenu, a Volume submenu and Show Uzumaki. Scrolling over the tray icon changes the volume.</li>
+      <li><b>Songs tables you set up.</b> Right-click the headers to choose the columns (Artist, Album Artist, Album, Track Number, Genre, Year, Time), sort by any of them, and drag the scroll bar across a list of 20,000 songs. Names sort the way Apple Music sorts them.</li>
       <li><b>A terminal player, <code>uzu</code>.</b> Control the running app from scripts and key bindings the way <code>mpc</code> controls mpd, or type <code>uzu</code> for a full-screen terminal player with your queue, playlists, search, albums and lyrics. It works over SSH too.</li>
       <li><b>Show it on Discord.</b> An optional setting, off by default: your Discord profile shows &ldquo;Listening to Uzumaki&rdquo; with the song, artist, cover and a progress bar. Apple Music and local files both work, including Flatpak and Snap Discord. It needs the Discord desktop app.</li>
       <li><b>Themes and backgrounds.</b> Dark, light or follow the system. Put Uzumaki&rsquo;s swirl, your own picture or the playing cover behind the app, with dither, ASCII, halftone, scanline or blur effects. Every keyboard shortcut can be changed.</li>
     </ul>
-    <p>The <a href="/#features">home page</a> has an interactive preview of the window and more screenshots.</p>
+    <p>The full list is on the <a href="/features/">features page</a>, and the <a href="/#features">home page</a> has an interactive preview of the window and more screenshots.</p>
 
     <h2>Install on Arch Linux</h2>
     <p>Two packages are in the AUR. <code>uzumaki-bin</code> installs the prebuilt app and needs no build; <code>uzumaki</code> builds from source. Pick one: they conflict with each other. Both update with the rest of your system.</p>
@@ -203,7 +210,7 @@
     </div>
     <p class="foot-social"><a href="https://x.com/Uzumaki_App" target="_blank" rel="me noopener"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.78L17.75 3zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43z"/></svg> Follow @Uzumaki_App on X</a> <a href="https://ko-fi.com/hanami117" target="_blank" rel="me noopener"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3 5.5h14V13a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V5.5zm7 9.3 2.7-2.6a1.7 1.7 0 0 0-2.4-2.4l-.3.3-.3-.3a1.7 1.7 0 0 0-2.4 2.4L10 14.8zM17 7.5h1.2a3.3 3.3 0 0 1 0 6.6H17v-2h1.2a1.3 1.3 0 0 0 0-2.6H17v-2zM2.5 19.8h15v1.7h-15z"/></svg> Support Uzumaki on Ko-fi</a></p>
     <p class="foot-contact">Install: <a href="/download/macos/">macOS</a> · <a href="/download/arch/">Arch Linux</a> · <a href="/download/linux/">AppImage · any distro</a> · <a href="/download/windows/">Windows</a></p>
-    <p class="foot-contact"><a href="/apple-music-linux/">Apple Music on Linux</a> · <a href="https://github.com/hanami117/uzumaki">GitHub</a> · <a href="https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md">Changelog</a> · License: <a href="https://github.com/hanami117/uzumaki/blob/main/LICENSE">GPL-3.0</a></p>
+    <p class="foot-contact"><a href="/features/">Features</a> · <a href="/apple-music-linux/">Apple Music on Linux</a> · <a href="https://github.com/hanami117/uzumaki">GitHub</a> · <a href="https://github.com/hanami117/uzumaki/blob/main/CHANGELOG.md">Changelog</a> · License: <a href="https://github.com/hanami117/uzumaki/blob/main/LICENSE">GPL-3.0</a></p>
     <p class="foot-contact">Questions or ideas: <a href="mailto:hello@getuzumaki.app">hello@getuzumaki.app</a> · Help with the app: <a href="mailto:support@getuzumaki.app">support@getuzumaki.app</a></p>
     <p class="disclaimer">Uzumaki is an independent project, not affiliated with or endorsed by Apple. Apple Music is a trademark of Apple Inc.</p>
     <p class="fine">Uzumaki streams through Apple's own web player and does not download, convert or decrypt music.</p>

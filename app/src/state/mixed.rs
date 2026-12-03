@@ -685,7 +685,11 @@ mod tests {
         s.remove_playlist_rows(&c, &[(1, song("i.2", "Two")), (2, local("y"))]);
         let sent = s.sent.borrow().clone();
         assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(sent[0].starts_with("DELETE /v1/me/library/playlists/p.1/tracks?ids[library-songs]=i.2"), "{sent:?}");
+        assert!(sent[0].starts_with("/v1/me/library/playlists/p.1/tracks "), "Apple's list is read first: {sent:?}");
+        let items = vec![("i.1".to_string(), "library-songs".to_string()), ("i.2".to_string(), "library-songs".to_string())];
+        s.apply_msg(Msg::PlaylistEntries { id: "p.1".into(), result: Ok(crate::models::Page { items, next: None, total: None }) });
+        let sent = s.sent.borrow().clone();
+        assert!(sent[1].starts_with("DELETE /v1/me/library/playlists/p.1/tracks?ids[library-songs]=i.2"), "{sent:?}");
         assert!(!s.mixed.has_overlay("p.1"));
     }
 

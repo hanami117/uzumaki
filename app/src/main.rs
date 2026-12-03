@@ -27,6 +27,7 @@ mod ctl;
 mod desktop;
 mod dock_icon;
 mod native_theme;
+mod fonts;
 mod framelog;
 mod discord;
 mod hooks;
@@ -239,8 +240,13 @@ fn main() {
     // Wayland app_id / X11 WM_CLASS: the dock, taskbar and window switcher find the icon
     // through the desktop entry of the same name (assets/io.github.hanami117.uzumaki.desktop).
     rune::set_app_id(APP_ID);
+    // Installed fonts for the scripts Rune has no fallback for (Yi, Armenian, Ethiopic, the
+    // South Indian scripts, Khmer, ...): see `fonts.rs`.
+    let fonts = fonts::load();
     let spec = AppSpec::<State> {
         scenes: scenes::SCENES,
+        fonts: fonts.fonts,
+        families: fonts.families,
         setup: Some(setup),
         on_key: Some(ui::on_key),
         poll: Some(ui::poll),
@@ -266,6 +272,7 @@ fn main() {
     // ~/Library/Logs/Uzumaki instead.
     #[cfg(target_os = "macos")]
     logfile::redirect_stderr();
+    fonts::log(&fonts);
     // `--hidden`: start in the background with no window (for `uzu start`), like a daemon.
     let hidden = std::env::args().any(|a| a == "--hidden");
     // A second copy for tests, next to the user's: no single-instance check and no MPRIS (pair it
