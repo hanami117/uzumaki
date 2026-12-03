@@ -99,6 +99,26 @@ pub(super) fn item(key: String, label: &str, chevron: bool) -> El {
     item_led(key, label, chevron, None)
 }
 
+/// `item` with a checkmark slot before the label when `check` is `Some` (ticked when true).
+pub(super) fn item_check(key: String, label: &str, check: Option<bool>) -> El {
+    let lead = check.map(|on| {
+        let slot = el().size(16.0, 16.0).center();
+        if on { slot.child(icon(&icons::CHECK, 14.0).color(PAL.text)) } else { slot }
+    });
+    item_led(key, label, false, lead)
+}
+
+/// A greyed-out item that does nothing (no hover), with `item_check`'s slot.
+pub(super) fn item_off(key: String, label: &str, check: Option<bool>) -> El {
+    let mut r = row().key(key).role("menuitem").label(label.to_string()).w_full().h(ITEM_H).px(12.0).gap(8.0).center_y().opacity(0.4)
+        .on_press(|_: &mut State| {}); // keeps the click from the scrim, which would close the menu
+    if let Some(on) = check {
+        let slot = el().size(16.0, 16.0).center();
+        r = r.child(if on { slot.child(icon(&icons::CHECK, 14.0).color(PAL.text)) } else { slot });
+    }
+    r.child(text(label.to_string()).font(TextStyle::new(13.5, 400.0)).color(PAL.text).truncate().grow(1.0).min_w(0.0))
+}
+
 /// `item` with `lead` (a 16 pt icon) before the label.
 fn item_led(key: String, label: &str, chevron: bool, lead: Option<El>) -> El {
     let mut r = row().key(key).role("menuitem").label(label.to_string()).focusable(true).w_full().h(ITEM_H).px(12.0).gap(8.0)

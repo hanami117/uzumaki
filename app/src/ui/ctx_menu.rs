@@ -11,7 +11,7 @@ use crate::settings::{Pin, PinKind};
 use crate::state::{LocalWhat, State};
 use crate::theme::*;
 
-type Act = Rc<dyn Fn(&mut State)>;
+pub(super) type Act = Rc<dyn Fn(&mut State)>;
 
 /// One entry; `act: None` is a separator.
 pub struct CtxItem {
@@ -24,6 +24,24 @@ pub struct CtxItem {
     /// With `sub`: the system's list is empty, so the item is a plain Share that opens the native
     /// picker at itself (Copy Link is the item before it).
     picker: bool,
+    /// A checkmark item (the songs table's column menu): `Some(on)`.
+    check: Option<bool>,
+    /// Greyed out, does nothing (a column that can't be hidden).
+    disabled: bool,
+}
+
+impl CtxItem {
+    #[cfg(test)]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// An item with a checkmark slot, checked when `on`; `act: None` greys it out.
+    pub fn check(label: impl Into<String>, on: bool, act: Option<Act>) -> CtxItem {
+        let disabled = act.is_none();
+        let act: Act = act.unwrap_or_else(|| Rc::new(|_| {}));
+        CtxItem { label: label.into(), act: Some(act), confirm: None, sub: None, picker: false, check: Some(on), disabled }
+    }
 }
 
 pub struct CtxMenu {
@@ -36,16 +54,16 @@ pub struct CtxMenu {
 }
 
 fn it(label: impl Into<String>, f: impl Fn(&mut State) + 'static) -> CtxItem {
-    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: None, sub: None, picker: false }
+    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: None, sub: None, picker: false, check: None, disabled: false }
 }
 
 /// An item that asks first: "Delete Playlist" → "Click again to delete".
 fn danger(label: impl Into<String>, confirm: impl Into<String>, f: impl Fn(&mut State) + 'static) -> CtxItem {
-    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: Some(confirm.into()), sub: None, picker: false }
+    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: Some(confirm.into()), sub: None, picker: false, check: None, disabled: false }
 }
 
 fn sep() -> CtxItem {
-    CtxItem { label: String::new(), act: None, confirm: None, sub: None, picker: false }
+    CtxItem { label: String::new(), act: None, confirm: None, sub: None, picker: false, check: None, disabled: false }
 }
 
 /// Scenes: shows the submenu of the open menu's Share item.
@@ -65,7 +83,7 @@ pub fn share_item(link: crate::share::Link) -> Vec<CtxItem> {
         return vec![it("Copy Link", move |s| s.copy_link(&link))];
     }
     crate::share::prepare();
-    let share = |link, picker| CtxItem { label: "Share".into(), act: Some(Rc::new(|_| {})), confirm: None, sub: Some(link), picker };
+    let share = |link, picker| CtxItem { label: "Share".into(), act: Some(Rc::new(|_| {})), confirm: None, sub: Some(link), picker, check: None, disabled: false };
     if crate::share::fallback() {
         // No services to list (or the API stopped working): our Copy Link, and the system's picker.
         let copy = link.clone();
@@ -501,8 +519,10 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
                             tx.instant();
                         }
                     })
+                } else if item.disabled {
+                    menu::item_off(format!("ctx-{i}"), label, item.check)
                 } else {
-                    let e = menu::item(format!("ctx-{i}"), label, false).on_press(move |s: &mut State| {
+                    let e = menu::item_check(format!("ctx-{i}"), label, item.check).on_press(move |s: &mut State| {
                         if asks && !armed {
                             if let Some(m) = &mut s.ui.ctx {
                                 m.armed = Some(i);

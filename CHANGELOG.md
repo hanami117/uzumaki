@@ -19,12 +19,24 @@ takes each release's notes from its section here.
   crossfade. **Streaming quality:** Original (the file as it is; formats Uzumaki can't decode, such as Opus, are
   converted to MP3 by the server), High (MP3 320 kbps) or Data saver (MP3 128 kbps). The star sets the server's star,
   and plays are reported to the server ("scrobbled"), which you can turn off.
+- **Intel Macs.** Every release now has a disk image for Intel Macs too, `Uzumaki-<version>-x86_64.dmg` (always the
+  newest: `Uzumaki-macOS-Intel.dmg`), built natively for x86_64 with the Intel build of the playback engine and
+  the AirPlay helper. macOS 13 or later. The Apple silicon DMG keeps its names. Homebrew installs the right one for
+  your Mac (`brew install --cask hanami117/uzumaki/uzumaki`), and the update notice on an Intel Mac offers the
+  Intel DMG.
 - **Sort songs by Album Artist.** The songs tables (Library → Songs, playlists as Songs, Local Files, a local
   artist's or folder's songs) have an **Album Artist** column: click its header to sort by it, again to reverse.
   Each album then stays whole, in track order, so compilations ("Various Artists") and songs with featured artists
   sit with their album. For local files it is the album artist tag; for Apple Music library songs it is the artist
   of the library album they are on (Apple doesn't send it with the song); without one it is the song's artist. The
-  column shows when the window is wide enough (it goes before Year and Genre when narrowing).
+  column is hidden by default, as in Apple Music: right-click the column headers to show it.
+- **Choose the songs table's columns,** as in Apple Music: right-click (or Control-click) the column headers for a
+  menu of the columns with checkmarks, and click one to show or hide it: Artist, Album Artist, Album, Track Number
+  (new), Genre, Year and Time. Title always shows. The choice applies to every songs table (Library → Songs,
+  playlists as Songs, Favourite Songs, Local Files, local artists and folders) and is remembered. By default the
+  table shows what it showed in 0.4.7 (Title, Artist, Album, Genre, Year, Time). Hiding the column a list is
+  sorted by puts that list back to its usual sort, and a message says so. In a narrow window the columns you chose
+  still make room for the title, the least important first.
 - **Scroll bars on long lists:** songs tables, album and artist lists, playlists, search, Home and Stats have a thin
   scroll bar at the right edge that shows while you scroll or when the pointer nears the edge (always, if your system
   is set to show scroll bars always). Drag its thumb to go anywhere at once, even in a list of 20,000 songs, or click
@@ -36,6 +48,10 @@ takes each release's notes from its section here.
   starting with a number come after Z with the other "#" names (21 Savage), accents and case don't count
   (Édith Piaf under E), and numbers compare by value (Track 2 before Track 10). The A–Z strip on Artists has "#" at
   the end. Uzumaki's interface is in English, so only English articles are skipped, as in Apple Music in English.
+
+### Fixed
+- Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
+  (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
 
 ## [0.4.7] - 2026-11-30
 

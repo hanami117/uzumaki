@@ -85,7 +85,8 @@ The screenshots use made-up albums and artists.
   not available, because Uzumaki uses Apple's web player.
 - **Linux:** x86_64, Wayland or X11, and a GPU with Vulkan (the Vulkan loader and your GPU's driver). On X11
   you also need `libxkbcommon-x11` (`libxkbcommon-x11-0` on Debian and Ubuntu).
-- **macOS:** a Mac with Apple silicon (M1 or later), macOS 13 Ventura or later.
+- **macOS:** macOS 13 Ventura or later, on a Mac with Apple silicon (M1 or later) or an Intel Mac (Intel
+  builds from version 0.4.8).
 - **Windows:** Windows 10 or 11, 64-bit (x64). AirPlay is not available on Windows, and animated artwork
   needs `ffmpeg.exe` on your PATH.
 - **Disk space:** about 300 MB, most of it for the hidden player (castLabs Electron). On the first start,
@@ -133,8 +134,12 @@ Ubuntu) or `fuse2` (Arch), or start it with `--appimage-extract-and-run`.
 
 ### macOS (disk image)
 
-1. Download [`Uzumaki-macOS.dmg`](https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS.dmg)
-   (the latest version; each version is also on the [releases page](https://github.com/hanami117/uzumaki/releases)).
+1. Download the latest version for your Mac:
+   [`Uzumaki-macOS.dmg`](https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS.dmg) for Apple
+   silicon (M1 or later), or
+   [`Uzumaki-macOS-Intel.dmg`](https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS-Intel.dmg)
+   for an Intel Mac (from version 0.4.8; Apple menu → About This Mac shows which one you have). Each version is
+   also on the [releases page](https://github.com/hanami117/uzumaki/releases).
 2. Open it and drag Uzumaki to your Applications folder.
 
 **First launch.** Apple hasn't notarized Uzumaki yet, so macOS stops it the first time. This is expected,
@@ -156,7 +161,8 @@ xattr -dr com.apple.quarantine /Applications/Uzumaki.app
 brew install --cask hanami117/uzumaki/uzumaki
 ```
 
-This puts Uzumaki in Applications and adds the `uzu` command. The first-launch steps above still apply.
+This puts Uzumaki in Applications and adds the `uzu` command, with the right disk image for your Mac (Apple
+silicon or Intel). The first-launch steps above still apply.
 
 Homebrew 7 only installs third-party casks you trust. Installing with the full name above trusts the cask for you. If you ran `brew tap hanami117/uzumaki` first and install by the short name, run `brew trust --cask hanami117/uzumaki/uzumaki` once.
 

@@ -6,7 +6,10 @@
 #   - version   the release version, without the v. From build 2 of a version on (the BUILD
 #               file; a rebuild without code changes) it is "<version>,<build>", e.g. "0.1.0,2":
 #               Homebrew orders it after "0.1.0", and the url below picks the build's files.
-#   - sha256    the DMG's checksum (Uzumaki-<version>.dmg.sha256 on the release)
+#   - sha256    the DMGs' checksums: arm = Apple silicon (Uzumaki-<release>.dmg), intel = Intel Macs
+#               (Uzumaki-<release>-x86_64.dmg); .sha256 files on the release. The workflow's tap job
+#               copies this file from the tag (from `cask "uzumaki" do` on, without the FILL lines)
+#               into the tap and fills in both.
 # Test: brew audit --cask --strict hanami117/uzumaki/uzumaki; brew install --cask …; brew uninstall --zap …
 #
 # homebrew/cask proper needs a notarized app; the tap doesn't. The app is signed ad hoc, so the
@@ -17,11 +20,15 @@
 # and its update check reports the channel "homebrew" (app/src/update.rs).
 cask "uzumaki" do
   version "0.4.7"
-  # FILL AT RELEASE: the DMG's sha256 (packaging/release.sh prints it).
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  # FILL AT RELEASE: the two DMGs' sha256 (Apple silicon, Intel).
+  sha256 arm:   "0000000000000000000000000000000000000000000000000000000000000000",
+         intel: "0000000000000000000000000000000000000000000000000000000000000000"
 
+  # One DMG per architecture (Intel Macs since 0.4.8): Uzumaki-<release>.dmg on Apple silicon,
+  # Uzumaki-<release>-x86_64.dmg on Intel.
+  arch arm: "", intel: "-x86_64"
   # Build 1: tag v0.1.0, Uzumaki-0.1.0.dmg. Build 2 and up: tag v0.1.0-2, Uzumaki-0.1.0-2.dmg.
-  url "https://github.com/hanami117/uzumaki/releases/download/v#{version.csv.second ? "#{version.csv.first}-#{version.csv.second}" : version}/Uzumaki-#{version.csv.second ? "#{version.csv.first}-#{version.csv.second}" : version}.dmg"
+  url "https://github.com/hanami117/uzumaki/releases/download/v#{version.csv.second ? "#{version.csv.first}-#{version.csv.second}" : version}/Uzumaki-#{version.csv.second ? "#{version.csv.first}-#{version.csv.second}" : version}#{arch}.dmg"
   name "Uzumaki"
   desc "Native desktop client for Apple Music"
   homepage "https://getuzumaki.app/"
@@ -40,7 +47,6 @@ cask "uzumaki" do
 
   # The app's own update notice only points here; it never replaces itself.
   auto_updates false
-  depends_on arch: :arm64
   depends_on macos: :ventura
 
   app "Uzumaki.app"
