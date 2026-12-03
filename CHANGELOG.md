@@ -39,6 +39,12 @@ takes each release's notes from its section here.
 ### Fixed
 - Builds for Intel Macs from source could fail to start with "Library not loaded: @rpath/libswiftCoreMedia.dylib"
   (the build now targets macOS 11 or later on both kinds of Mac, so the Swift runtime comes from macOS).
+- **Names in more scripts no longer show as empty boxes.** Song titles, artists and albums written in Yi (such as
+  the duo of Sheena Ringo and Daiki Tsuneta), Armenian, Ethiopic (Amharic), Gurmukhi, Gujarati, Oriya, Tamil, Telugu,
+  Kannada, Malayalam, Sinhala, Lao, Khmer, Myanmar, Tibetan, Mongolian, Cherokee, Canadian Syllabics, Tifinagh,
+  Thaana and N'Ko now draw, in the player bar, Now Playing, Up Next, lists and search. Uzumaki uses the fonts your
+  system already has for them (on Linux, the Noto fonts of those scripts); none is bundled. Japanese, Chinese,
+  Korean, Cyrillic, Greek, Arabic, Hebrew, Thai, Hindi and emoji looked right before and look exactly the same.
 
 ## [0.4.7] - 2026-11-30
 
