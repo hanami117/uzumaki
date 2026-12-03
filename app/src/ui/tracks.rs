@@ -47,7 +47,7 @@ pub fn song_row(s: &State, song: &Song, key: String, list: &str, rk: &str) -> El
         (true, false) => song.album.clone(),
         _ => format!("{} \u{b7} {}", song.artist, song.album),
     };
-    let middle = [title_with_mark(song, cur), text(sub).font(BODY14).color(PAL.muted).truncate().grow(1.0).min_w(0.0)];
+    let middle = [title_with_mark(song, cur, s.unavailable_note(song)), text(sub).font(BODY14).color(PAL.muted).truncate().grow(1.0).min_w(0.0)];
     row_with(s, song, key, list, rk, middle, 48.0)
 }
 
@@ -56,7 +56,7 @@ pub fn song_row(s: &State, song: &Song, key: String, list: &str, rk: &str) -> El
 pub fn song_row_compact(s: &State, song: &Song, key: String, list: &str, rk: &str) -> El {
     let cur = is_current(s, song);
     let title = col().grow(1.0).min_w(0.0).gap(1.0)
-        .child(title_line(song, cur, true))
+        .child(title_line(song, cur, true, s.unavailable_note(song)))
         .child(text(song.album.clone()).font(SMALL13).color(PAL.muted).truncate());
     row_with(s, song, key, list, rk, [title], 54.0)
 }
@@ -83,11 +83,11 @@ fn row_with<const N: usize>(s: &State, song: &Song, key: String, list: &str, rk:
 /// The title as a line of its own inside a column (no flex growth: a zero-basis row would collapse
 /// to no height there and drop the title below its cell). A song with no marker gets the bare title,
 /// exactly as before the markers existed; otherwise the markers follow it in a row of the title's height.
-pub fn title_line(song: &Song, cur: bool, local_mark: bool) -> El {
+/// `note`: why the song can't play (`State::unavailable_note`), said after the title.
+pub fn title_line(song: &Song, cur: bool, local_mark: bool, note: Option<&'static str>) -> El {
     let local = local_mark && song.is_local();
-    let missing = crate::mixed::is_missing(song);
     let title = text(song.title.clone()).font(TRACK_TITLE).color(if cur { PAL.accent } else { PAL.text2 }).truncate().min_w(0.0);
-    if !song.explicit && !local && !missing {
+    if !song.explicit && !local && note.is_none() {
         return title;
     }
     let mut r = row().w_full().min_w(0.0).gap(6.0).center_y().child(title.shrink());
@@ -97,8 +97,8 @@ pub fn title_line(song: &Song, cur: bool, local_mark: bool) -> El {
     if local {
         r = r.child(source_mark(song, 14.0));
     }
-    if missing {
-        r = r.child(text("File not found").font(SMALL12).color(PAL.dim));
+    if let Some(note) = note {
+        r = r.child(text(note).font(SMALL12).color(PAL.dim));
     }
     r
 }
@@ -113,8 +113,9 @@ pub fn source_mark(song: &Song, size: f32) -> El {
     }
 }
 
-/// The title, followed by a small "local file" marker for songs from the music folders.
-pub fn title_with_mark(song: &Song, cur: bool) -> El {
+/// The title, followed by a small "local file" marker for songs from the music folders (and
+/// why it can't play, `note`).
+pub fn title_with_mark(song: &Song, cur: bool, note: Option<&'static str>) -> El {
     let title = text(song.title.clone()).font(TRACK_TITLE).color(if cur { PAL.accent } else { PAL.text2 }).truncate().min_w(0.0).shrink();
     let mut r = row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(title);
     if song.explicit {
@@ -123,9 +124,9 @@ pub fn title_with_mark(song: &Song, cur: bool) -> El {
     if song.is_local() {
         r = r.child(source_mark(song, 14.0));
     }
-    if crate::mixed::is_missing(song) {
-        // A local song of a mixed playlist whose file isn't in the music folders any more.
-        r = r.child(text("File not found").font(SMALL12).color(PAL.dim));
+    if let Some(note) = note {
+        // A file not in the music folders any more, a Subsonic song the server can't give...
+        r = r.child(text(note).font(SMALL12).color(PAL.dim));
     }
     r
 }

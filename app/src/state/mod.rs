@@ -851,9 +851,10 @@ impl State {
     /// Applies one message. Returns whether anything the view reads changed.
     pub fn apply(&mut self, msg: Msg, tx: &mut Tx) -> bool {
         let time = matches!(msg, Msg::Bridge(Event::Time { .. }) | Msg::Local { event: Event::Time { .. }, .. });
-        let changed = self.apply_msg(msg);
+        let mut changed = self.apply_msg(msg);
         self.listening_sync();
         self.subsonic_observe();
+        changed |= self.mixed_follow_subsonic();
         if let (true, Some(song)) = (self.hooks.observe(self.playback.song.as_ref(), self.playback.state), self.playback.song.as_ref()) {
             self.notifier.song_changed(song, self.playback.state);
         }

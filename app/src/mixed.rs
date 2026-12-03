@@ -20,6 +20,11 @@
 //! hash: reading every file would cost a full read of the library, and tags survive a move. A file
 //! found neither way shows as missing (greyed, not playable) until it is back.
 //!
+//! **Subsonic songs** are kept as a `RemoteRef`: the song as it was when added plus the server it
+//! came from. Shown from the synced library when the server has it (by id, else by its tags: a
+//! re-scan on the server may give it a new id), as unavailable when it doesn't or the server can't
+//! be reached (`state/mixed.rs`).
+//!
 //! **The file** is `$XDG_DATA_HOME/uzumaki/playlists.json` (beside `playlist-art/`, apart from the
 //! caches Settings can clear). Versioned; written atomically (temp file + rename) on a background
 //! thread, saves in order. A file of a newer version is read but never written over; one that
@@ -38,8 +43,10 @@ use crate::ui::fold;
 /// Id prefix of Uzumaki playlists (Apple's are `p.` and `pl.`).
 pub const UZU_PREFIX: &str = "u.";
 
-/// Version of the file. Older versions are upgraded on read; newer ones are left alone.
-pub const VERSION: u32 = 1;
+/// Newest version of the file this app reads. Older versions are upgraded on read; newer ones are
+/// left alone. A file is written as version 1 unless it holds a Subsonic song (`Store::written`),
+/// so an Uzumaki without Subsonic still reads the rest (it leaves a version 2 file alone).
+pub const VERSION: u32 = 2;
 
 /// Seconds a moved file's duration may differ by and still count as the same song.
 const DURATION_SLACK: f64 = 2.0;
@@ -80,6 +87,44 @@ impl LocalRef {
     }
 }
 
+/// A Subsonic song as stored: the song as it was when added (shown while the server's library
+/// isn't synced) and the server it is on (`subsonic::Config::owner`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemoteRef {
+    pub song: Song,
+    #[serde(default)]
+    pub server: String,
+}
+
+/// A song placed into an Apple playlist on this computer: a file, or a Subsonic song.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+// Tens to hundreds per playlist, read once from disk (as `UzuEntry`): a Box would only add a
+// pointer chase.
+#[allow(clippy::large_enum_variant)]
+pub enum Item {
+    File { file: LocalRef },
+    Subsonic { subsonic: RemoteRef },
+}
+
+impl Item {
+    /// How `song` is kept (None for Apple songs). `server`: the Subsonic server it is on.
+    pub fn of(song: &Song, server: &str) -> Option<Self> {
+        if song.is_subsonic() {
+            return Some(Item::Subsonic { subsonic: RemoteRef { song: song.clone(), server: server.to_string() } });
+        }
+        LocalRef::of(song).map(|file| Item::File { file })
+    }
+
+    #[cfg(test)]
+    pub fn file(&self) -> Option<&LocalRef> {
+        match self {
+            Item::File { file } => Some(file),
+            Item::Subsonic { .. } => None,
+        }
+    }
+}
+
 /// An Apple song an overlay entry sits next to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
@@ -94,10 +139,12 @@ impl Anchor {
     }
 }
 
-/// A local song inserted into an Apple playlist.
+/// A local or Subsonic song inserted into an Apple playlist.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OverlayEntry {
-    pub file: LocalRef,
+    /// `"file": {…}` or `"subsonic": {…}` (version 1 files only have `file`).
+    #[serde(flatten)]
+    pub item: Item,
     /// The Apple song just before it (None: it was first, or the list wasn't loaded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Anchor>,
@@ -123,6 +170,8 @@ pub enum UzuEntry {
     /// plays) without asking Apple.
     Apple { song: Song },
     Local { file: LocalRef },
+    /// A song on the Subsonic server (version 2).
+    Subsonic(RemoteRef),
 }
 
 /// A playlist kept on this computer only.
@@ -145,7 +194,7 @@ pub struct UzuPlaylist {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Store {
     pub version: u32,
-    /// Local songs inside Apple playlists, by Apple playlist id.
+    /// Local and Subsonic songs inside Apple playlists, by Apple playlist id.
     #[serde(default)]
     pub overlays: BTreeMap<String, Vec<OverlayEntry>>,
     /// Uzumaki playlists, newest first (sidebar order).
@@ -186,6 +235,17 @@ impl Store {
         self.overlays.get(id).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether any playlist holds a Subsonic song.
+    pub fn has_subsonic(&self) -> bool {
+        self.overlays.values().flatten().any(|e| matches!(e.item, Item::Subsonic { .. }))
+            || self.playlists.iter().flat_map(|p| &p.entries).any(|e| matches!(e, UzuEntry::Subsonic(_)))
+    }
+
+    /// The version the file is written as: 2 only when it needs to be (see `VERSION`).
+    pub fn written(&self) -> u32 {
+        if self.has_subsonic() { VERSION } else { 1 }
+    }
+
     /// Reads `path` (see `Loaded`).
     pub fn read(path: &Path) -> Loaded {
         let bytes = match std::fs::read(path) {
@@ -215,7 +275,12 @@ impl Store {
 
     /// Writes `path` now, atomically (temp file + rename).
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        let json = if self.version == self.written() {
+            serde_json::to_vec_pretty(self)
+        } else {
+            serde_json::to_vec_pretty(&Store { version: self.written(), ..self.clone() })
+        }
+        .map_err(std::io::Error::other)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -360,8 +425,46 @@ fn stand_in(r: &LocalRef, playable: bool) -> Song {
 }
 
 /// A local song whose file isn't in the music folders any more (a stand-in from `resolve`).
+#[cfg(test)]
 pub fn is_missing(song: &Song) -> bool {
-    song.is_local() && !song.playable
+    song.is_file() && !song.playable
+}
+
+// ------------------------------------------------------------------------------ Subsonic songs
+
+/// The Subsonic server's synced songs by id and by tags, to find stored Subsonic songs. Built once
+/// per library sync.
+#[derive(Default)]
+pub struct RemoteIndex {
+    by_id: HashMap<String, usize>,
+    by_tags: HashMap<(String, String, String), Vec<usize>>,
+}
+
+impl RemoteIndex {
+    pub fn new(songs: &[Song]) -> Self {
+        let mut ix = Self::default();
+        for (i, s) in songs.iter().enumerate() {
+            ix.by_id.entry(s.id.clone()).or_insert(i);
+            ix.by_tags.entry((fold(&s.title), fold(&s.artist), fold(&s.album))).or_default().push(i);
+        }
+        ix
+    }
+
+    /// Where `r` is in `songs`: by id (stable until the server re-scans; the title must match too,
+    /// against another server using the same id), else by its tags and duration.
+    pub fn find(&self, songs: &[Song], r: &RemoteRef) -> Option<usize> {
+        let title = fold(&r.song.title);
+        if let Some(&i) = self.by_id.get(&r.song.id)
+            && songs.get(i).is_some_and(|s| fold(&s.title) == title)
+        {
+            return Some(i);
+        }
+        if title.trim().is_empty() {
+            return None;
+        }
+        let close = |&&i: &&usize| songs.get(i).is_some_and(|s| r.song.duration <= 0.0 || (s.duration - r.song.duration).abs() <= DURATION_SLACK);
+        self.by_tags.get(&(title, fold(&r.song.artist), fold(&r.song.album))).and_then(|v| v.iter().find(close)).copied()
+    }
 }
 
 // ------------------------------------------------------------------------------ merging
@@ -446,7 +549,7 @@ pub fn order(apple: &[Song], entries: &[OverlayEntry]) -> Vec<Origin> {
 }
 
 /// Apple's list with the overlay's songs in their places; `song` gives each entry's song.
-pub fn merge(apple: &[Song], entries: &[OverlayEntry], song: impl Fn(&LocalRef) -> Song) -> Merged {
+pub fn merge(apple: &[Song], entries: &[OverlayEntry], song: impl Fn(&Item) -> Song) -> Merged {
     if entries.is_empty() {
         return Merged::plain(apple);
     }
@@ -455,7 +558,7 @@ pub fn merge(apple: &[Song], entries: &[OverlayEntry], song: impl Fn(&LocalRef) 
         .iter()
         .map(|o| match *o {
             Origin::Apple(i) => apple[i].clone(),
-            Origin::Local(k) => song(&entries[k].file),
+            Origin::Local(k) => song(&entries[k].item),
         })
         .collect();
     Merged { tracks, origin }
@@ -475,13 +578,13 @@ fn anchors_at(apple: &[Song], seq: &[Origin], m: usize) -> (Option<Anchor>, Opti
     (after.map(|i| Anchor::of(&apple[i])), before.map(|i| Anchor::of(&apple[i])), pos)
 }
 
-/// Appends `files` to the end of the playlist (after Apple's last song, as Apple appends).
+/// Appends `items` to the end of the playlist (after Apple's last song, as Apple appends).
 /// `count`: Apple's song count when its list isn't loaded (`apple` empty).
-pub fn append(entries: &mut Vec<OverlayEntry>, apple: &[Song], count: usize, files: Vec<LocalRef>) {
+pub fn append(entries: &mut Vec<OverlayEntry>, apple: &[Song], count: usize, items: Vec<Item>) {
     let after = apple.last().map(Anchor::of);
     let pos = if apple.is_empty() { count } else { apple.len() };
     let added = now_secs();
-    entries.extend(files.into_iter().map(|file| OverlayEntry { file, after: after.clone(), before: None, pos, added }));
+    entries.extend(items.into_iter().map(|item| OverlayEntry { item, after: after.clone(), before: None, pos, added }));
 }
 
 /// Moves the local row at merged position `m` one row up (`delta` -1) or down (+1), past whatever
@@ -533,8 +636,15 @@ mod tests {
         LocalRef { path: format!("/music/{name}.flac").into(), title: name.into(), artist: "L".into(), album: "LA".into(), duration: 180.0 }
     }
 
-    fn local_song(r: &LocalRef) -> Song {
-        stand_in(r, true)
+    fn local_song(r: &Item) -> Song {
+        match r {
+            Item::File { file } => stand_in(file, true),
+            Item::Subsonic { subsonic } => subsonic.song.clone(),
+        }
+    }
+
+    fn fitem(name: &str) -> Item {
+        Item::File { file: file(name) }
     }
 
     fn titles(m: &Merged) -> Vec<String> {
@@ -547,7 +657,7 @@ mod tests {
 
     /// The overlay after placing `name` at merged row `m` of `apple` + `entries`.
     fn placed(apple: &[Song], entries: &mut Vec<OverlayEntry>, name: &str, m: usize) {
-        append(entries, apple, apple.len(), vec![file(name)]);
+        append(entries, apple, apple.len(), vec![fitem(name)]);
         let mut at = order(apple, entries).iter().position(|o| *o == Origin::Local(entries.len() - 1)).unwrap();
         while at > m {
             assert!(move_row(entries, apple, at, -1));
@@ -559,7 +669,7 @@ mod tests {
     fn appended_files_go_last_and_follow_the_last_song() {
         let a = list(&["i.1", "i.2"]);
         let mut e = Vec::new();
-        append(&mut e, &a, 2, vec![file("x"), file("y")]);
+        append(&mut e, &a, 2, vec![fitem("x"), fitem("y")]);
         assert_eq!(titles(&merge(&a, &e, local_song)), ["i.1", "i.2", "x", "y"]);
         // Apple adds a song at the end (on the iPhone): the files stay after i.2.
         let a2 = list(&["i.1", "i.2", "i.3"]);
@@ -607,7 +717,7 @@ mod tests {
     fn rows_move_past_apple_songs_and_past_each_other() {
         let a = list(&["i.1", "i.2"]);
         let mut e = Vec::new();
-        append(&mut e, &a, 2, vec![file("x"), file("y")]);
+        append(&mut e, &a, 2, vec![fitem("x"), fitem("y")]);
         // y up past x: same spot, the overlay's order changes.
         assert!(move_row(&mut e, &a, 3, -1));
         assert_eq!(titles(&merge(&a, &e, local_song)), ["i.1", "i.2", "y", "x"]);
@@ -626,16 +736,16 @@ mod tests {
     #[test]
     fn appending_before_the_list_loads_uses_the_count() {
         let mut e = Vec::new();
-        append(&mut e, &[], 3, vec![file("x")]);
+        append(&mut e, &[], 3, vec![fitem("x")]);
         assert_eq!(titles(&merge(&list(&["i.1", "i.2", "i.3", "i.4"]), &e, local_song)), ["i.1", "i.2", "i.3", "x", "i.4"]);
     }
 
     #[test]
     fn a_moved_file_is_found_by_its_tags_and_a_gone_one_is_missing() {
-        let mut moved = local_song(&file("x"));
+        let mut moved = stand_in(&file("x"), true);
         moved.id = Song::local_id(Path::new("/elsewhere/renamed.flac"));
         moved.duration = 181.0;
-        let songs = vec![local_song(&file("y")), moved];
+        let songs = vec![stand_in(&file("y"), true), moved];
         let ix = LocalIndex::new(&songs);
         assert_eq!(ix.find(&songs, &file("y")), Found::Here(0));
         assert_eq!(ix.find(&songs, &file("x")), Found::Moved(1));
@@ -660,7 +770,7 @@ mod tests {
     fn the_file_round_trips_and_leaves_no_temp_file() {
         let path = scratch("roundtrip");
         let mut s = Store::default();
-        append(s.overlays.entry("p.1".into()).or_default(), &list(&["i.1"]), 1, vec![file("x")]);
+        append(s.overlays.entry("p.1".into()).or_default(), &list(&["i.1"]), 1, vec![fitem("x")]);
         s.playlists.push(UzuPlaylist {
             id: "u.1".into(),
             name: "Mix".into(),
@@ -675,6 +785,42 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"version\": 1") && text.contains("\"kind\": \"local\""), "{text}");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn subsonic_songs_round_trip_as_version_2_and_old_files_still_read() {
+        let path = scratch("subsonic");
+        let far = crate::subsonic::song(&serde_json::json!({"id": "s1", "title": "Far", "artist": "Ann", "album": "Al", "duration": 99})).unwrap();
+        let remote = RemoteRef { song: far.clone(), server: "http://h|ann".into() };
+        let mut s = Store::default();
+        append(s.overlays.entry("p.1".into()).or_default(), &list(&["i.1"]), 1, vec![fitem("x"), Item::Subsonic { subsonic: remote.clone() }]);
+        s.playlists.push(UzuPlaylist { id: "u.1".into(), name: "Mix".into(), description: None, created: 1, modified: 2, entries: vec![UzuEntry::Subsonic(remote)] });
+        s.write(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 2") && text.contains("\"kind\": \"subsonic\"") && text.contains("\"subsonic\": {"), "{text}");
+        assert_eq!(Store::read(&path), Loaded::Ok(Store { version: VERSION, ..s.clone() }));
+        // Without Subsonic songs it stays version 1, which an older Uzumaki reads and writes.
+        s.overlays.get_mut("p.1").unwrap().pop();
+        s.playlists.clear();
+        s.write(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"version\": 1"));
+        // A version 1 file of an older Uzumaki (an overlay entry is `file` + anchors).
+        std::fs::write(&path, r#"{"version":1,"overlays":{"p.1":[{"file":{"path":"/music/x.flac","title":"x"},"pos":1}]}}"#).unwrap();
+        let Loaded::Ok(old) = Store::read(&path) else { panic!() };
+        assert_eq!(old.overlay("p.1")[0].item.file().unwrap().path, PathBuf::from("/music/x.flac"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_stored_subsonic_song_is_found_by_id_or_by_its_tags() {
+        let mk = |id: &str, title: &str, dur: f64| crate::subsonic::song(&serde_json::json!({"id": id, "title": title, "artist": "Ann", "album": "Al", "duration": dur})).unwrap();
+        let songs = vec![mk("a", "One", 100.0), mk("b2", "Two", 201.0)];
+        let ix = RemoteIndex::new(&songs);
+        let r = |s: Song| RemoteRef { song: s, server: String::new() };
+        assert_eq!(ix.find(&songs, &r(mk("a", "One", 100.0))), Some(0));
+        assert_eq!(ix.find(&songs, &r(mk("b", "Two", 200.0))), Some(1), "a new id after a re-scan");
+        assert_eq!(ix.find(&songs, &r(mk("a", "Other", 100.0))), None, "same id, another song (another server)");
+        assert_eq!(ix.find(&songs, &r(mk("c", "Two", 300.0))), None, "another recording");
     }
 
     #[test]

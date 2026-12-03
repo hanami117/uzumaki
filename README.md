@@ -59,9 +59,10 @@ The screenshots use made-up albums and artists.
 - **Your Subsonic server:** Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers, with their
   albums, artists, songs and playlists, streamed in the original quality or converted to MP3 (320 or 128 kbps),
   stars and scrobbles. The library is kept on disk and browses offline. Settings → Subsonic.
-- **Mixed playlists:** put your own files into your Apple Music playlists (they stay on this computer and are
-  marked with a small icon; Apple Music never gets them), or make Uzumaki playlists that mix both and live only
-  on this computer. Export a playlist's own files as `.m3u8`, or import a `.m3u8` as an Uzumaki playlist
+- **Mixed playlists:** put your own files and your Subsonic server's songs into your Apple Music playlists (they
+  stay on this computer and are marked with a small icon; Apple Music never gets them), or make Uzumaki playlists
+  that mix all three and live only on this computer. A song that can't play right now (a file that's gone, the
+  server offline) is greyed with the reason, and playing the list passes over it. Export a playlist's own files as `.m3u8`, or import a `.m3u8` as an Uzumaki playlist
   (right-click the + beside Playlists).
 - **Make it yours:** dark, light or system theme, three app icons, and backgrounds (the built-in swirl, your
   own picture or the current cover) with dither, ASCII, halftone, scanline or blur effects.

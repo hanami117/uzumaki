@@ -5,10 +5,6 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
-## [0.4.8] - 2026-12-03
-
-Songs tables you set up yourself: choose the columns, sort by Album Artist, and scroll bars for long lists. Names now sort the way Apple Music sorts them. Intel Macs get a disk image of their own. You need an Apple Music subscription to stream; local files play without one.
-
 ### Added
 - **Subsonic servers** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third source,
   beside Apple Music and your own files, in either mode. Settings → Subsonic: the server's address, your user name
@@ -28,6 +24,26 @@ Songs tables you set up yourself: choose the columns, sort by Album Artist, and 
   the server is skipped; a server that is down, or a password it no longer takes, stops playback with the reason
   instead of failing through the whole queue. The star sets the server's star, and plays are reported to the server
   ("scrobbled"), which you can turn off.
+- **Playlists that mix all three sources.** Songs from your Subsonic server now go into playlists too (Add to
+  Playlist, New Playlist, or drag them onto a playlist in the sidebar): into your Apple Music playlists, where they
+  stay on this computer beside Apple's songs like your own files do (Apple Music never gets them), or into Uzumaki
+  playlists, which keep Apple Music songs, files and Subsonic songs together on this computer. They play, shuffle,
+  move up and down, leave the playlist and go to Play Next or Add to Queue like any song. A song the server re-numbers
+  after a re-scan is found again by its title, artist, album and length.
+
+### Fixed
+- **Songs that can't play say why, and the queue goes on.** In playlists, a song that can't play right now is greyed
+  with the reason after its title: "File not found", "Server offline", "Not on your server", "Subsonic is off",
+  "Apple Music is off" (an Uzumaki playlist's Apple songs in local only mode, which used to stop the queue) or
+  "Not available" (an Apple song Apple Music couldn't play, now greyed in Uzumaki playlists too). Playing the list
+  passes over them. When the Subsonic server goes down in the middle of a queue that still has Apple Music songs or
+  files after it, playback skips to the next of those instead of stopping.
+
+## [0.4.8] - 2026-12-03
+
+Songs tables you set up yourself: choose the columns, sort by Album Artist, and scroll bars for long lists. Names now sort the way Apple Music sorts them. Intel Macs get a disk image of their own. You need an Apple Music subscription to stream; local files play without one.
+
+### Added
 - **Intel Macs.** Every release now has a disk image for Intel Macs too, `Uzumaki-<version>-x86_64.dmg` (always the
   newest: `Uzumaki-macOS-Intel.dmg`), built natively for x86_64 with the Intel build of the playback engine and
   the AirPlay helper. macOS 13 or later. The Apple silicon DMG keeps its names. Homebrew installs the right one for

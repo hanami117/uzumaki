@@ -3454,6 +3454,25 @@ fn a_subsonic_song_missing_is_skipped_but_a_server_down_stops() {
     assert!(sent[2].starts_with("play b at 42"), "{sent:?}");
 }
 
+/// A mixed playlist (Subsonic songs between files): the server going down while one of its songs
+/// starts doesn't stop the queue; it goes on with the next song that isn't on the server. A
+/// queue with only Subsonic songs left still stops with the reason (above).
+#[test]
+fn a_server_down_in_a_mixed_queue_goes_on_with_the_next_file() {
+    let mut s = State::offline();
+    s.play_list(&[sub("a"), sub("b"), local("x"), sub("c")], 0, "Mix");
+    from_local(&mut s, Event::Error("Couldn't play “a”: Couldn't reach the server (connection refused)".into()));
+    assert_eq!(local_sent(&s), ["play a", "play x"]);
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "x");
+    assert!(s.toast.as_deref().is_some_and(|t| t.ends_with("Skipped the songs from your Subsonic server.")), "{:?}", s.toast);
+    // Only Subsonic songs after x: the server still down stops there.
+    from_local(&mut s, Event::PlayState(PlayState::Ended));
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "c");
+    from_local(&mut s, Event::Error("Couldn't play “c”: Couldn't reach the server (connection refused)".into()));
+    assert_eq!(local_sent(&s), ["play a", "play x", "play c"]);
+    assert_eq!(s.playback.song.as_ref().unwrap().title, "c");
+}
+
 /// A mixed playlist row already known missing (greyed stand-in, `playable: false`) sits between
 /// two local files. Playing from the first, the app's own advance (after a local file) must pass
 /// over it like Apple's greyed songs, not hand it to the player.

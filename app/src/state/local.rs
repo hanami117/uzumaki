@@ -154,14 +154,23 @@ impl State {
             self.toast = Some(error);
             return;
         };
-        if song.local_path().is_some_and(|p| !p.exists()) {
+        let server_wide = song.is_subsonic() && crate::subsonic::play::server_wide(&error);
+        if song.local_path().is_some_and(|p| !p.exists()) || (song.is_subsonic() && !server_wide) {
+            // A file that's gone, a song the server doesn't have (or can't send): greyed.
             self.mark_unavailable(&song);
         }
-        // The Subsonic server is down or refuses the account: every next song would fail the
-        // same way, so stop here and say why (Play tries again). A missing song is skipped.
-        if song.is_subsonic() && crate::subsonic::play::server_wide(&error) {
-            self.toast = Some(error);
+        // The Subsonic server is down or refuses the account: every Subsonic song next would fail
+        // the same way. A queue of Apple songs or files too (a mixed playlist) goes on with the
+        // next of those; a Subsonic-only one stops here and says why (Play tries again).
+        if server_wide {
             self.skipped_in_row = 0;
+            match self.next_not_subsonic() {
+                Some(next) => {
+                    self.toast = Some(format!("{error}. Skipped the songs from your Subsonic server."));
+                    self.begin_current(next);
+                }
+                None => self.toast = Some(error),
+            }
             return;
         }
         self.skipped_in_row += 1;
@@ -177,6 +186,23 @@ impl State {
                 self.skipped_in_row = 0;
             }
         }
+    }
+
+    /// The next song of the queue that isn't on the Subsonic server, moving the queue past the
+    /// Subsonic songs before it; None (the queue left where it was) when only those follow.
+    fn next_not_subsonic(&mut self) -> Option<Song> {
+        let saved = self.queue.clone();
+        let mut left = self.queue.context.len() + self.queue.user.len() + self.queue.autoplay.len() + 1;
+        while left > 0 {
+            left -= 1;
+            match self.queue.advance(self.playback.repeat) {
+                Some(next) if !next.is_subsonic() => return Some(next),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        self.queue = saved;
+        None
     }
 
     /// A local file played to its end: the app decides what's next.

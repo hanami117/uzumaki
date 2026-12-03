@@ -335,6 +335,11 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("local-add-to-playlist", local_add_to_playlist),
     ("uzu-playlist", uzu_playlist),
     ("uzu-playlist-menu", uzu_playlist_menu),
+    ("uzu-playlist-three", uzu_playlist_three),
+    ("uzu-playlist-three-offline", uzu_playlist_three_offline),
+    ("uzu-playlist-three-local-only", uzu_playlist_three_local_only),
+    ("mixed-playlist-subsonic", mixed_playlist_subsonic),
+    ("subsonic-add-to-playlist", subsonic_add_to_playlist),
     ("new-playlist-here", new_playlist_here),
     ("all-playlists", all_playlists),
     ("all-playlists-menu", all_playlists_menu),
@@ -2001,6 +2006,77 @@ fn uzu_playlist(s: &mut State) {
     s.create_uzu_playlist("Late night mix", "Apple Music and my own rips, together.", &songs);
     s.toast = None;
     s.playback.song = Some(s.local_lib.songs[0].clone());
+}
+
+/// An Uzumaki playlist of all three sources: Apple Music songs, local files (one gone) and songs
+/// from the Subsonic server (one the server doesn't have any more).
+fn uzu_playlist_three(s: &mut State) {
+    uzu_playlist_three_with(s, "");
+}
+
+/// The same with the Subsonic server unreachable: its songs greyed, "Server offline".
+fn uzu_playlist_three_offline(s: &mut State) {
+    uzu_playlist_three_with(s, "offline");
+}
+
+/// The same in local only mode: Apple's songs greyed, "Apple Music is off".
+fn uzu_playlist_three_local_only(s: &mut State) {
+    uzu_playlist_three_with(s, "local-only");
+}
+
+fn uzu_playlist_three_with(s: &mut State, what: &str) {
+    base(s);
+    s.settings.music_folders = vec![home_dir().join("Music")];
+    s.local_lib.songs = local_songs();
+    s.local_lib.loaded = true;
+    s.local_lib.generation = 1;
+    subsonic_setup(s, if what == "offline" { "offline" } else { "" });
+    let lib = subsonic_library();
+    let mut lost = lib.songs[7].clone();
+    lost.id = "subsonic:gone".into();
+    lost.title = "Deleted Tone".into();
+    let l = &s.local_lib.songs;
+    let mut songs = vec![song(0, 1), l[0].clone(), lib.songs[0].clone(), song(3, 2), lib.songs[4].clone(), l[5].clone(), gone_song(), lib.songs[9].clone(), lost, song(6, 3)];
+    for (i, t) in songs.iter_mut().enumerate().filter(|(_, t)| !t.is_local()) {
+        t.id = format!("uz-{i}");
+    }
+    s.create_uzu_playlist("Three sources", "Apple Music, my rips and the home server, together.", &songs);
+    if what == "local-only" {
+        s.settings.music_source = crate::settings::MusicSource::LocalOnly;
+    }
+    s.mixed_follow_subsonic();
+    s.toast = None;
+    s.playback.song = Some(lib.songs[0].clone());
+}
+
+/// An Apple playlist with songs from the Subsonic server placed in it (on this computer only).
+fn mixed_playlist_subsonic(s: &mut State) {
+    mixed_playlist(s);
+    subsonic_setup(s, "");
+    let Route::Collection { id, .. } = s.route.clone() else { return };
+    let c = s.collections[&id].ready().unwrap().clone();
+    let lib = subsonic_library();
+    s.add_local_to_playlist(&c, &[lib.songs[1].clone(), lib.songs[5].clone()]);
+    for m in (2..=17).rev() {
+        s.move_playlist_row(&c, m, -1);
+    }
+    s.mixed_follow_subsonic();
+    s.toast = None;
+}
+
+/// Add to Playlist on a Subsonic song: Apple playlists (kept on this computer), then the
+/// Uzumaki ones.
+fn subsonic_add_to_playlist(s: &mut State) {
+    subsonic(s, crate::state::SubsonicTab::Songs, "");
+    let picks = [s.local_lib.songs.first().cloned()].into_iter().flatten().collect::<Vec<_>>();
+    s.create_uzu_playlist("Late night mix", "", &picks);
+    s.create_uzu_playlist("Road trip", "", &picks);
+    s.route = Route::Subsonic(crate::state::SubsonicTab::Songs);
+    s.back_stack.clear();
+    s.toast = None;
+    let key = subsonic_library().songs[2].id.clone();
+    crate::ui::scene_select(s, &[key.as_str()], Some([440.0, 300.0]));
+    crate::ui::scene_submenu(s);
 }
 
 /// An Uzumaki playlist's menu (its More button): Edit, Pin, Delete; no Share or Favourite.

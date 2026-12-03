@@ -199,12 +199,8 @@ impl State {
     /// With shuffle on, the rest of the list follows in random order.
     pub fn play_list(&mut self, songs: &[Song], index: usize, source: &str) {
         let Some(first) = songs.get(index) else { return };
-        if crate::mixed::is_missing(first) {
-            self.toast = Some(format!("“{}” isn't in your music folders any more.", first.title));
-            return;
-        }
         if !first.playable {
-            self.toast = Some(format!("“{}” isn't available on Apple Music.", first.title));
+            self.toast = Some(self.unavailable_toast(first));
             return;
         }
         // Clicking the song that is already starting again would only restart its loading.
@@ -350,6 +346,8 @@ impl State {
                 s.playable = false;
             }
         });
+        // Uzumaki playlists and overlays build their rows from the store: they keep it too.
+        self.mixed_unavailable(song);
     }
 
     /// Runs `f` on every copy of a song this session holds in its queue, pages and library.
@@ -703,18 +701,9 @@ impl State {
     }
 
     /// Adds `songs` to one of the user's library playlists, or to an Uzumaki playlist. Local
-    /// files can't go to Apple: in an Apple playlist they join its overlay on this computer
-    /// (`mixed.rs`), and only the Apple songs are sent.
+    /// files and Subsonic songs can't go to Apple: in an Apple playlist they join its overlay on
+    /// this computer (`mixed.rs`), and only the Apple songs are sent.
     pub fn add_to_playlist(&mut self, playlist: &Collection, songs: &[Song]) {
-        // Subsonic songs stay on their server's playlists (not editable from here yet).
-        let kept: Vec<Song> = songs.iter().filter(|s| !s.is_subsonic()).cloned().collect();
-        if kept.len() != songs.len() {
-            self.toast = Some("Songs from your Subsonic server can't go into these playlists yet.".into());
-            if kept.is_empty() {
-                return;
-            }
-        }
-        let songs = kept.as_slice();
         if crate::mixed::is_uzu_id(&playlist.id) {
             return self.add_to_uzu(&playlist.id, songs);
         }
@@ -725,8 +714,15 @@ impl State {
         let locals: Vec<Song> = songs.iter().filter(|s| s.is_local()).cloned().collect();
         if !locals.is_empty() {
             let n = self.add_local_to_playlist(playlist, &locals);
-            let what = if n == 1 { format!("“{}”", locals[0].title) } else { format!("{n} local songs") };
-            self.toast = Some(format!("Added {what} to “{}” on this computer (Apple Music can't hold local files)", playlist.title));
+            let what = if n == 1 { format!("“{}”", locals[0].title) } else { format!("{n} songs") };
+            let kind = if locals.iter().all(Song::is_subsonic) {
+                "songs from your Subsonic server"
+            } else if locals.iter().any(Song::is_subsonic) {
+                "local files or Subsonic songs"
+            } else {
+                "local files"
+            };
+            self.toast = Some(format!("Added {what} to “{}” on this computer (Apple Music can't hold {kind})", playlist.title));
         }
         let data = super::playlists::song_refs(songs);
         if data.is_empty() {

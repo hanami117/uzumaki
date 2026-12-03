@@ -204,7 +204,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let a = dnd::poll(s, t, landed, tx);
     let b = now_playing::poll(s, landed, tx);
     let c = right_panel::poll(s, landed, tx);
-    let d = new_playlist::poll(s);
+    let d = new_playlist::poll(s) | s.mixed_follow_subsonic();
     let e = intro::poll(s, t, tx);
     let f = intro::poll_sync(s, t, tx);
     let g = player_bar::poll(s, t, tx);

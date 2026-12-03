@@ -232,9 +232,9 @@ fn place_part(s: &State) -> El {
     let here = chip("new-playlist/here", "This computer", d.here).on_press(|s: &mut State| s.ui.new_pl.here = true);
     let locals = d.songs.iter().any(Song::is_local);
     let note = match (d.here, locals) {
-        (true, _) => "Only in Uzumaki, on this computer. Mix Apple Music songs and local files. Not on your other devices.",
-        (false, true) => "Saved to Apple Music and on your other devices. Local files you add show only here.",
-        (false, false) => "Saved to Apple Music and on your other devices. Local files you add later show only here.",
+        (true, _) => "Only in Uzumaki, on this computer. Mix Apple Music, local files and your Subsonic server. Not on your other devices.",
+        (false, true) => "Saved to Apple Music and on your other devices. Local files and Subsonic songs you add show only here.",
+        (false, false) => "Saved to Apple Music and on your other devices. Local files and Subsonic songs you add later show only here.",
     };
     col().key("new-playlist/place").w_full().gap(8.0)
         .child(row().gap(8.0).child(apple).child(here))
