@@ -5,6 +5,16 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Fixed
+- **Local files sound clean when the speakers run at another rate than the file** (the
+  usual case: most Macs and many PCs play at 48 kHz, most music is 44.1 kHz). The conversion was a plain straight
+  line between samples, and it lost its place every 23 ms: treble came out rough and smeared, as if with a little
+  reverb, next to the same file in another player. Uzumaki now converts with a proper filter (windowed sinc): in a
+  test tone the unwanted products went from as loud as the tone itself to about −125 dB, far below hearing and on
+  par with macOS's own converter. A file at the speakers' own rate is passed through untouched, bit for bit. Gapless
+  playback, crossfades, seeking, speed and switching speakers work as before; the cost is about 0.1 % of one CPU
+  core. AirPlay and Chromecast are not affected by this change.
+
 ## [0.4.8] - 2026-12-03
 
 Songs tables you set up yourself: choose the columns, sort by Album Artist, and scroll bars for long lists. Names now sort the way Apple Music sorts them. Intel Macs get a disk image of their own. You need an Apple Music subscription to stream; local files play without one.

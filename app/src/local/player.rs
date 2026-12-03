@@ -45,6 +45,7 @@ use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 
 use super::chain::{BoxSource, Deck, DeckCtl, Fx, Track, TrackCtl};
 use super::dsp::{self, RgTags, Shared, Sound};
+use super::resample::Resample;
 use super::tap::{CastSink, Gain, Tap};
 use crate::bridge::{Event, PlayState};
 use crate::models::Song;
@@ -195,7 +196,9 @@ impl Output for DeviceOutput {
             self.stream = Some(stream);
             self.device = default_device();
         }
-        Ok(Sink::connect_new(self.stream.as_ref().expect("just opened").mixer()))
+        let stream = self.stream.as_ref().expect("just opened");
+        let cfg = stream.config();
+        Ok(connect(stream.mixer(), cfg.channel_count(), cfg.sample_rate()))
     }
 
     fn close(&mut self) {
@@ -207,6 +210,14 @@ impl Output for DeviceOutput {
         // No name (or no device at all) says nothing: the stall check covers a device that's gone.
         self.stream.is_some() && default_device().is_some_and(|d| self.device.as_ref() != Some(&d))
     }
+}
+
+/// A sink on the device's mixer. Its audio reaches the mixer already in the device's format
+/// (`resample`), so rodio's linear converter (`Sink::connect_new`) never touches it.
+pub(crate) fn connect(mixer: &rodio::mixer::Mixer, channels: u16, rate: u32) -> Sink {
+    let (sink, out) = Sink::new();
+    mixer.add(Resample::new(out, channels, rate));
+    sink
 }
 
 /// How the next song was set up.

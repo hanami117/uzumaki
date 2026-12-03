@@ -10,8 +10,9 @@
 //!   starts on the sample where the current track has the fade's length left, so it is exact
 //!   whatever the tick of the player thread. Equal power: `cos²+sin² = 1`.
 //! - [`Fx`]: the equalizer and the speed (`dsp::Shared`), read at block starts. Speed is simple
-//!   resampling: the rate the chain reports is the file's × speed, and rodio's mixer converts to
-//!   the device's rate, so the pitch moves with the speed. Block boundaries are span boundaries,
+//!   resampling: the rate the chain reports is the file's × speed, and `resample::Resample`
+//!   (between the sink and the device's mixer) converts to the device's rate, so the pitch moves
+//!   with the speed. Block boundaries are span boundaries,
 //!   so a new rate never lands inside a span.
 //!
 //! Gapless without a crossfade isn't in here: the next file's own chain is appended to the same
@@ -22,10 +23,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rodio::source::{SeekError, UniformSourceIterator};
+use rodio::source::SeekError;
 use rodio::{ChannelCount, SampleRate, Source};
 
 use super::dsp::{Eq, Shared};
+use super::resample::Resample;
 
 pub type BoxSource = Box<dyn Source + Send>;
 
@@ -103,7 +105,7 @@ impl Track {
         }
         let file = self.file_frames();
         let Track { inner, ctl, gain, .. } = self;
-        let inner: BoxSource = Box::new(UniformSourceIterator::new(inner, channels, rate));
+        let inner: BoxSource = Box::new(Resample::new(inner, channels, rate));
         let num = u64::from(ctl.rate);
         Self { inner, ctl, channels: channels.max(1), pos: 0, out: 0, base: file, num, den: u64::from(rate.max(1)), gain }
     }
@@ -563,7 +565,8 @@ mod tests {
         // 0.75 s + ~1 s of B at 44.1 kHz stereo.
         let secs = out.len() as f64 / 2.0 / 44100.0;
         assert!((secs - 1.75).abs() < 0.01, "{secs}");
-        assert!(out[out.len() - 1000..].iter().all(|v| (*v - 0.5).abs() < 1e-3));
+        // (The last ~2 ms ring a little: a file that stops at full level is a step.)
+        assert!(out[out.len() - 1000..out.len() - 200].iter().all(|v| (*v - 0.5).abs() < 1e-3));
     }
 
     #[test]
@@ -630,6 +633,77 @@ mod tests {
         let out: Vec<f32> = q_out.collect();
         assert_eq!(out.len(), 44100 + 24000);
         assert!(out[..44100].iter().all(|v| *v == 0.25) && out[44100..].iter().all(|v| *v == 0.5));
+    }
+
+    /// The whole path, as the device gets it: chain → sink → mixer at 48 kHz, for a 44.1 kHz
+    /// file. rodio's own `Sink::connect_new` (a linear converter, restarted every span) against
+    /// `player::connect` (`resample`).
+    #[test]
+    fn a_44k1_file_on_a_48k_device_has_no_audible_spurs() {
+        use super::super::resample::spectrum::{channel, spurs};
+        let measure = |ours: bool, hz: f64| {
+            let n = (44100.0 * 2.5) as usize;
+            let data: Vec<f32> =
+                (0..n).flat_map(|i| std::iter::repeat_n((0.5 * (2.0 * std::f64::consts::PI * hz * i as f64 / 44100.0).sin()) as f32, 2)).collect();
+            let (fx, _, _) = chain(SamplesBuffer::new(2, 44100, data), 1.0, &Sound::default());
+            let (mixer, out) = rodio::mixer::mixer(2, 48000);
+            let sink = if ours { super::super::player::connect(&mixer, 2, 48000) } else { rodio::Sink::connect_new(&mixer) };
+            sink.append(fx);
+            let got: Vec<f32> = out.skip(4800 * 2).take(65536 * 2).collect();
+            spurs(&channel(&got, 2, 0), 48000)
+        };
+        for hz in [1000.0, 15000.0, 18000.0] {
+            let old = measure(false, hz);
+            let new = measure(true, hz);
+            println!(
+                "{hz} Hz: rodio's mixer: worst spur {:.1} dB at {:.0} Hz, all spurs {:.1} dB; ours: worst {:.1} dB at {:.0} Hz, all {:.1} dB",
+                old.worst_db, old.worst_hz, old.total_db, new.worst_db, new.worst_hz, new.total_db
+            );
+            assert!(old.worst_db > -60.0, "the meter must see rodio's linear converter ({hz} Hz: {old:?})");
+            assert!(new.worst_db < -90.0, "{hz} Hz: {new:?}");
+        }
+    }
+
+    #[test]
+    fn the_device_path_keeps_gapless_and_speed_in_time() {
+        // Gapless into another format: 0.5 s of 44.1 kHz stereo, then 0.5 s of 48 kHz mono.
+        let (mixer, out) = rodio::mixer::mixer(2, 48000);
+        let sink = super::super::player::connect(&mixer, 2, 48000);
+        let (a, _, _) = chain(dc(2, 44100, 0.5, 0.25), 1.0, &Sound::default());
+        let (b, _, _) = chain(dc(1, 48000, 0.5, 0.5), 1.0, &Sound::default());
+        sink.append(a);
+        sink.append(b);
+        let got: Vec<f32> = out.take(60000 * 2).collect();
+        let left = channel(&got, 0);
+        let right = channel(&got, 1);
+        assert_eq!(left, right, "mono is copied to both sides");
+        let sound = left.iter().filter(|v| v.abs() > 0.1).count();
+        assert!((sound as i64 - 48000).abs() <= 3, "{sound} frames of sound for 1 s");
+        // No gap: from the first frame of sound to the last, nothing drops near silence.
+        let first = left.iter().position(|v| v.abs() > 0.1).unwrap();
+        assert!(left[first..first + sound].iter().all(|v| *v > 0.2), "a dip between the songs");
+        assert!(left[first + 100..first + 23900].iter().all(|v| (*v - 0.25).abs() < 1e-3));
+        assert!(left[first + 24100..first + 47900].iter().all(|v| (*v - 0.5).abs() < 1e-3));
+
+        // Speed 1.5 set while playing: the rest of the song lasts 1/1.5 as long.
+        let sh = Arc::new(Shared::new(&Sound::default()));
+        let (t, _) = Track::new(Box::new(dc(2, 44100, 2.0, 0.5)), 0.0, 1.0);
+        let (d, _) = Deck::new(t);
+        let (mixer, out) = rodio::mixer::mixer(2, 48000);
+        let sink = super::super::player::connect(&mixer, 2, 48000);
+        sink.append(Fx::new(d, sh.clone()));
+        let mut out = out;
+        let _: Vec<f32> = out.by_ref().take(48000 * 2).collect(); // 1 s at speed 1
+        sh.set(&Sound { speed: 1.5, ..Sound::default() });
+        let rest = out.take(60000 * 2).collect::<Vec<f32>>();
+        let sound = channel(&rest, 0).iter().filter(|v| v.abs() > 0.1).count();
+        // ~1 s of song left at 1.5× = 32000 frames, plus up to one `BLOCK` still at 1× (the
+        // speed moves at the next block start): at most 1024 × 48/44.1 × (1 − 1/1.5) ≈ 372.
+        assert!((31950..32450).contains(&sound), "{sound}");
+    }
+
+    fn channel(x: &[f32], ch: usize) -> Vec<f32> {
+        super::super::resample::spectrum::channel(x, 2, ch)
     }
 
     /// CPU cost of the EQ: `cargo test -p uzumaki --release eq_cost -- --ignored --nocapture`.
