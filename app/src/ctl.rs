@@ -22,6 +22,8 @@ use crate::state::{Handle, State, TRACKS_CAP};
 
 /// How long a request waits for the UI thread (it answers within a frame unless it's stuck).
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `uzu sync` waits for the sync to end (the client gives up at `REPLY_TIMEOUT`, 30 s).
+const SYNC_WAIT: Duration = Duration::from_secs(25);
 /// How long `Quit` waits after answering, so the client reads the reply first.
 const QUIT_DELAY: Duration = Duration::from_millis(200);
 /// How long `uzu airplay` looks for speakers before answering.
@@ -220,9 +222,30 @@ impl Ctl {
                 });
                 reply
             }
+            R::Sync => self.sync(),
             R::Show => {
                 crate::tray::show_window(&self.handle);
                 self.read(|s| Reply::Status(s.ctl_status()))
+            }
+        }
+    }
+
+    /// `uzu sync`: starts Sync Library and waits for it, a while short of the client's patience.
+    fn sync(&self) -> Result<Reply, String> {
+        use crate::state::library_sync::{ManualSync, SyncStart};
+        if let SyncStart::Nothing(why) = self.on_ui(true, |s| s.sync_now())? {
+            return Err(why);
+        }
+        let deadline = std::time::Instant::now() + SYNC_WAIT;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            match self.on_ui(false, |s| s.lib_sync.clone())? {
+                ManualSync::Done { message, .. } => return Ok(Reply::Cast { lines: vec![message] }),
+                ManualSync::Running { .. } if std::time::Instant::now() < deadline => {}
+                _ => {
+                    let line = "Still syncing; Uzumaki finishes on its own and says so in its window.";
+                    return Ok(Reply::Cast { lines: vec![line.into()] });
+                }
             }
         }
     }

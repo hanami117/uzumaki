@@ -30,6 +30,7 @@ pub mod ctl;
 mod edits;
 mod favourites;
 mod library;
+pub mod library_sync;
 pub mod listening;
 mod local;
 pub mod lrclib;
@@ -44,6 +45,7 @@ mod prefs;
 pub mod queue;
 pub mod restricted;
 mod resume;
+mod retry;
 mod signin;
 mod source;
 pub mod sound;
@@ -61,8 +63,9 @@ use self::library::append_page;
 
 pub type Handle = AppHandle<State>;
 
-/// Stop paging a library list after this many items (step 2; real paging/virtualisation later).
-const LIBRARY_CAP: usize = 10_000;
+/// Stop paging a library list after this many items: Apple's own limit for a library (100,000
+/// songs). It was 10,000, and songs load oldest first, so a bigger library lost its newest songs.
+const LIBRARY_CAP: usize = 100_000;
 
 /// How long after the user changes the volume MusicKit's volume events are taken as echoes.
 const VOLUME_ECHO: Duration = Duration::from_millis(500);
@@ -161,11 +164,14 @@ pub struct Paged<T> {
     buf: Vec<T>,
     /// How long the whole list is, from Apple's first page (`meta.total`); for progress.
     pub total: Option<usize>,
+    /// Why the last fetch (or refresh) failed, until a page arrives again. A failed refresh
+    /// keeps `items` and `load`, so only this tells (Sync Library reports it).
+    pub failed: Option<String>,
 }
 
 impl<T> Default for Paged<T> {
     fn default() -> Self {
-        Self { items: Vec::new(), load: Load::Idle, refreshing: false, stale: false, buf: Vec::new(), total: None }
+        Self { items: Vec::new(), load: Load::Idle, refreshing: false, stale: false, buf: Vec::new(), total: None, failed: None }
     }
 }
 
@@ -389,6 +395,9 @@ pub enum Msg {
     LibrarySongs(Result<Page<Song>, String>),
     /// The cheap "did the library change?" probe: `meta.total` and the newest ids.
     LibraryNewest { songs: bool, result: Result<(Option<u64>, Vec<String>), String> },
+    /// A page of a library playlist folder's children (`library_sync::FolderWalk`): its
+    /// playlists, its subfolders' ids, and the path of its next page.
+    PlaylistFolder { walk: u64, result: Result<library_sync::FolderPage, String> },
     Search { seq: u64, result: Result<SearchResults, String> },
     /// MusicKit refused to start the song queued as `first` (the id we sent).
     QueueFailed { first: String, error: String },
@@ -616,6 +625,10 @@ pub struct State {
     pub syncing: bool,
     /// Every library playlist's songs and covers, fetched after the lists.
     pl_sync: library::PlaylistSync,
+    /// Sync Library (menu, ⇧⌘R, the library pages' button, the tray, `uzu sync`).
+    pub lib_sync: library_sync::ManualSync,
+    /// Playlists found only by walking the library's playlist folders.
+    folders: library_sync::FolderWalk,
     /// Bytes on disk per cache (Settings → Advanced); None until measured.
     pub cache_sizes: Option<CacheSizes>,
     /// Last non-fatal error, shown briefly.
@@ -813,6 +826,8 @@ impl State {
             login_busy: false,
             syncing: false,
             pl_sync: Default::default(),
+            lib_sync: Default::default(),
+            folders: Default::default(),
             cache_sizes: None,
             queue: PlayQueue::default(),
             history: queue::History::default(),
@@ -852,6 +867,7 @@ impl State {
     pub fn apply(&mut self, msg: Msg, tx: &mut Tx) -> bool {
         let time = matches!(msg, Msg::Bridge(Event::Time { .. }) | Msg::Local { event: Event::Time { .. }, .. });
         let mut changed = self.apply_msg(msg);
+        changed |= self.library_sync_observe();
         self.listening_sync();
         self.subsonic_observe();
         changed |= self.mixed_follow_subsonic();
@@ -911,7 +927,7 @@ impl State {
             Msg::LibraryAlbums(result) => {
                 let ok = result.is_ok();
                 match append_page(&mut self.library_albums, result) {
-                    Some(next) => self.request(api::next(&next, 100), |v| Page::parse(v, Collection::parse), Msg::LibraryAlbums),
+                    Some(next) => self.request_page(api::next(&next, 100), Collection::parse, Msg::LibraryAlbums),
                     None if ok => {
                         self.save(cache::ALBUMS, self.library_albums.items.clone());
                         if self.fill_album_artists() {
@@ -924,23 +940,31 @@ impl State {
             Msg::LibraryPlaylists(result) => {
                 let ok = result.is_ok();
                 match append_page(&mut self.library_playlists, result) {
-                    Some(next) => self.request(api::next(&next, 100), |v| Page::parse(v, Collection::parse), Msg::LibraryPlaylists),
+                    Some(next) => self.request_page(api::next(&next, 100), Collection::parse, Msg::LibraryPlaylists),
                     None if ok => {
+                        // Playlists in folders that the plain list leaves out, as last found.
+                        self.flat_playlists_done();
                         self.save(cache::PLAYLISTS, self.library_playlists.items.clone());
                         self.load_route_data(); // cached playlist pages can now be checked
                         self.start_playlist_sync();
+                        self.start_folder_walk();
                     }
                     None => {}
                 }
             }
             Msg::LibrarySongs(result) => {
                 let ok = result.is_ok();
+                let refresh = self.library_songs.refreshing;
                 match append_page(&mut self.library_songs, result) {
-                    Some(next) => self.request(api::next(&next, 100), |v| Page::parse(v, Song::parse), Msg::LibrarySongs),
+                    Some(next) => self.request_page(api::next(&next, 100), Song::parse, Msg::LibrarySongs),
                     None if ok => {
                         self.library_songs_rev += 1;
                         self.fill_album_artists();
                         self.save(cache::SONGS, self.library_songs.items.clone());
+                        // New songs may bring new artists: a loaded Artists list follows.
+                        if refresh {
+                            self.refresh_library_artists();
+                        }
                     }
                     None => {}
                 }
@@ -953,17 +977,17 @@ impl State {
                     let l = &self.library_songs;
                     let same = l.items.len() as u64 == total.unwrap_or(u64::MAX)
                         && cache::same_newest(l.items.iter().rev().map(|x| x.id.as_str()), &ids);
-                    if l.load == Load::Ready(()) && !same {
+                    if l.load == Load::Ready(()) && !l.refreshing && !same {
                         self.library_songs.refreshing = true;
-                        self.request(api::library_songs(), |v| Page::parse(v, Song::parse), Msg::LibrarySongs);
+                        self.request_page(api::library_songs(), Song::parse, Msg::LibrarySongs);
                     }
                 } else {
                     let l = &self.library_albums;
                     let same = l.items.len() as u64 == total.unwrap_or(u64::MAX)
                         && cache::same_newest(l.items.iter().map(|x| x.id.as_str()), &ids);
-                    if l.load == Load::Ready(()) && !same {
+                    if l.load == Load::Ready(()) && !l.refreshing && !same {
                         self.library_albums.refreshing = true;
-                        self.request(api::library_albums(), |v| Page::parse(v, Collection::parse), Msg::LibraryAlbums);
+                        self.request_page(api::library_albums(), Collection::parse, Msg::LibraryAlbums);
                     }
                 }
                 return false;
@@ -1029,7 +1053,7 @@ impl State {
             Msg::RecentlyAdded(result) => {
                 if let Some(next) = append_page(&mut self.recently_added, result) {
                     if self.recently_added.items.len() < 200 {
-                        self.request(api::next(&next, 25), |v| Page::parse(v, Collection::parse), Msg::RecentlyAdded);
+                        self.request_page(api::next(&next, 25), Collection::parse, Msg::RecentlyAdded);
                     } else {
                         self.recently_added.load = Load::Ready(());
                     }
@@ -1037,7 +1061,7 @@ impl State {
             }
             Msg::LibraryArtists(result) => {
                 if let Some(next) = append_page(&mut self.library_artists, result) {
-                    self.request(api::next(&next, 100), |v| Page::parse(v, Artist::parse), Msg::LibraryArtists);
+                    self.request_page(api::next(&next, 100), Artist::parse, Msg::LibraryArtists);
                 }
             }
             Msg::ArtistAlbums { id, result } => {
@@ -1141,6 +1165,7 @@ impl State {
                 Err(e) => self.toast = Some(format!("Couldn't add to “{name}”: {e}")),
             },
             Msg::SyncPlaylist { id, result } => return self.sync_playlist_first(id, result),
+            Msg::PlaylistFolder { walk, result } => return self.folder_page(walk, result),
             Msg::SyncPlaylistTracks { id, result } => return self.sync_playlist_tracks(id, result),
             Msg::CollectionTracks { id, result } => {
                 if let Some(Some(mut c)) = self.coll_refresh.remove(&id) {

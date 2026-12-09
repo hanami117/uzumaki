@@ -313,6 +313,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         set: Option<String>,
     },
+    /// Sync Library: fetches the Apple Music library (and the Subsonic server's) again now, as
+    /// the app's menu does. Waits for it up to a while short of `REPLY_TIMEOUT`. Replies `Cast`
+    /// with what to print ("Library synced", what failed, or that it is still going), or `Error`
+    /// when there is nothing to sync. An older app answers "bad request".
+    Sync,
     /// Shows the app's window. Replies `Status`.
     Show,
     /// Quits the app (as the tray's Quit does). Replies `Status`, then the app goes away.

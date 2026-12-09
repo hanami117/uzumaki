@@ -314,6 +314,13 @@ fn setting_titled(narrow: bool, title: El, desc: Option<String>, control: El) ->
     }
 }
 
+/// A small muted "Beta" pill beside a row's title (Subsonic, until it is tested on more servers;
+/// Chromecast wore it before).
+fn beta_chip(key: &str) -> El {
+    row().key(key).label("Beta").px(6.0).h(17.0).radius(8.5).center().fill(PAL.chip_hover).shrink()
+        .child(text("BETA").font(TextStyle::new(10.0, 600.0).tracking(0.6)).color(PAL.dim))
+}
+
 // ---- rows, by id (the pages and search build the same ones) ----
 
 /// What a row needs to build itself.
@@ -425,8 +432,9 @@ fn row_el(r: &Rx, id: Row) -> El {
         Row::MusicSource => music_source(s, narrow),
         Row::SubsonicServer => {
             let on = s.settings.subsonic.enabled;
+            let heading = row().gap(8.0).center_y().child(text(title).font(BODY14).color(PAL.text).wrap()).child(beta_chip("settings/subsonic/beta"));
             col().w_full()
-                .child(setting(narrow, title, desc(), switch("settings/subsonic/on", title, on, true, |s, on| s.subsonic_set_enabled(on))))
+                .child(setting_titled(narrow, heading, desc(), switch("settings/subsonic/on", title, on, true, |s, on| s.subsonic_set_enabled(on))))
                 .child(super::subsonic::settings_block(s, narrow))
         }
         Row::SubsonicQuality => setting(narrow, title, desc(), super::subsonic::quality_control(s)),
@@ -903,7 +911,13 @@ fn apple_music(s: &State, narrow: bool) -> El {
         if s.ui.settings.confirm {
             row()
         } else {
-            row().child(danger_button("settings/sign-out", "Sign out", false).on_press(|s: &mut State| s.ui.settings.confirm = true))
+            // Sync Library, as in the menu and on the library pages (every source).
+            let sync = small_button("settings/sync", s.sync_label());
+            let sync = if s.lib_sync.running() { sync.opacity(0.5) } else { sync.on_press(|s: &mut State| {
+                s.sync_now();
+            }) };
+            row().gap(8.0).child(sync)
+                .child(danger_button("settings/sign-out", "Sign out", false).on_press(|s: &mut State| s.ui.settings.confirm = true))
         }
     } else if ses.login_window {
         row().child(small_button("settings/hide-login", "Hide window").on_press(|s: &mut State| s.show_login(false)))
@@ -1939,6 +1953,15 @@ mod tests {
             assert!(rt.presented("settings/chromecast").is_some(), "the switch");
             assert!(rt.presented("settings/chromecast/beta").is_none(), "no Beta tag any more");
         }
+    }
+
+    #[test]
+    fn subsonic_is_beta() {
+        let rt = page_window(Tab::Subsonic, (1360.0, 860.0), |_| {});
+        assert!(rt.presented("settings/subsonic/on").is_some(), "the switch");
+        assert!(rt.presented("settings/subsonic/beta").is_some(), "the Beta tag");
+        let rt = page_window(Tab::Speakers, (1360.0, 860.0), |_| {});
+        assert!(rt.presented("settings/chromecast/beta").is_none(), "only Subsonic wears it");
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //! ───
 //!   Volume: 40% ▸  This Computer (greyed) │ Volume Up │ Volume Down │ (•) 0% … 100%
 //! ───
-//! Show Uzumaki, Check for Updates…
+//! Show Uzumaki, Check for Updates…, Sync Library
 //! ───
 //! Quit Uzumaki
 //! ```
@@ -71,6 +71,8 @@ pub enum Cmd {
     Volume(u8),
     Show,
     CheckUpdates,
+    /// Sync Library (as the app menu's and ⇧⌘R / Ctrl+Shift+R).
+    SyncLibrary,
     Quit,
 }
 
@@ -129,6 +131,7 @@ pub fn entries(s: &Snapshot) -> Vec<Entry> {
     out.push(Entry::Separator);
     out.push(action("Show Uzumaki", Cmd::Show));
     out.push(action("Check for Updates\u{2026}", Cmd::CheckUpdates));
+    out.push(action("Sync Library", Cmd::SyncLibrary));
     out.push(Entry::Separator);
     out.push(action("Quit Uzumaki", Cmd::Quit));
     out
@@ -190,6 +193,10 @@ pub fn run(handle: &Handle, cmd: Cmd) {
 pub fn apply(s: &mut State, cmd: Cmd) {
     match cmd {
         Cmd::PlayPause => s.toggle_play(),
+        // The answer shows in the window's toast, and on the library pages' Sync button.
+        Cmd::SyncLibrary => {
+            s.sync_now();
+        }
         Cmd::Previous => s.previous(),
         Cmd::Next => s.next(),
         Cmd::Shuffle => s.toggle_shuffle(),
@@ -343,7 +350,7 @@ mod tests {
             outline(&entries(&snap())),
             [
                 "[Song — Artist]", "—", "Pause", "Previous", "Next", "—", "Shuffle", "Repeat >", "AutoPlay", "—", "Volume: 40% >", "—",
-                "Show Uzumaki", "Check for Updates\u{2026}", "—", "Quit Uzumaki"
+                "Show Uzumaki", "Check for Updates\u{2026}", "Sync Library", "—", "Quit Uzumaki"
             ]
         );
         let idle = Snapshot { song: String::new(), loaded: false, playing: false, ..snap() };

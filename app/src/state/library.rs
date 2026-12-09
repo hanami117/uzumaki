@@ -68,6 +68,8 @@ impl State {
         self.pl_rewrites.clear();
         self.creating_playlist = false;
         self.pl_sync = PlaylistSync::default();
+        self.folders = self.folders.reset();
+        self.lib_sync = Default::default();
         self.forget_favourites();
     }
 
@@ -231,7 +233,7 @@ impl State {
 
     fn request_sync_tracks(&self, id: &str, next: &str) {
         let id = id.to_string();
-        self.request(api::next(next, 100), |v| Page::parse(v, Song::parse), move |result| Msg::SyncPlaylistTracks { id, result });
+        self.request_page(api::next(next, 100), Song::parse, move |result| Msg::SyncPlaylistTracks { id, result });
     }
 
     /// One playlist of the sync is in (or failed): save it, queue its covers (the page's and
@@ -382,10 +384,10 @@ impl State {
             // Animated artwork is Off: then the request is the plain one, and nothing about
             // the album's loop is recorded (switching it on later asks for it).
             if !self.settings.animated_artwork.in_now_playing() {
-                return self.request(api::album_with(id, false), first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
+                return self.request_retrying(api::album_with(id, false), first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
             }
             let parse = |v: &Value| (first_page(v), crate::motion::MotionArt::from_reply(v));
-            return self.request(api::album(id), parse, move |r| match r {
+            return self.request_retrying(api::album(id), parse, move |r| match r {
                 Ok((result, motion)) => Msg::AlbumPage { id: reply_id, motion, result },
                 Err(e) => Msg::Collection { id: reply_id, result: Err(e) },
             });
@@ -394,7 +396,7 @@ impl State {
             CollectionKind::Album => api::album(id),
             CollectionKind::Playlist => api::playlist(id),
         };
-        self.request(req, first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
+        self.request_retrying(req, first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
     }
 
     /// The fresh copy of a detail page is complete: swap it in and save it.
@@ -436,9 +438,41 @@ impl State {
         }
     }
 
+    /// Like `request`, but a reply that failed for a passing reason (Apple 5xx/429, the
+    /// network) is asked again a few times first (`retry`): for the pages of the library's
+    /// lists, where one failed page stops the whole list.
+    pub(super) fn request_retrying<T: Send + 'static>(
+        &self,
+        (path, params): (String, Value),
+        parse: impl FnOnce(&Value) -> T + Send + 'static,
+        wrap: impl FnOnce(Result<T, String>) -> Msg + Send + 'static,
+    ) {
+        #[cfg(test)]
+        self.sent.borrow_mut().push(format!("{path} {params}"));
+        let account = api::is_personal(&path, &params).then_some(self.session.account);
+        if let Some(b) = &self.bridge {
+            let b = b.clone();
+            let send = move |path: &str, params: Value, on: retry::OnReply<Msg>| b.api(path, params, on);
+            let done: retry::OnReply<Msg> = Box::new(move |r| Some(stamp(account, wrap(r.map(|v| parse(&v))))));
+            retry::ask(send, retry::after_thread, path, params, done);
+        }
+    }
+
+    /// A request for one page of a list that pages on: Apple's error bodies are errors here
+    /// (`Page::reply`), so a hiccup mid-list can't end the list early, and a page that failed
+    /// for a passing reason is asked again first (`request_retrying`).
+    pub(super) fn request_page<T: Send + 'static>(
+        &self,
+        req: (String, Value),
+        item: fn(&Value) -> Option<T>,
+        wrap: impl FnOnce(Result<Page<T>, String>) -> Msg + Send + 'static,
+    ) {
+        self.request_retrying(req, move |v| Page::reply(v, item), move |r| wrap(r.and_then(|x| x)));
+    }
+
     pub(super) fn request_tracks(&self, id: &str, next: &str) {
         let id = id.to_string();
-        self.request(api::next(next, 100), |v| Page::parse(v, Song::parse), move |result| Msg::CollectionTracks {
+        self.request_page(api::next(next, 100), Song::parse, move |result| Msg::CollectionTracks {
             id,
             result,
         });
@@ -451,9 +485,9 @@ impl State {
         let l = &mut self.library_albums;
         if l.load == Load::Idle {
             l.load = Load::Loading;
-            self.request(api::library_albums(), |v| Page::parse(v, Collection::parse), Msg::LibraryAlbums);
+            self.request_page(api::library_albums(), Collection::parse, Msg::LibraryAlbums);
         } else if std::mem::take(&mut l.stale) {
-            self.request(api::newest("albums"), newest, |result| Msg::LibraryNewest { songs: false, result });
+            self.request(api::newest("albums"), newest, |result| Msg::LibraryNewest { songs: false, result: result.and_then(|x| x) });
         }
     }
 
@@ -461,9 +495,9 @@ impl State {
         let l = &mut self.library_songs;
         if l.load == Load::Idle {
             l.load = Load::Loading;
-            self.request(api::library_songs(), |v| Page::parse(v, Song::parse), Msg::LibrarySongs);
+            self.request_page(api::library_songs(), Song::parse, Msg::LibrarySongs);
         } else if std::mem::take(&mut l.stale) {
-            self.request(api::newest("songs"), newest, |result| Msg::LibraryNewest { songs: true, result });
+            self.request(api::newest("songs"), newest, |result| Msg::LibraryNewest { songs: true, result: result.and_then(|x| x) });
         }
     }
 
@@ -498,12 +532,22 @@ impl State {
     /// playlist pages already checked this session are compared with it again (the
     /// `lastModifiedDate` compare, so an unchanged page costs nothing more). A page that
     /// changed reloads, and a mixed playlist's overlay merges with the new list.
+    ///
+    /// Songs and albums added elsewhere meanwhile: their lists are marked to be probed again
+    /// (the cheap newest-ten check, `Msg::LibraryNewest`) when their page next shows, so an
+    /// app left open for days doesn't need a restart to see them.
     pub(super) fn recheck_playlists(&mut self) {
         let due = self.playlists_checked.is_some_and(|t| crate::clock::since(t) >= PLAYLIST_RECHECK);
         if !due || !self.session.authorized || self.library_playlists.load != Load::Ready(()) || self.library_playlists.refreshing {
             return;
         }
         self.library_playlists.stale = true;
+        if self.library_songs.load == Load::Ready(()) && !self.library_songs.refreshing {
+            self.library_songs.stale = true;
+        }
+        if self.library_albums.load == Load::Ready(()) && !self.library_albums.refreshing {
+            self.library_albums.stale = true;
+        }
         for (id, c) in self.coll_cache.iter_mut() {
             if id.starts_with("p.") && matches!(c, CollCache::Verified) && matches!(self.collections.get(id), Some(Load::Ready(_))) {
                 *c = CollCache::Cached(0);
@@ -514,7 +558,7 @@ impl State {
     fn ensure_library_artists(&mut self) {
         if self.library_artists.load == Load::Idle {
             self.library_artists.load = Load::Loading;
-            self.request(api::library_artists(), |v| Page::parse(v, Artist::parse), Msg::LibraryArtists);
+            self.request_page(api::library_artists(), Artist::parse, Msg::LibraryArtists);
         }
     }
 
@@ -550,7 +594,7 @@ impl State {
             }
             l.stale = false;
             if fetch {
-                self.request(api::library_playlists(), |v| Page::parse(v, Collection::parse), Msg::LibraryPlaylists);
+                self.request_page(api::library_playlists(), Collection::parse, Msg::LibraryPlaylists);
             }
         }
         match self.route.clone() {
@@ -611,7 +655,7 @@ impl State {
             }
             Route::RecentlyAdded if me && self.recently_added.load == Load::Idle => {
                 self.recently_added.load = Load::Loading;
-                self.request(api::recently_added(), |v| Page::parse(v, Collection::parse), Msg::RecentlyAdded);
+                self.request_page(api::recently_added(), Collection::parse, Msg::RecentlyAdded);
             }
             Route::Artists if me => self.ensure_library_artists(),
             Route::Artist { id, .. } => self.ensure_artist(&id, me),
@@ -638,16 +682,18 @@ pub(super) fn stamp(account: Option<u64>, msg: Msg) -> Msg {
     }
 }
 
-/// Reads the probe reply: `meta.total` and the ids of the (up to 10) newest items.
-fn newest(v: &Value) -> (Option<u64>, Vec<String>) {
-    let ids = v["data"].as_array().map(|d| d.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect());
-    (v["meta"]["total"].as_u64(), ids.unwrap_or_default())
+/// Reads the probe reply: `meta.total` and the ids of the (up to 10) newest items. Apple's
+/// error body is a failed probe (the list stays as it is), not an empty library.
+fn newest(v: &Value) -> Result<(Option<u64>, Vec<String>), String> {
+    let page = Page::reply(v, |x| x["id"].as_str().map(String::from))?;
+    Ok((page.total, page.items))
 }
 
 /// Appends a page; returns the next page's path when more should be fetched.
 pub(super) fn append_page<T>(list: &mut Paged<T>, result: Result<Page<T>, String>) -> Option<String> {
     match result {
         Ok(page) => {
+            list.failed = None;
             if let Some(total) = page.total {
                 list.total = Some((total as usize).min(LIBRARY_CAP));
             }
@@ -674,13 +720,14 @@ pub(super) fn append_page<T>(list: &mut Paged<T>, result: Result<Page<T>, String
         }
         Err(e) if list.refreshing => {
             // Keep the cached items, and look again at the next opportunity.
-            let _ = e;
+            list.failed = Some(e);
             list.buf.clear();
             list.refreshing = false;
             list.stale = true;
             None
         }
         Err(e) => {
+            list.failed = Some(e.clone());
             list.load = Load::Failed(e);
             None
         }

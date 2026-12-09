@@ -1,15 +1,37 @@
 //! Library: chips + albums / playlists grids or the songs list, all virtualised.
 
-use rune::{El, GrowthSpec, ScrollSpec, col, row};
+use rune::{El, GrowthSpec, ScrollSpec, col, el, row};
 
 use super::{PAGE_PX, filter, lists};
 use super::songs_table::{self as table, Which};
 use super::grids::{self, GridSrc};
-use super::widgets::{Grid, heading, status};
+use super::widgets::{Grid, heading, small_button, status};
 use crate::state::{LibraryTab, Load, State};
 
 fn scroller(key: String, rows: El) -> El {
     super::widgets::scroll_bar(col().key(key).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
+}
+
+/// The Sync button at the right of a library page's heading, as on the Subsonic pages: Sync
+/// Library (every source), "Syncing…" and greyed while it runs. None with nothing to sync.
+pub(super) fn sync_button(s: &State) -> Option<El> {
+    if !s.can_sync() {
+        return None;
+    }
+    let b = small_button("library/sync", s.sync_label())
+        .help(super::keys::hint(s, "Fetch your library again now", super::keys::Action::SyncLibrary));
+    Some(if s.lib_sync.running() { b.opacity(0.5) } else { b.on_press(|s: &mut State| {
+        s.sync_now();
+    }) })
+}
+
+/// A library page's heading, with the Sync button at its right.
+pub(super) fn head_row(s: &State, title: El) -> El {
+    let mut top = row().w_full().gap(10.0).center_y().child(title.min_w(0.0).truncate());
+    if let Some(b) = sync_button(s) {
+        top = top.child(el().grow(1.0)).child(b);
+    }
+    top
 }
 
 /// What to show instead of the list, if anything.
@@ -82,7 +104,7 @@ pub fn page(s: &State, tab: LibraryTab, g: Grid, avail: f32) -> El {
         LibraryTab::Playlists => "All Playlists",
         LibraryTab::Songs => "Songs",
     };
-    let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).child(heading(title));
+    let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).child(head_row(s, heading(title)));
 
     let body = match tab {
         LibraryTab::Albums => match placeholder(s, &s.library_albums.items, &s.library_albums.load, "albums") {

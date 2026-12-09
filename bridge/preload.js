@@ -543,8 +543,15 @@ function pageBridge() {
       // has none and when the request went without the user's token, so log which (never the token).
       const err = res?.data?.errors?.[0];
       if (err) {
-        const where = path.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/…');
-        emit({ event: 'log', message: `api ${where} -> ${err.status} ${err.code ?? ''} (authorized ${!!mk.isAuthorized}, user token ${mk.musicUserToken ? 'yes' : 'no'})` });
+        // Ids blanked (catalog numbers and library ids like p.…), so the log holds no account data.
+        const where = path.split('?')[0].replace(/\/(\d+|[a-z]\.(?!playlistsroot\b)[\w-]+)(?=\/|$)/g, '/…');
+        // Apple's Retry-After (seconds), beside the error body, for the app's page retries.
+        let retryAfter = null;
+        try {
+          retryAfter = res?.response?.headers?.get?.('retry-after') ?? null;
+        } catch {}
+        if (retryAfter && !Array.isArray(res.data)) res.data.retryAfter = retryAfter;
+        emit({ event: 'log', message: `api ${where} -> ${err.status} ${err.code ?? ''}${retryAfter ? ` (retry after ${retryAfter})` : ''} (authorized ${!!mk.isAuthorized}, user token ${mk.musicUserToken ? 'yes' : 'no'})` });
       }
       return res?.data ?? null;
     }

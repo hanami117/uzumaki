@@ -115,6 +115,9 @@ struct Inner<M> {
     silent: AtomicBool,
 }
 
+/// The error every request still waiting gets when the bridge process ends.
+pub const ENGINE_STOPPED: &str = "The playback engine stopped";
+
 /// Handle to the bridge process. Cheap to clone.
 pub struct Bridge<M> {
     inner: Arc<Inner<M>>,
@@ -447,7 +450,7 @@ impl<M: From<Event> + Send + 'static> Bridge<M> {
                 let pending: Vec<_> = reader.pending.lock().unwrap().drain().map(|(_, h)| h).collect();
                 if !silent {
                     for h in pending {
-                        if let Some(m) = h(Err("The playback engine stopped".into())) {
+                        if let Some(m) = h(Err(ENGINE_STOPPED.into())) {
                             sink(m);
                         }
                     }

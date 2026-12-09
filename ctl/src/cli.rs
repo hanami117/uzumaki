@@ -27,6 +27,8 @@ pub enum Command {
     Cast(uzumaki_ctl::CastTo),
     /// `eq [<preset>|on|off|toggle]`: Settings → Sound's equalizer (local files).
     Eq(Option<String>),
+    /// `sync`: Sync Library (Apple Music, and the Subsonic server if one is set up).
+    Sync,
     Shuffle(Option<bool>),
     Repeat(Option<RepeatMode>),
     /// `None` toggles.
@@ -271,6 +273,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "add" => Command::Pick { indices: song_numbers(name, p)?, action: PickAction::Add },
         "watch" => none(name, p).map(|_| Command::Watch)?,
         "show" => none(name, p).map(|_| Command::Show)?,
+        "sync" => none(name, p).map(|_| Command::Sync)?,
         "start" => none(name, p).map(|_| Command::Start)?,
         "quit" => none(name, p).map(|_| Command::Quit)?,
         "restart" => none(name, p).map(|_| Command::Restart)?,
@@ -328,6 +331,7 @@ pause and a bare vol don't (nothing plays without it).
                               cast pause|resume|reload|volume N|status
   eq [<preset>|on|off]        the equalizer for local files (Settings > Sound): flat, bass-boost,
                               treble, vocal, loudness, rock, electronic, acoustic, custom
+  sync                        fetch your library again now (Apple Music, and Subsonic if set up)
   shuffle [on|off]            no argument: turn it on/off (also: toggle shuffle)
   repeat [off|all|one]        no argument: off -> all -> one (also: toggle repeat)
   autoplay [on|off|toggle]    AutoPlay (∞): similar songs after the queue; prints the new state
@@ -401,6 +405,8 @@ mod tests {
         assert_eq!(p("airplay Bedroom +"), Ok(Command::AirPlay(uzumaki_ctl::AirPlayTo::Name("Bedroom".into()))));
         assert!(p("airplay +").is_err());
         assert_eq!(p("eq"), Ok(Command::Eq(None)));
+        assert_eq!(p("sync"), Ok(Command::Sync));
+        assert!(p("sync now").is_err());
         assert_eq!(p("eq bass boost"), Ok(Command::Eq(Some("bass boost".into()))));
         assert_eq!(p("eq off"), Ok(Command::Eq(Some("off".into()))));
         assert_eq!(p("cast"), Ok(Command::Cast(uzumaki_ctl::CastTo::Status)));

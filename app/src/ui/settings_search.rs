@@ -258,7 +258,7 @@ const SPECS: &[Spec] = &[
     spec(Row::Sidebar, Tab::General, "Sidebar", "What the sidebar lists. You can also right-click an entry to hide it.", "navigation hide show entries menu edit sidebar"),
     // ---- Account ----
     spec(Row::MusicSource, Tab::Account, "Music source", MUSIC_SOURCE_APPLE, "offline local mode streaming"),
-    spec(Row::AppleMusic, Tab::Account, "Apple Music", "Signed in, store.", "sign in sign out log in login logout apple id storefront country region store account"),
+    spec(Row::AppleMusic, Tab::Account, "Apple Music", "Signed in, store.", "sign in sign out log in login logout apple id storefront country region store account sync library refresh reload update missing playlists songs albums artists"),
     spec(Row::ExplicitContent, Tab::Account, "Explicit content", "It is set on music.apple.com, with the same Apple Account. Screen Time may not reach it.", "explicit restricted restriction refused content_restricted screen time parental controls child age e clean"),
     // ---- Playback ----
     spec(Row::Quality, Tab::Playback, "Audio quality", "Data saver uses a quarter of the data. Apple Music on the web has no Lossless or Dolby Atmos.", "streaming quality best high bitrate kbps audio sound 256 64 mobile"),
@@ -473,6 +473,8 @@ mod tests {
             ("minimised", Row::StartHidden),
             ("minimized", Row::StartHidden),
             ("start hidden", Row::StartHidden),
+            ("sync library", Row::AppleMusic),
+            ("missing playlists", Row::AppleMusic),
         ] {
             assert!(finds(Os::Linux, q, row), "{q:?} finds {row:?}");
             assert!(finds(Os::Mac, q, row), "{q:?} finds {row:?} on the Mac");
@@ -480,6 +482,8 @@ mod tests {
         let sidebar = keys::BINDINGS.iter().position(|b| b.action == keys::Action::ToggleSidebar).unwrap();
         assert!(finds(Os::Linux, "keys", Row::Binding(sidebar)));
         assert!(finds(Os::Linux, "shortcuts sidebar", Row::Binding(sidebar)));
+        let sync = keys::BINDINGS.iter().position(|b| b.action == keys::Action::SyncLibrary).unwrap();
+        assert!(finds(Os::Linux, "sync", Row::Binding(sync)), "the Sync Library shortcut is found too");
     }
 
     #[test]

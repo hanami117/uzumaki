@@ -310,6 +310,7 @@ impl State {
                 }
             }
         }
+        self.library_sync_observe(); // Sync Library may have waited for this
         true
     }
 

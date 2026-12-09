@@ -71,8 +71,13 @@ fn head(s: &State, tab: SubsonicTab) -> El {
         .child({
             let mut top = row().gap(10.0).center_y().child(heading(server_name(s)).min_w(0.0).truncate()).child(badge());
             if s.subsonic.has_secret {
-                let b = small_button("subsonic/sync", if syncing { "Syncing\u{2026}" } else { "Sync" });
-                top = top.child(el().grow(1.0)).child(if syncing { b.opacity(0.5) } else { b.on_press(|s: &mut State| s.subsonic_sync_now()) });
+                // Sync Library: the server and Apple Music's library together, as in the menu.
+                let busy = syncing || s.lib_sync.running();
+                let b = small_button("subsonic/sync", if busy { "Syncing\u{2026}" } else { "Sync" })
+                    .help(super::keys::hint(s, "Fetch your library again now", super::keys::Action::SyncLibrary));
+                top = top.child(el().grow(1.0)).child(if busy { b.opacity(0.5) } else { b.on_press(|s: &mut State| {
+                    s.sync_now();
+                }) });
             }
             top
         })

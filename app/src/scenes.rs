@@ -51,6 +51,10 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     }),
     ("library-albums", library_albums),
     ("library-songs", library_songs),
+    ("library-songs-syncing", |s| {
+        library_songs(s);
+        s.lib_sync = crate::state::library_sync::ManualSync::Running { apple: true, subsonic: false, since: crate::clock::now() };
+    }),
     ("library-songs-album-artist", |s| {
         library_songs(s);
         s.ui.table.shown.set(Col::AlbumArtist, true);
