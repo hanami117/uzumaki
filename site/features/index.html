@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uzumaki features: lyrics, local files, an equalizer, stats and speakers</title>
-<meta name="description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files with an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
+<meta name="description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files and your Subsonic server, an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0e11">
 <meta property="og:title" content="Uzumaki features: lyrics, local files, an equalizer, stats and speakers">
-<meta property="og:description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files with an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
+<meta property="og:description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files and your Subsonic server, an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getuzumaki.app/features/">
 <meta property="og:site_name" content="Uzumaki">
@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@Uzumaki_App">
 <meta name="twitter:title" content="Uzumaki features: lyrics, local files, an equalizer, stats and speakers">
-<meta name="twitter:description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files with an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
+<meta name="twitter:description" content="Everything Uzumaki does: synced lyrics with romaji and translations, your own music files and your Subsonic server, an equalizer and ReplayGain, listening stats and a yearly recap, AirPlay and Chromecast, a tray menu and the uzu terminal player.">
 <meta name="twitter:image" content="https://getuzumaki.app/assets/og-v2.jpg">
 <link rel="canonical" href="https://getuzumaki.app/features/">
 <link rel="icon" href="/assets/icon-coral.svg" type="image/svg+xml">
@@ -56,7 +56,7 @@
 <section class="wrap page">
   <span class="eyebrow"><b>features</b> &middot; what it does</span>
   <h1>Everything Uzumaki does</h1>
-  <p class="lead">Uzumaki is a desktop app for Apple Music and for the music files on your computer. This page lists what it can do today. The <a href="/">home page</a> has a live preview of the window and the download links.</p>
+  <p class="lead">Uzumaki is a desktop app for Apple Music, for the music files on your computer and for your own Subsonic server. This page lists what it can do today. The <a href="/">home page</a> has a live preview of the window and the download links.</p>
   <div class="body">
 
     <div class="page-cta">
@@ -72,7 +72,8 @@
     <h2 id="apple-music">Apple Music in a real window</h2>
     <p>Uzumaki runs Apple&rsquo;s own web player hidden in the background and draws everything you see itself, in Rust, on the GPU. You sign in on Apple&rsquo;s own page, so Uzumaki never sees your password.</p>
     <ul>
-      <li><strong>Your library.</strong> Albums, Artists, Songs, Playlists, Favourite Songs and Recently Added, plus Home, New, Radio and Made for You. The library is kept on disk, so it opens at once and you can browse it offline.</li>
+      <li><strong>Your library.</strong> Albums, Artists, Songs, Playlists, Favourite Songs and Recently Added, plus Home, New, Radio and Made for You. Playlists you keep in folders show too, and big libraries load whole, up to Apple&rsquo;s own limit of 100,000 songs. The library is kept on disk, so it opens at once and you can browse it offline.</li>
+      <li><strong>Sync Library.</strong> Fetches your whole library again when you want: songs, albums, artists, playlists, the pages you have open and your stars, and your Subsonic server&rsquo;s library too. What shows stays on screen until the new copy has arrived, and a page Apple fails to send is asked for again before Uzumaki gives up. <code><kbd>&#8679;&#8984;R</kbd> on a Mac, <kbd>Ctrl+Shift+R</kbd> on Linux and Windows#8679;<kbd>&#8679;&#8984;R</kbd> on a Mac, <kbd>Ctrl+Shift+R</kbd> on Linux and Windows#8984;R</code> on a Mac, <code>Ctrl+Shift+R</code> on Linux and Windows, the tray menu, the Sync button on the Library pages, or <code>uzu sync</code>. Uzumaki also checks for changes by itself every 15 minutes.</li>
       <li><strong>Playlists.</strong> Create them, rename them, give them a picture, reorder songs, add and remove songs. Changes you make on your iPhone or Mac show up here.</li>
       <li><strong>AutoPlay and stations.</strong> When the queue, album or playlist ends, similar songs keep playing. Create a station from any song or artist.</li>
       <li><strong>Animated artwork.</strong> Albums with a motion cover play it on the album page and in Now Playing. Always, Now Playing only, or off. On Linux this needs ffmpeg.</li>
@@ -100,12 +101,13 @@
     <h2 id="local-files">Your own music files</h2>
     <p>Point Uzumaki at your music folders. Your files play inside the app and share one queue with Apple Music songs. Without a subscription you can use Uzumaki as a local music player only.</p>
     <ul>
-      <li><strong>Formats.</strong> FLAC, MP3, AAC and M4A, ALAC, Vorbis and WAV.</li>
+      <li><strong>Formats.</strong> FLAC, MP3, AAC and M4A, ALAC, Vorbis, Opus and WAV. Opus plays as it is, decoded inside the app, with exact seeking and gapless ends.</li>
       <li><strong>Their own pages.</strong> Local Files, with albums, artists and folders, a search tab of their own, and favourites you star like any other song.</li>
       <li><strong>Untagged files still get names.</strong> Patterns like <code>Artist - Title</code>, <code>04. Title</code> or <code>Artist/Album/04 Title.flac</code> give the song its title, artist, album and track number. Download junk such as <code>(Official Video)</code> or a YouTube id is dropped. Nothing is written into your files.</li>
       <li><strong>Covers.</strong> The picture inside the file, or a <code>cover</code>, <code>folder</code>, <code>front</code> or <code>album</code> image in its folder. Songs without one show a coloured tile with their initials.</li>
-      <li><strong>Mixed playlists.</strong> Add your own files to your Apple Music playlists. They are kept on your computer and marked with a small icon; nothing is sent to Apple. They keep their place when the playlist changes on another device.</li>
-      <li><strong>Uzumaki playlists.</strong> A playlist kept on this computer that holds Apple Music songs and your own files together. Import and export <code>.m3u8</code> files.</li>
+      <li><strong>Mixed playlists.</strong> Add your own files and your Subsonic server&rsquo;s songs to your Apple Music playlists. They are kept on your computer and marked with a small icon; nothing is sent to Apple. They keep their place when the playlist changes on another device.</li>
+      <li><strong>Uzumaki playlists.</strong> A playlist kept on this computer that holds Apple Music songs, your own files and Subsonic songs together. Import and export <code>.m3u8</code> files.</li>
+      <li><strong>Songs that can&rsquo;t play say why.</strong> A file that&rsquo;s gone, a server that&rsquo;s offline or a song no longer on it is greyed with the reason, and playing the list passes over it.</li>
       <li><strong>Drives that come and go.</strong> A music folder on a disconnected drive keeps its songs and their places in your playlists, and says it is not connected.</li>
     </ul>
 
@@ -115,14 +117,26 @@
       <figcaption>Local files, playable alongside Apple Music.</figcaption>
     </figure>
 
+    <h2 id="subsonic">Your Subsonic server <span class="pill">Beta</span></h2>
+    <p>Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers are a third source, beside Apple Music and your own files, with or without an Apple Music subscription. Subsonic is in Beta: it is tested on Navidrome, not yet on many servers.</p>
+    <ul>
+      <li><strong>Set up in Settings &rsaquo; Subsonic.</strong> The server&rsquo;s address and your user name and password, or an OpenSubsonic API key. The password or key stays in the system keychain, never in Uzumaki&rsquo;s settings, and only a salted token goes over the network.</li>
+      <li><strong>Its own pages.</strong> The server&rsquo;s Albums, Artists, Songs and Playlists, a Subsonic tab in Search, and a small server mark on its songs. The library is kept on disk, so it opens at once and browses offline.</li>
+      <li><strong>One queue.</strong> Songs stream as they play into Uzumaki&rsquo;s own player, beside Apple Music songs and your files, with shuffle, repeat, media keys, lyrics, Discord, AirPlay, Chromecast, the equalizer and crossfade.</li>
+      <li><strong>Streaming quality.</strong> Original (the file as it is, Opus included), High (MP3 320 kbps) or Data saver (MP3 128 kbps). Seeking asks the server for just that part.</li>
+      <li><strong>Lyrics</strong> from the server, synced when they are, else from LRCLIB.</li>
+      <li><strong>Stars and plays.</strong> Starring a song stars it on the server, and plays are reported to the server, which you can turn off.</li>
+    </ul>
+
     <h2 id="sound">Sound tools for your files</h2>
-    <p>Settings &rsaquo; Sound works on the files on your computer. Apple Music songs always play as Apple sends them. All of it reaches AirPlay and Chromecast speakers too.</p>
+    <p>Settings &rsaquo; Sound works on the files on your computer and on Subsonic songs. Apple Music songs always play as Apple sends them. All of it reaches AirPlay and Chromecast speakers too.</p>
     <ul>
       <li><strong>ReplayGain.</strong> Off, Track or Album, with a preamp from &minus;12 to +12 dB and a Prevent clipping switch. It reads the tags of MP3, FLAC, Ogg, M4A and Opus files. Useful because tagged files usually play 5 to 9 dB quieter than the Apple Music songs around them.</li>
       <li><strong>A 10-band equalizer</strong>, 31 Hz to 16 kHz, &plusmn;12 dB, with presets: Flat, Bass boost, Treble, Vocal, Loudness, Rock, Electronic and Acoustic. Drag a band to make your own Custom preset. Boosts lower the whole song a little first, so nothing clips. <code>uzu eq</code> sets it from the terminal.</li>
       <li><strong>Gapless playback</strong>, on by default. The next file is opened ahead and follows without a pause, even between different formats.</li>
       <li><strong>Crossfade</strong> between songs, up to 12 seconds.</li>
       <li><strong>Speed</strong> from 0.5&times; to 2&times;. The pitch moves with the speed, as on a turntable, and the lyrics stay in step.</li>
+      <li><strong>Clean at any rate.</strong> Most computers play at 48 kHz and most music is 44.1 kHz. Uzumaki converts with a proper windowed-sinc filter, on par with macOS&rsquo;s own converter, for your speakers and for the copy sent to AirPlay and Chromecast; a file at the speakers&rsquo; own rate passes through untouched.</li>
     </ul>
 
     <figure class="shot">
@@ -219,7 +233,7 @@ $ uzu stats year</span>
       <li><strong>macOS:</strong> everything above, plus the menu bar menu with its volume slider and the macOS share sheet. Apple silicon and Intel Macs each get a disk image of their own, from macOS 13 on.</li>
       <li><strong>Windows:</strong> everything except AirPlay, Chromecast and hook scripts. Animated artwork needs <code>ffmpeg.exe</code> on your PATH.</li>
     </ul>
-    <p class="callout">Streaming Apple Music needs your own Apple Music subscription. Songs stream at 256 kbps AAC, the quality Apple offers its web player; there is also a 64 kbps data saver. Your own music files play without a subscription.</p>
+    <p class="callout">Streaming Apple Music needs your own Apple Music subscription. Songs stream at 256 kbps AAC, the quality Apple offers its web player; there is also a 64 kbps data saver. Your own music files and your Subsonic server play without a subscription.</p>
 
     <div class="page-cta">
       <a class="btn primary" href="/#download">

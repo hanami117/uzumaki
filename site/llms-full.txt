@@ -3,13 +3,14 @@
 Source: https://getuzumaki.app/
 Licence: GPL-3.0-or-later
 Repository: https://github.com/hanami117/uzumaki
-Last updated: 2026-12-03
+Last updated: 2026-12-09
 
-Uzumaki is a free, open source desktop app for Apple Music, and for the music files on
-your computer. It runs on Linux, macOS and Windows. It is written in Rust and draws its
-own interface on the GPU, so it opens quickly and scrolls smoothly through a large
-library. Streaming Apple Music needs your own Apple Music subscription. Your own music
-files play without one.
+Uzumaki is a free, open source desktop app for Apple Music, for the music files on your
+computer and for your own Subsonic server (Navidrome and others; in Beta). It runs on
+Linux, macOS and Windows. It is written in Rust and draws its own interface on the GPU,
+so it opens quickly and scrolls smoothly through a large library. Streaming Apple Music
+needs your own Apple Music subscription. Your own music files and your Subsonic server
+play without one.
 
 Uzumaki is an independent project. It is not made by Apple and is not affiliated with or
 endorsed by Apple. Apple Music is a trademark of Apple Inc.
@@ -59,8 +60,16 @@ Differences between systems:
 ### Apple Music
 
 - The library: Albums, Artists, Songs, Playlists, Favourite Songs and Recently Added,
-  plus Home, New, Radio and Made for You. The library is kept on disk, so it opens at
-  once and can be browsed offline.
+  plus Home, New, Radio and Made for You. Playlists kept in folders show too, and big
+  libraries load whole, up to Apple's own limit of 100,000 songs. The library is kept on
+  disk, so it opens at once and can be browsed offline.
+- Sync Library: fetches the whole library again on request (songs, albums, artists,
+  playlists, the open album and playlist pages, the stars, and the Subsonic server's
+  library). What shows stays until the new copy has arrived; a page Apple fails to send
+  is asked for again up to three times before Uzumaki gives up on that list. Shift+Cmd+R
+  on macOS, Ctrl+Shift+R on Linux and Windows, the tray menu, the Sync button on the
+  Library pages, Settings, Account, or `uzu sync`. The library is also checked for
+  changes every 15 minutes.
 - Playlists: create, rename, give a picture, reorder songs, add and remove songs.
   Changes made on an iPhone or a Mac show up in Uzumaki, and the reverse.
 - AutoPlay: when the queue, album or playlist ends, similar songs keep playing.
@@ -95,7 +104,8 @@ Differences between systems:
 
 ### Your own music files
 
-- Formats: FLAC, MP3, AAC and M4A, ALAC, Vorbis and WAV.
+- Formats: FLAC, MP3, AAC and M4A, ALAC, Vorbis, Opus and WAV. Opus (in .opus or .ogg)
+  is decoded inside the app, with exact seeking and gapless ends.
 - Point Uzumaki at your music folders. Your files play inside the app and share one
   queue with Apple Music songs.
 - Local Files has its own page, with albums, artists and folders, its own search tab and
@@ -107,17 +117,42 @@ Differences between systems:
   files.
 - Covers: the picture inside the file, or a cover, folder, front or album image in the
   song's folder. Songs without one show a coloured tile with their initials.
-- Mixed playlists: your own files can go into your Apple Music playlists. They are kept
-  on your computer and marked with a small icon, and nothing is sent to Apple. They keep
-  their place when the playlist changes on another device.
-- Uzumaki playlists: a playlist kept on this computer that holds Apple Music songs and
-  your own files together. Import and export .m3u8 files.
+- Mixed playlists: your own files and your Subsonic server's songs can go into your
+  Apple Music playlists. They are kept on your computer and marked with a small icon,
+  and nothing is sent to Apple. They keep their place when the playlist changes on
+  another device.
+- Uzumaki playlists: a playlist kept on this computer that holds Apple Music songs, your
+  own files and Subsonic songs together. Import and export .m3u8 files.
+- A song that cannot play right now (a file that is gone, a server that is offline, a
+  song no longer on the server) is greyed with the reason, and playing the list passes
+  over it.
 - A music folder on a drive that is not connected keeps its songs, and their places in
   your playlists, and says it is not connected.
 - Local files only mode: at the first start you can choose to use Uzumaki as a player
   for your own music with no Apple Music account at all, and sign in later.
 
-### Sound tools (for files on your computer)
+### Your Subsonic server (Beta)
+
+- Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers are a third
+  source, beside Apple Music and your own files, with or without an Apple Music account.
+  In Beta: tested on Navidrome, not yet on many servers.
+- Settings, Subsonic: the server's address, a user name and password, or an OpenSubsonic
+  API key. The password or key is kept in the system keychain (Keychain on macOS, the
+  Secret Service on Linux, Credential Manager on Windows), never in Uzumaki's settings;
+  only a salted token goes over the network.
+- The Subsonic page has the server's Albums, Artists, Songs and Playlists; Search has a
+  Subsonic tab; the server's songs carry a small server mark. The library is kept on
+  disk and browses offline, and is checked for changes every 5 minutes.
+- Songs stream as they play into Uzumaki's own player, in the same queue as everything
+  else, with shuffle, repeat, media keys, Now Playing, Discord, AirPlay, Chromecast, the
+  equalizer and crossfade.
+- Streaming quality: Original (the file as it is, Opus included), High (MP3 320 kbps)
+  or Data saver (MP3 128 kbps). Seeking asks the server for that part of the file.
+- Lyrics from the server (synced when they are), else from LRCLIB when that is on.
+- Starring a song stars it on the server; plays are reported to the server
+  ("scrobbled"), which can be turned off.
+
+### Sound tools (for files on your computer and Subsonic songs)
 
 Settings, Sound. Apple Music songs always play as Apple sends them, so none of this
 applies to them. All of it reaches AirPlay and Chromecast speakers.
@@ -135,6 +170,10 @@ applies to them. All of it reaches AirPlay and Chromecast speakers.
 - Crossfade between consecutive files, up to 12 seconds. Off by default.
 - Speed from 0.5x to 2x. The pitch moves with the speed, as on a turntable, and the
   song's time and lyrics stay in step.
+- Clean conversion to the speakers' rate: most computers play at 48 kHz and most music
+  is 44.1 kHz. Uzumaki converts with a windowed-sinc filter, on par with macOS's own
+  converter, for the computer's speakers and for the copy sent to AirPlay and
+  Chromecast. A file at the speakers' own rate passes through untouched.
 
 ### Listening stats
 
@@ -242,7 +281,7 @@ from source puts it in ~/.local/bin. On Windows it talks to the app over a named
 
 - Commands: `uzu play "late night"`, `uzu next`, `uzu seek +10`, `uzu vol 60`,
   `uzu playlists`, `uzu search copper sky`, `uzu insert 1`, `uzu shuffle`, `uzu repeat`,
-  `uzu autoplay`, `uzu airplay <name>`, `uzu cast`, `uzu eq rock`, `uzu stats year`,
+  `uzu autoplay`, `uzu airplay <name>`, `uzu cast`, `uzu eq rock`, `uzu stats year`, `uzu sync`,
   `uzu start` (runs the app in the background, no window).
 - Typing `uzu` on its own opens a full-screen terminal player with five screens: Queue,
   Playlists, Search, Albums and Lyrics, with filtering and sorting.
@@ -319,6 +358,8 @@ source, run ./install.sh again.
 - The listening history is kept on your computer and is never sent anywhere.
 - Your own music files and the playlists that hold them stay on your computer. Nothing
   about them is sent to Apple.
+- A Subsonic server is only contacted when you set one up, and only that server. Its
+  password stays in the system keychain.
 - LRCLIB look-ups send a song's title, artist, album and length to lrclib.net, and can be
   switched off.
 - Discord Rich Presence talks to the Discord app on the same computer through its local
@@ -332,10 +373,16 @@ Is it official? No. Uzumaki is an independent project, not made by Apple and not
 affiliated with or endorsed by Apple.
 
 Is it free? Yes, free and open source under the GPL-3.0-or-later. Streaming Apple Music
-needs your own Apple Music subscription. Your own music files play without one.
+needs your own Apple Music subscription. Your own music files and your Subsonic server
+play without one.
 
-Can I use it without a subscription? Yes, as a player for the files on your computer.
-Choose local files only at the first start, and sign in later if you want to.
+Can I use it without a subscription? Yes, as a player for the files on your computer
+and your Subsonic server. Choose local files only at the first start, and sign in later
+if you want to.
+
+Does it work with Navidrome or another Subsonic server? Yes, in Beta: Navidrome, gonic,
+Airsonic and other Subsonic or OpenSubsonic servers, in Settings, Subsonic. Tested on
+Navidrome.
 
 Can I download songs or keep them after my subscription ends? No. Uzumaki streams the
 same way music.apple.com does and never saves or converts the audio.

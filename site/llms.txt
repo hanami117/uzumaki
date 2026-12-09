@@ -1,6 +1,6 @@
 # Uzumaki
 
-> Uzumaki is a free, open source desktop app for Apple Music, and for the music files on your computer. It runs on Linux, macOS and Windows, is written in Rust and draws its interface on the GPU. Streaming Apple Music needs your own Apple Music subscription; your own files play without one.
+> Uzumaki is a free, open source desktop app for Apple Music, for the music files on your computer and for your own Subsonic server (in Beta). It runs on Linux, macOS and Windows, is written in Rust and draws its interface on the GPU. Streaming Apple Music needs your own Apple Music subscription; your own files and your Subsonic server play without one.
 
 Uzumaki plays Apple Music by running Apple's own web player hidden in the background, inside a licensed browser engine, and drawing everything you see itself. You sign in on Apple's own page, so Uzumaki never sees your password. It does not download, convert or decrypt music.
 

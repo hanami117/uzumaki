@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uzumaki: a free Apple Music app for Linux, macOS and Windows</title>
-<meta name="description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
+<meta name="description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files and your Subsonic server, an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0e11">
 <meta property="og:title" content="Uzumaki: a free Apple Music app for Linux, macOS and Windows">
-<meta property="og:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
+<meta property="og:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files and your Subsonic server, an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getuzumaki.app/">
 <meta property="og:site_name" content="Uzumaki">
@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@Uzumaki_App">
 <meta name="twitter:title" content="Uzumaki: a free Apple Music app for Linux, macOS and Windows">
-<meta name="twitter:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files with an equalizer, listening stats, AirPlay, media keys and a terminal player.">
+<meta name="twitter:description" content="Uzumaki is a free, GPU-rendered Apple Music desktop app for Linux, macOS and Windows: synced lyrics with romaji, local files and your Subsonic server, an equalizer, listening stats, AirPlay, media keys and a terminal player.">
 <meta name="twitter:image" content="https://getuzumaki.app/assets/og-v2.jpg">
 <link rel="canonical" href="https://getuzumaki.app/">
 <link rel="icon" href="assets/icon-coral.svg" type="image/svg+xml">
@@ -47,11 +47,11 @@
    "@id": "https://getuzumaki.app/#app",
    "name": "Uzumaki",
    "alternateName": "Uzumaki music player",
-   "description": "A free, GPU-rendered Apple Music desktop client for Linux, macOS and Windows, written in Rust. Synced lyrics with romaji and translations, your own music files in the same queue with an equalizer and ReplayGain, listening stats, AirPlay and Chromecast, media keys and a terminal player, uzu. Streaming needs an Apple Music subscription.",
+   "description": "A free, GPU-rendered Apple Music desktop client for Linux, macOS and Windows, written in Rust. Synced lyrics with romaji and translations, your own music files and your Subsonic server in the same queue with an equalizer and ReplayGain, listening stats, AirPlay and Chromecast, media keys and a terminal player, uzu. Streaming needs an Apple Music subscription.",
    "url": "https://getuzumaki.app/",
    "operatingSystem": "Linux, macOS, Windows",
    "applicationCategory": "MultimediaApplication",
-   "softwareVersion": "0.4.8",
+   "softwareVersion": "0.5.0",
    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
    "offers": {
     "@type": "Offer",
@@ -350,7 +350,7 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     </li>
     <li class="reveal">
       <h3>Your own files, in the same queue</h3>
-      <p>Point it at your music folders. FLAC, MP3, AAC/M4A, ALAC, Vorbis and WAV play inside the app and mix with Apple Music songs in one queue. Files with no tags are named from their file and folders. Star them, add them to your Apple Music playlists, or use Uzumaki as a local player with no subscription at all.</p>
+      <p>Point it at your music folders. FLAC, MP3, AAC/M4A, ALAC, Vorbis, Opus and WAV play inside the app and mix with Apple Music songs in one queue. Files with no tags are named from their file and folders. Star them, add them to your Apple Music playlists, or use Uzumaki as a local player with no subscription at all. A Subsonic server such as Navidrome is a third source (Beta), in the same queue and the same playlists.</p>
     </li>
     <li class="reveal">
       <h3>Media keys, tray and notifications</h3>
@@ -358,11 +358,11 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     </li>
     <li class="reveal">
       <h3>Your whole library, fast</h3>
-      <p>Library, albums, artists, playlists, Favourite Songs, New, Radio and Made for You, kept on disk so it opens at once and browses offline. Songs tables show the columns you choose, sort names the way Apple Music sorts them, and have a scroll bar you can drag across 20,000 songs.</p>
+      <p>Library, albums, artists, playlists (those in folders too), Favourite Songs, New, Radio and Made for You, kept on disk so it opens at once and browses offline. Sync Library fetches it all again whenever you want. Songs tables show the columns you choose, sort names the way Apple Music sorts them, and have a scroll bar you can drag across 20,000 songs.</p>
     </li>
     <li class="reveal">
       <h3>Sound tools for your files</h3>
-      <p>Settings &rsaquo; Sound, for the music on your computer: ReplayGain so everything plays at one loudness, a ten-band equalizer with presets, gapless playback, crossfade, and a speed control from 0.5&times; to 2&times;. It reaches AirPlay and Chromecast speakers too. Apple Music songs always play as Apple sends them.</p>
+      <p>Settings &rsaquo; Sound, for the music on your computer: ReplayGain so everything plays at one loudness, a ten-band equalizer with presets, gapless playback, crossfade, and a speed control from 0.5&times; to 2&times;. A proper filter converts each file to your speakers&rsquo; rate, so the treble stays clean. It reaches AirPlay and Chromecast speakers too. Apple Music songs always play as Apple sends them.</p>
     </li>
     <li class="reveal">
       <h3>What you really listened to</h3>
@@ -567,7 +567,7 @@ if(window.IntersectionObserver){d.classList.add("js");setTimeout(function(){d.cl
     <li class="reveal">
       <span class="n">01</span>
       <h3>Install</h3>
-      <p>On Arch, from the AUR; on other Linux, as an AppImage or from source; on macOS, the DMG or Homebrew; on Windows, the installer or a zip. Version 0.4.8 is out for Linux, macOS and Windows: see <a href="#download">Download</a>.</p>
+      <p>On Arch, from the AUR; on other Linux, as an AppImage or from source; on macOS, the DMG or Homebrew; on Windows, the installer or a zip. Version 0.5.0 is out for Linux, macOS and Windows: see <a href="#download">Download</a>.</p>
     </li>
     <li class="reveal">
       <span class="n">02</span>
@@ -666,7 +666,7 @@ Juniper Vale - Small Rooms
 <section class="wrap dl" id="download" aria-labelledby="dl-h">
   <span class="eyebrow reveal"><b>05</b> &middot; download</span>
   <h2 id="dl-h" class="reveal">Get Uzumaki</h2>
-  <p class="lead reveal">The latest beta, version 0.4.8, is out for Linux, macOS and Windows. Free and open source under the GPL. Each system has an install page, and <a href="/apple-music-linux/">Apple Music on Linux</a> sums up what you get on Linux.</p>
+  <p class="lead reveal">The latest beta, version 0.5.0, is out for Linux, macOS and Windows. Free and open source under the GPL. Each system has an install page, and <a href="/apple-music-linux/">Apple Music on Linux</a> sums up what you get on Linux.</p>
   <div class="dl-grid stagger">
     <div class="card reveal" id="download-macos">
       <h3>macOS</h3>
@@ -717,7 +717,7 @@ Juniper Vale - Small Rooms
       <a class="more" href="/download/windows/">Windows install guide &rarr;</a>
     </div>
   </div>
-  <p class="note reveal">Once a day Uzumaki asks this site whether a new version is out and tells you; it never downloads or installs anything by itself. Settings &rarr; Advanced turns it off. Checksums are on the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.4.8">release page</a>.</p>
+  <p class="note reveal">Once a day Uzumaki asks this site whether a new version is out and tells you; it never downloads or installs anything by itself. Settings &rarr; Advanced turns it off. Checksums are on the <a href="https://github.com/hanami117/uzumaki/releases/tag/v0.5.0">release page</a>.</p>
 </section>
 
 <section class="wrap faq" id="faq" aria-labelledby="faq-h">
@@ -766,7 +766,12 @@ Juniper Vale - Small Rooms
 
   <details class="reveal">
     <summary>Can I use Uzumaki without an Apple Music subscription?</summary>
-    <p>Yes, as a player for the music files on your computer. At the first start, choose local files only and pick your music folders. You get the songs, albums, artists and folders, favourites, playlists, lyrics, the sound tools, the stats and <code>uzu</code>. Only the Apple Music parts need a subscription, and you can sign in later.</p>
+    <p>Yes, as a player for the music files on your computer. At the first start, choose local files only and pick your music folders. You get the songs, albums, artists and folders, favourites, playlists, lyrics, the sound tools, the stats and <code>uzu</code>. Only the Apple Music parts need a subscription, and you can sign in later. A Subsonic server (Navidrome and others, in Beta) works without one too.</p>
+  </details>
+
+  <details class="reveal">
+    <summary>Does it work with Navidrome or another Subsonic server?</summary>
+    <p>Yes, in Beta: Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers (Settings &rarr; Subsonic). The server&rsquo;s albums, artists, songs and playlists get their own pages, its songs stream into the same queue as Apple Music and your files, and you can add them to your playlists. Original quality (Opus included) or MP3 at 320 or 128 kbps. The password stays in the system keychain. It is tested on Navidrome; tell us how it does with yours.</p>
   </details>
 
   <details class="reveal">
@@ -786,7 +791,7 @@ Juniper Vale - Small Rooms
 
   <details class="reveal">
     <summary>When can I download it?</summary>
-    <p>Now: version 0.4.8 is out for Linux (AUR and AppImage), macOS and Windows. The <a href="#download">Download</a> section has an install page for each system, and releases appear on the <a href="https://github.com/hanami117/uzumaki/releases">GitHub releases page</a>.</p>
+    <p>Now: version 0.5.0 is out for Linux (AUR and AppImage), macOS and Windows. The <a href="#download">Download</a> section has an install page for each system, and releases appear on the <a href="https://github.com/hanami117/uzumaki/releases">GitHub releases page</a>.</p>
   </details>
 
   <details class="reveal">
