@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+A third source: your Subsonic server (Beta), beside Apple Music and your own files, and playlists that mix all three. Sync Library fetches your whole library again whenever you want, and playlists kept in folders, songs beyond the first 10,000 and lists cut short by a hiccup from Apple now show (issue #3). Opus files play as they are, Subsonic songs bring their lyrics, and local files and Subsonic songs sound clean at any speaker rate, on AirPlay and Chromecast too. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
+
 ### Added
 - **Sync Library.** Fetches everything that comes from your Apple Music account again, now: songs, albums,
   artists, playlists, the album and playlist pages you have open, and the stars; and your Subsonic server's library
