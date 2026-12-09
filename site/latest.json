@@ -1,16 +1,16 @@
 {
-  "version": "0.4.8",
+  "version": "0.5.0",
   "build": 1,
-  "date": "2026-12-03",
+  "date": "2026-12-09",
   "minimum_supported": "0.1.0",
-  "notes_url": "https://github.com/hanami117/uzumaki/releases/tag/v0.4.8",
+  "notes_url": "https://github.com/hanami117/uzumaki/releases/tag/v0.5.0",
   "downloads": {
     "macos_dmg": "https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS.dmg",
     "macos_dmg_intel": "https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-macOS-Intel.dmg",
-    "linux_tarball": "https://github.com/hanami117/uzumaki/releases/download/v0.4.8/uzumaki-0.4.8.tar.gz",
+    "linux_tarball": "https://github.com/hanami117/uzumaki/releases/download/v0.5.0/uzumaki-0.5.0.tar.gz",
     "appimage": "https://github.com/hanami117/uzumaki/releases/latest/download/Uzumaki-x86_64.AppImage",
-    "windows_installer": "https://github.com/hanami117/uzumaki/releases/download/v0.4.8/Uzumaki-0.4.8-windows-x64-setup.exe",
-    "windows_zip": "https://github.com/hanami117/uzumaki/releases/download/v0.4.8/Uzumaki-0.4.8-windows-x64.zip",
+    "windows_installer": "https://github.com/hanami117/uzumaki/releases/download/v0.5.0/Uzumaki-0.5.0-windows-x64-setup.exe",
+    "windows_zip": "https://github.com/hanami117/uzumaki/releases/download/v0.5.0/Uzumaki-0.5.0-windows-x64.zip",
     "aur": "https://aur.archlinux.org/packages/uzumaki",
     "brew": "brew install --cask hanami117/uzumaki/uzumaki"
   }

@@ -19,7 +19,7 @@
 # your package manager: brew update && brew upgrade --cask uzumaki" instead of offering the DMG,
 # and its update check reports the channel "homebrew" (app/src/update.rs).
 cask "uzumaki" do
-  version "0.4.8"
+  version "0.5.0"
   # FILL AT RELEASE: the two DMGs' sha256 (Apple silicon, Intel).
   sha256 arm:   "0000000000000000000000000000000000000000000000000000000000000000",
          intel: "0000000000000000000000000000000000000000000000000000000000000000"
