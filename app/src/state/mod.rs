@@ -45,6 +45,7 @@ mod prefs;
 pub mod queue;
 pub mod restricted;
 mod resume;
+mod retry;
 mod signin;
 mod source;
 pub mod sound;

@@ -13,8 +13,9 @@ takes each release's notes from its section here.
   be fetched (the earlier copy of that part is kept). Find it in the app menu on macOS (Sync Library, ⇧⌘R; Ctrl+Shift+R
   on Linux and Windows, changeable in Settings → Keyboard), the tray menu, a Sync button on the Library pages (as on
   the Subsonic pages, whose Sync button now syncs everything too), Settings → Account, and `uzu sync`.
-- **Subsonic servers** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third source,
-  beside Apple Music and your own files, in either mode. Settings → Subsonic: the server's address, your user name
+- **Subsonic servers (Beta)** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third
+  source, beside Apple Music and your own files, in either mode. Beta: it is tested on Navidrome and in Uzumaki's
+  own tests, not yet on many servers, so Settings → Subsonic wears a Beta tag. Settings → Subsonic: the server's address, your user name
   and password, or an OpenSubsonic API key; "Test connection" says what answered (or what went wrong). The password
   or key is kept in the system keychain (Keychain on macOS, the Secret Service on Linux, Credential Manager on
   Windows), never in Uzumaki's settings, and only a salted token goes over the network. The sidebar's **Subsonic**
@@ -59,6 +60,11 @@ takes each release's notes from its section here.
     a server error), Uzumaki took it as the list's last page: the songs, albums or playlists after it were missing,
     and that shortened copy was saved as whole until something changed. Now the earlier copy stays and the list is
     asked again; the same for the songs of a long playlist.
+  - **One failed page no longer stops a sync.** A page of a list that Apple answers with a passing error (a server
+    error such as "HTTP 500 (50001)", "too many requests", or the network dropping) is asked again up to three times,
+    waiting a little longer each time (as long as Apple asks, when it says), before Uzumaki gives up on that list:
+    songs, albums, artists, playlists, playlist folders and the songs of a playlist. The app's log names the list and
+    the page and Apple's code.
   - **Songs and albums added on another device show while Uzumaki stays open.** They were looked for only at
     startup; the lists are now checked again every 15 minutes (as playlists already were), when their page shows,
     and Artists follows new songs.

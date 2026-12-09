@@ -384,10 +384,10 @@ impl State {
             // Animated artwork is Off: then the request is the plain one, and nothing about
             // the album's loop is recorded (switching it on later asks for it).
             if !self.settings.animated_artwork.in_now_playing() {
-                return self.request(api::album_with(id, false), first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
+                return self.request_retrying(api::album_with(id, false), first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
             }
             let parse = |v: &Value| (first_page(v), crate::motion::MotionArt::from_reply(v));
-            return self.request(api::album(id), parse, move |r| match r {
+            return self.request_retrying(api::album(id), parse, move |r| match r {
                 Ok((result, motion)) => Msg::AlbumPage { id: reply_id, motion, result },
                 Err(e) => Msg::Collection { id: reply_id, result: Err(e) },
             });
@@ -396,7 +396,7 @@ impl State {
             CollectionKind::Album => api::album(id),
             CollectionKind::Playlist => api::playlist(id),
         };
-        self.request(req, first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
+        self.request_retrying(req, first_page, move |r| Msg::Collection { id: reply_id, result: r.and_then(|x| x) });
     }
 
     /// The fresh copy of a detail page is complete: swap it in and save it.
@@ -438,15 +438,36 @@ impl State {
         }
     }
 
+    /// Like `request`, but a reply that failed for a passing reason (Apple 5xx/429, the
+    /// network) is asked again a few times first (`retry`): for the pages of the library's
+    /// lists, where one failed page stops the whole list.
+    pub(super) fn request_retrying<T: Send + 'static>(
+        &self,
+        (path, params): (String, Value),
+        parse: impl FnOnce(&Value) -> T + Send + 'static,
+        wrap: impl FnOnce(Result<T, String>) -> Msg + Send + 'static,
+    ) {
+        #[cfg(test)]
+        self.sent.borrow_mut().push(format!("{path} {params}"));
+        let account = api::is_personal(&path, &params).then_some(self.session.account);
+        if let Some(b) = &self.bridge {
+            let b = b.clone();
+            let send = move |path: &str, params: Value, on: retry::OnReply<Msg>| b.api(path, params, on);
+            let done: retry::OnReply<Msg> = Box::new(move |r| Some(stamp(account, wrap(r.map(|v| parse(&v))))));
+            retry::ask(send, retry::after_thread, path, params, done);
+        }
+    }
+
     /// A request for one page of a list that pages on: Apple's error bodies are errors here
-    /// (`Page::reply`), so a hiccup mid-list can't end the list early.
+    /// (`Page::reply`), so a hiccup mid-list can't end the list early, and a page that failed
+    /// for a passing reason is asked again first (`request_retrying`).
     pub(super) fn request_page<T: Send + 'static>(
         &self,
         req: (String, Value),
         item: fn(&Value) -> Option<T>,
         wrap: impl FnOnce(Result<Page<T>, String>) -> Msg + Send + 'static,
     ) {
-        self.request(req, move |v| Page::reply(v, item), move |r| wrap(r.and_then(|x| x)));
+        self.request_retrying(req, move |v| Page::reply(v, item), move |r| wrap(r.and_then(|x| x)));
     }
 
     pub(super) fn request_tracks(&self, id: &str, next: &str) {

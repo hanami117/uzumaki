@@ -299,7 +299,7 @@ impl State {
             }
         };
         self.folders.out += 1;
-        self.request(req, FolderPage::parse, move |r| Msg::PlaylistFolder { walk, result: r.and_then(|x| x) });
+        self.request_retrying(req, FolderPage::parse, move |r| Msg::PlaylistFolder { walk, result: r.and_then(|x| x) });
     }
 
     /// A page of the walk. True when the playlist list changed.

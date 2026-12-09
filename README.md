@@ -43,7 +43,9 @@ The screenshots use made-up albums and artists.
 - **Native and GPU-rendered.** Written in Rust with the [Rune](https://github.com/anomalyco/rune) UI
   framework, drawn with the GPU (Vulkan on Linux).
 - **Your whole library.** Home, New, Radio, Made for You, Recently Added, Albums, Artists, Songs and
-  Playlists. The library is kept on disk, so it opens at once and you can browse it offline.
+  Playlists, including the playlists inside your folders. The library is kept on disk, so it opens at once and you
+  can browse it offline. **Sync Library** fetches all of it again when you want (⇧⌘R on macOS, Ctrl+Shift+R on
+  Linux and Windows, the tray menu, the Sync button on the Library pages, or `uzu sync`).
 - **Search** in Apple Music and in your library as you type.
 - **Playlists:** create, rename, add and remove songs, and mark Favourite Songs.
 - **Synced lyrics,** word by word when Apple has word timing, in full screen or in a side panel, with romaji
@@ -51,12 +53,13 @@ The screenshots use made-up albums and artists.
 - **Up Next** with History, Play Next, Add to Queue and drag to reorder. Shuffle, repeat all and repeat one.
 - **Resume where you left off.** The last song, its position and Up Next come back, paused, at the next start.
 - **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis, Opus and WAV play inside the app, in the same queue as
-  Apple Music. You can also use Uzumaki with local files only, without an Apple Music subscription.
+  Apple Music, converted to your speakers' rate with a proper (windowed-sinc) filter, or passed through untouched
+  when the rates match. You can also use Uzumaki with local files only, without an Apple Music subscription.
   Star them as favourites (kept on this computer), see their lyrics from a `.lrc` or `.txt` beside the file or
   from their tags (or, for songs without any, from [LRCLIB](https://lrclib.net)), and browse them by artist and
   album with album artists, discs, compilations and covers. Files without tags are named from their file and
   folder names (`Artist - Title.flac`, `Artist/Album/04 Title.flac`).
-- **Your Subsonic server:** Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers, with their
+- **Your Subsonic server (Beta):** Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers, with their
   albums, artists, songs and playlists, streamed in the original quality or converted to MP3 (320 or 128 kbps),
   stars and scrobbles. The library is kept on disk and browses offline. Settings → Subsonic.
 - **Mixed playlists:** put your own files and your Subsonic server's songs into your Apple Music playlists (they
@@ -280,6 +283,7 @@ uzu albums [filter]      # `uzu play -a <n|name>` plays an album
 uzu search <words>       # then `uzu pick <n>`, `uzu insert <n>` (play next), `uzu add <n>`
 uzu queue                # Up Next; `uzu jump <n>`, `uzu move <from> <to>`, `uzu del <n>`
 uzu stats [week|month|year|all]  # your listening: time, plays, top songs, artists, albums
+uzu sync                 # Sync Library: fetch your library again now (and your Subsonic server's)
 uzu start | show | quit  # start hidden, show the window, quit
 ```
 
@@ -350,7 +354,7 @@ For the details, see [docs/bridge-protocol.md](docs/bridge-protocol.md).
   ("not found" again after ten days). Nothing is written into your music folders unless you turn on "Save .lrc
   files next to the songs". Turn it off in Settings → Local Files; then nothing is sent.
 
-- **Subsonic server** (off until you set one up): Uzumaki talks only to the server you enter. Your password or
+- **Subsonic server** (Beta; off until you set one up): Uzumaki talks only to the server you enter. Your password or
   API key is kept in the system keychain, not in Uzumaki's settings; with a password, each request carries a
   salted md5 token instead (the Subsonic way), so the password itself never goes over the network. Use `https://`
   (or a private network such as Tailscale) so the token, the API key and the music aren't readable on the way.
