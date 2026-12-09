@@ -6,6 +6,13 @@ takes each release's notes from its section here.
 ## [Unreleased]
 
 ### Added
+- **Sync Library.** Fetches everything that comes from your Apple Music account again, now: songs, albums,
+  artists, playlists, the album and playlist pages you have open, and the stars; and your Subsonic server's library
+  if you use one (one action for every source). What shows stays on screen until the new copy has arrived, so
+  nothing empties or flickers; the button says "Syncing…", then a message says "Library synced", or what couldn't
+  be fetched (the earlier copy of that part is kept). Find it in the app menu on macOS (Sync Library, ⇧⌘R; Ctrl+Shift+R
+  on Linux and Windows, changeable in Settings → Keyboard), the tray menu, a Sync button on the Library pages (as on
+  the Subsonic pages, whose Sync button now syncs everything too), Settings → Account, and `uzu sync`.
 - **Subsonic servers** (Navidrome, gonic, Airsonic and other Subsonic or OpenSubsonic servers) as a third source,
   beside Apple Music and your own files, in either mode. Settings → Subsonic: the server's address, your user name
   and password, or an OpenSubsonic API key; "Test connection" says what answered (or what went wrong). The password
@@ -43,6 +50,18 @@ takes each release's notes from its section here.
   on the server shows then.
 
 ### Fixed
+- **Playlists and songs missing from the library** (issue #3):
+  - **Playlists inside folders** now show. Uzumaki read only Apple's plain list of playlists; it now also walks your
+    playlist folders, as music.apple.com does, and adds any playlist found there that the plain list left out.
+  - **Libraries of more than 10,000 songs** load whole. The list stopped at 10,000, and as songs load oldest first,
+    the newest songs were the ones missing. Uzumaki now loads up to Apple's own limit of 100,000.
+  - **A hiccup from Apple no longer cuts a list short.** When Apple answered one page of a list with an error (busy,
+    a server error), Uzumaki took it as the list's last page: the songs, albums or playlists after it were missing,
+    and that shortened copy was saved as whole until something changed. Now the earlier copy stays and the list is
+    asked again; the same for the songs of a long playlist.
+  - **Songs and albums added on another device show while Uzumaki stays open.** They were looked for only at
+    startup; the lists are now checked again every 15 minutes (as playlists already were), when their page shows,
+    and Artists follows new songs.
 - **AppImage:** a link named `uzu` to the AppImage now runs `uzu` when AppImageLauncher is installed too. It
   used to start the app instead, because AppImageLauncher hides the name the AppImage was started under.
 - **Songs that can't play say why, and the queue goes on.** In playlists, a song that can't play right now is greyed

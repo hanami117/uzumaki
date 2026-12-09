@@ -62,6 +62,7 @@ const QUIT: isize = 5;
 const CHECK_UPDATES: isize = 6;
 const SHUFFLE: isize = 7;
 const AUTOPLAY: isize = 8;
+const SYNC_LIBRARY: isize = 9;
 /// The Repeat submenu's items (the parent has no action).
 const REPEAT_OFF: isize = 10;
 const REPEAT_ALL: isize = 11;
@@ -131,6 +132,9 @@ define_class!(
                     super::show_window(handle);
                     handle.update(|s: &mut State, _| s.check_updates_now());
                 }
+                SYNC_LIBRARY => handle.update(|s: &mut State, _| {
+                    s.sync_now();
+                }),
                 QUIT => handle.quit(),
                 _ => {}
             }
@@ -463,6 +467,7 @@ impl TrayCtl {
         menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         self.add(&menu, "Show Uzumaki", SHOW);
         self.add(&menu, "Check for Updates\u{2026}", CHECK_UPDATES);
+        self.add(&menu, "Sync Library", SYNC_LIBRARY);
         menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         self.add(&menu, "Quit Uzumaki", QUIT);
         menu.setDelegate(Some(ProtocolObject::from_ref(&*self.target)));

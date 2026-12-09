@@ -92,7 +92,9 @@ pub fn page(s: &State, win_h: f32) -> El {
         _ if local => format!("{} artists in your music folders", super::local_files::thousands(n)),
         _ => format!("{n} artists in your library"),
     };
-    let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).gap(4.0).child(heading("Artists")).child(muted(sub));
+    // The Sync button is the account's: not on the local files' Artists.
+    let title = if local { heading("Artists") } else { super::library::head_row(s, heading("Artists")) };
+    let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).gap(4.0).child(title).child(muted(sub));
     let page = col().key("artists").grow(1.0).min_h(0.0).w_full().child(head);
     if local && n == 0 {
         return page.child(super::local_files::placeholder(s).unwrap_or_else(col));

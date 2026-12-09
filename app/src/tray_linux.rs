@@ -528,7 +528,7 @@ mod tests {
             root.outline(),
             [
                 "Snake__Song — Artist", "—", "Pause", "Previous", "Next", "—", "Shuffle", "Repeat", "AutoPlay", "—", "Volume: 40%", "—",
-                "Show Uzumaki", "Check for Updates\u{2026}", "—", "Quit Uzumaki"
+                "Show Uzumaki", "Check for Updates\u{2026}", "Sync Library", "—", "Quit Uzumaki"
             ]
         );
         assert!(!root.children[0].enabled(), "the song line is greyed");

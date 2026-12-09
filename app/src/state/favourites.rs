@@ -52,13 +52,18 @@ pub struct Favourites {
     pages: HashMap<String, usize>,
     /// Bumped whenever a star may have changed: lazily built lists put it in their version.
     rev: u64,
+    /// Answers from before Sync Library, shown until each is asked again (so no star blinks
+    /// off meanwhile).
+    prior: HashMap<String, bool>,
+    /// The Favourite Songs list being read again by Sync Library: replaces `listed` when whole.
+    fresh: Option<HashSet<String>>,
 }
 
 impl Favourites {
     /// What the app knows about a song: Some(true) favourite, Some(false) not, None unknown.
     fn song(&self, s: &Song) -> Option<bool> {
         let ids = || std::iter::once(s.id.as_str()).chain(s.catalog_id.as_deref());
-        if let Some(b) = ids().find_map(|id| self.known.get(id).copied()) {
+        if let Some(b) = ids().find_map(|id| self.known.get(id).or_else(|| self.prior.get(id)).copied()) {
             return Some(b);
         }
         if ids().any(|id| self.listed.contains(id)) {
@@ -70,6 +75,7 @@ impl Favourites {
     fn set(&mut self, ids: &[String], on: bool) {
         self.rev += 1;
         for id in ids {
+            self.prior.remove(id);
             self.known.insert(id.clone(), on);
             if on {
                 self.listed.insert(id.clone());
@@ -144,7 +150,7 @@ impl State {
     }
 
     pub fn is_favourite_collection(&self, c: &Collection) -> bool {
-        self.favs.known.get(&c.id).copied().unwrap_or(false)
+        self.favs.known.get(&c.id).or_else(|| self.favs.prior.get(&c.id)).copied().unwrap_or(false)
     }
 
     /// The song menu's item and the star buttons: favourite them all, or, when every one of
@@ -315,7 +321,7 @@ impl State {
             if let Some(id) = self.favourites_playlist() {
                 self.favs.list = ListLoad::Loading;
                 let req = (format!("/v1/me/library/playlists/{id}/tracks"), json!({"limit": 100}));
-                self.request(req, |v| Page::parse(v, Song::parse), Msg::FavouriteList);
+                self.request_page(req, Song::parse, Msg::FavouriteList);
             }
         }
         let mut asks: Vec<Ask> = Vec::new();
@@ -378,8 +384,10 @@ impl State {
         self.favs.rev += 1;
         for (id, alias) in asked {
             let on = answers.iter().any(|(a, b)| *a == id && *b);
+            self.favs.prior.remove(&id);
             self.favs.known.entry(id).or_insert(on);
             if let Some(alias) = alias {
+                self.favs.prior.remove(&alias);
                 self.favs.known.entry(alias).or_insert(on);
             }
         }
@@ -391,17 +399,24 @@ impl State {
         self.favs.rev += 1;
         let Ok(page) = result else {
             self.favs.list = ListLoad::Done;
+            self.favs.fresh = None; // a sync's read failed: the list from before stays
             return true; // unknown songs now read as not starred
         };
+        let listed = self.favs.fresh.as_mut().unwrap_or(&mut self.favs.listed);
         for s in &page.items {
-            self.favs.listed.insert(s.id.clone());
+            listed.insert(s.id.clone());
             if let Some(c) = &s.catalog_id {
-                self.favs.listed.insert(c.clone());
+                listed.insert(c.clone());
             }
         }
         match page.next {
-            Some(next) if self.favs.listed.len() < 2 * LIST_CAP => self.request(api::next(&next, 100), |v| Page::parse(v, Song::parse), Msg::FavouriteList),
-            _ => self.favs.list = ListLoad::Done,
+            Some(next) if listed.len() < 2 * LIST_CAP => self.request_page(api::next(&next, 100), Song::parse, Msg::FavouriteList),
+            _ => {
+                self.favs.list = ListLoad::Done;
+                if let Some(fresh) = self.favs.fresh.take() {
+                    self.favs.listed = fresh;
+                }
+            }
         }
         true
     }
@@ -436,6 +451,29 @@ impl State {
             return Some(c);
         }
         (self.local_only() || !self.local_favs.is_empty()).then(crate::local::favourites::card)
+    }
+
+    /// Sync Library: read the Favourite Songs list again, and ask again about each song and page
+    /// as it shows. What is known stays shown until its new answer comes.
+    pub(super) fn refresh_favourites(&mut self) {
+        let f = &mut self.favs;
+        if f.list == ListLoad::Loading {
+            return; // being read now
+        }
+        let known = std::mem::take(&mut f.known);
+        f.prior.extend(known);
+        f.asked.clear();
+        f.pages.clear();
+        if f.list == ListLoad::Done {
+            f.fresh = Some(HashSet::new());
+        }
+        f.list = ListLoad::Idle;
+        f.rev += 1;
+    }
+
+    /// The Favourite Songs list is being read.
+    pub(super) fn favourites_loading(&self) -> bool {
+        self.favs.list == ListLoad::Loading
     }
 
     /// Signing out (or in as someone else): forget every star.

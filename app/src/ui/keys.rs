@@ -35,6 +35,8 @@ pub enum Action {
     NowPlaying,
     NewPlaylist,
     RemoveFromPlaylist,
+    /// Sync Library: fetch the account's library (and the Subsonic server's) again now.
+    SyncLibrary,
     SelectNext,
     SelectPrevious,
     ExtendNext,
@@ -74,6 +76,7 @@ impl Action {
             Action::NowPlaying => "now_playing",
             Action::NewPlaylist => "new_playlist",
             Action::RemoveFromPlaylist => "remove_from_playlist",
+            Action::SyncLibrary => "sync_library",
             Action::SelectNext => "select_next",
             Action::SelectPrevious => "select_previous",
             Action::ExtendNext => "extend_next",
@@ -156,6 +159,7 @@ pub const BINDINGS: &[Binding] = &[
     b("mod+u", Action::ShowQueue, "Up Next (right sidebar, or in Now Playing)", VIEW),
     b("mod+shift+f", Action::NowPlaying, "Full-screen Now Playing", VIEW),
     b("mod+n", Action::NewPlaylist, "New playlist (with the selected songs)", LIBRARY),
+    b("mod+shift+r", Action::SyncLibrary, "Sync your library now (Apple Music, Subsonic)", LIBRARY),
     b("down", Action::SelectNext, "Select the next song", LISTS),
     b("up", Action::SelectPrevious, "Select the previous song", LISTS),
     b("shift+down", Action::ExtendNext, "Add the next song to the selection", LISTS),
@@ -452,6 +456,11 @@ pub fn perform(s: &mut State, action: Action, tx: &mut Tx) -> bool {
         Action::NewPlaylist => {
             let songs = super::select::selected(s);
             super::new_playlist::open(s, songs);
+        }
+        // A held key starts one sync.
+        Action::SyncLibrary if tx.key_repeat() => {}
+        Action::SyncLibrary => {
+            s.sync_now();
         }
         Action::RemoveFromPlaylist => {
             let Some(list) = super::lists::list_id(s) else { return false };

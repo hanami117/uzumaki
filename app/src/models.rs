@@ -332,6 +332,19 @@ impl<T> Page<T> {
             total: v["meta"]["total"].as_u64(),
         }
     }
+
+    /// A page of a list that pages on (the library's songs, albums, playlists, a playlist's
+    /// tracks). MusicKit hands Apple's error bodies back as replies (`{"errors": [...]}`, no
+    /// `data`); read as a page, one would be an empty last page, and the list would end there
+    /// and be saved as whole. So an error is an error, except a 404 ("no resources": nothing
+    /// there), which is an empty page.
+    pub fn reply(v: &Value, item: impl Fn(&Value) -> Option<T>) -> Result<Self, String> {
+        match api::reply_error(v) {
+            Some(e) if e.status == "404" => Ok(Self { items: Vec::new(), next: None, total: Some(0) }),
+            Some(e) => Err(e.to_string()),
+            None => Ok(Self::parse(v, item)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -589,6 +602,40 @@ pub mod api {
         (format!("/v1/me/library/songs/{id}/albums"), json!({}))
     }
 
+    /// The playlists and folders in a library playlist folder (`p.playlistsroot`: the top
+    /// level), as music.apple.com's sidebar walks them (read from its bundle on 2026-12-09).
+    pub fn playlist_folder_children(id: &str) -> (String, Value) {
+        (format!("/v1/me/library/playlist-folders/{id}/children"), json!({"limit": 100}))
+    }
+
+    /// The error of a reply that is only Apple's error body (`{"errors": [...]}` without
+    /// `data`), as MusicKit hands it back.
+    pub fn reply_error(v: &Value) -> Option<ApiError> {
+        if !v["data"].is_null() || !v["results"].is_null() {
+            return None;
+        }
+        let e = v["errors"].get(0)?;
+        let field = |k: &str| e[k].as_str().map(String::from).or_else(|| e[k].as_u64().map(|n| n.to_string())).unwrap_or_default();
+        Some(ApiError { status: field("status"), code: field("code") })
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ApiError {
+        pub status: String,
+        pub code: String,
+    }
+
+    impl std::fmt::Display for ApiError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let status = if self.status.is_empty() { "?" } else { &self.status };
+            write!(f, "HTTP {status}")?;
+            if !self.code.is_empty() {
+                write!(f, " ({})", self.code)?;
+            }
+            Ok(())
+        }
+    }
+
     /// Follow a page's `next` path. It carries its own offset but not the page size, which
     /// would fall back to 25; library endpoints allow up to 100.
     pub fn next(next: &str, limit: u32) -> (String, Value) {
@@ -618,6 +665,24 @@ pub(crate) fn strip_tags(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_body_is_an_error_not_an_empty_last_page() {
+        let item = |v: &Value| v["id"].as_str().map(String::from);
+        let ok = json!({"data": [{"id": "i.1"}], "next": "/v1/me/library/songs?offset=100", "meta": {"total": 250}});
+        let p = Page::reply(&ok, item).unwrap();
+        assert_eq!((p.items.len(), p.next.as_deref(), p.total), (1, Some("/v1/me/library/songs?offset=100"), Some(250)));
+        let throttled = json!({"errors": [{"status": "429", "code": "42900", "title": "Too Many Requests"}]});
+        assert_eq!(Page::reply(&throttled, item).unwrap_err(), "HTTP 429 (42900)");
+        let server = json!({"errors": [{"status": 500}]});
+        assert_eq!(Page::reply(&server, item).unwrap_err(), "HTTP 500");
+        // "No related resources": an empty list, not a failure.
+        let none = json!({"errors": [{"status": "404", "code": "40403"}]});
+        let p = Page::reply(&none, item).unwrap();
+        assert!(p.items.is_empty() && p.next.is_none());
+        // A reply with data is read as it is, whatever else it carries.
+        assert!(Page::reply(&json!({"data": [], "errors": [{"status": "500"}]}), item).unwrap().items.is_empty());
+    }
 
     #[test]
     fn tile_name_is_the_album_unless_that_is_a_stand_in() {

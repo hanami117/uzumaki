@@ -903,7 +903,13 @@ fn apple_music(s: &State, narrow: bool) -> El {
         if s.ui.settings.confirm {
             row()
         } else {
-            row().child(danger_button("settings/sign-out", "Sign out", false).on_press(|s: &mut State| s.ui.settings.confirm = true))
+            // Sync Library, as in the menu and on the library pages (every source).
+            let sync = small_button("settings/sync", s.sync_label());
+            let sync = if s.lib_sync.running() { sync.opacity(0.5) } else { sync.on_press(|s: &mut State| {
+                s.sync_now();
+            }) };
+            row().gap(8.0).child(sync)
+                .child(danger_button("settings/sign-out", "Sign out", false).on_press(|s: &mut State| s.ui.settings.confirm = true))
         }
     } else if ses.login_window {
         row().child(small_button("settings/hide-login", "Hide window").on_press(|s: &mut State| s.show_login(false)))

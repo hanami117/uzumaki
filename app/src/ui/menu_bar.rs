@@ -129,6 +129,8 @@ pub fn model(s: &State) -> Vec<Entry> {
         plain(App, "app.about", "About Uzumaki", Command::About, true),
         plain(App, "app.check_updates", "Check for Updates\u{2026}", Command::CheckUpdates, !tour && !s.update_check.running),
         sep(App),
+        key(s, App, "app.sync", if s.lib_sync.running() { "Syncing Library\u{2026}" } else { "Sync Library" }, Action::SyncLibrary, false),
+        sep(App),
         key(s, App, "app.settings", "Settings\u{2026}", Action::Settings, false),
         sep(App),
         key(s, View, "view.sidebar", "Sidebar", Action::ToggleSidebar, !set.sidebar_collapsed && wide),
@@ -284,7 +286,7 @@ mod mac {
         }
         key!(
             Settings, ToggleSidebar, ToggleRightPanel, ShowLyrics, ShowQueue, NowPlaying, Find, PlayPause, Next,
-            Previous, Shuffle, Repeat, VolumeUp, VolumeDown, Shortcuts,
+            Previous, Shuffle, Repeat, VolumeUp, VolumeDown, Shortcuts, SyncLibrary,
         )
     }
 
@@ -313,7 +315,7 @@ mod tests {
     fn the_menus_hold_the_agreed_items_in_order() {
         let s = State::offline();
         let m = model(&s);
-        assert_eq!(titles(&m, Menu::App), ["About Uzumaki", "Check for Updates\u{2026}", "-", "Settings\u{2026}", "-"]);
+        assert_eq!(titles(&m, Menu::App), ["About Uzumaki", "Check for Updates\u{2026}", "-", "Sync Library", "-", "Settings\u{2026}", "-"]);
         assert_eq!(titles(&m, Menu::View), ["Sidebar", "Right Sidebar", "-", "Lyrics", "Up Next", "-", "Now Playing", "-", "Find"]);
         assert_eq!(
             titles(&m, Menu::Controls),
