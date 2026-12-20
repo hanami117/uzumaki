@@ -17,6 +17,8 @@
   <a href="https://ko-fi.com/hanami117">Support on Ko-fi</a>
 </p>
 
+<p align="center"><a href="https://rustyard.store/apps/uzumaki/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a></p>
+
 ![An album with synced lyrics in the side panel](site/assets/shots/right-panel-lyrics.webp)
 
 Uzumaki gives you Apple Music in its own window instead of a browser tab: your library, your playlists,
