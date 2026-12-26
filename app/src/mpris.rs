@@ -69,6 +69,8 @@ struct Shared {
     position: f64,
     position_at: Option<Instant>,
     volume: f64,
+    /// Next, Previous and seeking are off (`media::fixed`), as last announced.
+    fixed: bool,
 }
 
 impl Shared {
@@ -289,12 +291,12 @@ impl Player {
 
     #[zbus(property)]
     fn can_go_next(&self) -> bool {
-        true
+        !crate::media::fixed()
     }
 
     #[zbus(property)]
     fn can_go_previous(&self) -> bool {
-        true
+        !crate::media::fixed()
     }
 
     #[zbus(property)]
@@ -309,7 +311,7 @@ impl Player {
 
     #[zbus(property)]
     fn can_seek(&self) -> bool {
-        true
+        !crate::media::fixed()
     }
 
     #[zbus(property)]
@@ -344,6 +346,13 @@ impl Mpris {
         let mut seeked: Option<i64> = None;
         {
             let mut s = lock(&self.shared);
+            let fixed = crate::media::fixed();
+            if s.fixed != fixed {
+                s.fixed = fixed;
+                for name in ["CanGoNext", "CanGoPrevious", "CanSeek"] {
+                    changed.insert(name, Value::from(!fixed));
+                }
+            }
             match event {
                 // None = MusicKit swapping queues; keep the last track instead of flickering.
                 Event::NowPlaying(song) if song.is_some() => {

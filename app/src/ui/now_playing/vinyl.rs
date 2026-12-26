@@ -24,7 +24,7 @@ use crate::ui::widgets::{fmt_time, tile_color};
 use crate::vinyl::{self, ARM_BOX, ARM_LEN, ARM_PIVOT, BASE_BOX, Disc, OUTER, Record, Vinyl, radius_at, side_name};
 
 pub fn on(s: &State) -> bool {
-    s.settings.now_playing_style == NowPlayingStyle::Vinyl
+    s.settings.now_playing_style == NowPlayingStyle::Vinyl || s.vinyl_mode()
 }
 
 /// The record for what plays now.
@@ -198,7 +198,13 @@ impl Deck {
                 }
             }
             None if want != on => {
-                if want.id == on.id && matches!(turn.pace, Pace::Up | Pace::Run) {
+                if want.id == on.id && playing && !matches!(turn.pace, Pace::Up | Pace::Run) {
+                    // Standing still (or nearly): turned upright by hand, then over.
+                    self.flip = Some(Flip::Settle);
+                    let from = turn.angle(now).rem_euclid(TAU);
+                    let by = if from > PI { TAU - from } else { -from };
+                    turn = pin(Pace::Down, from, by, 0.05 + 0.4 * by.abs() / PI);
+                } else if want.id == on.id && matches!(turn.pace, Pace::Up | Pace::Run) {
                     self.flip = Some(Flip::Settle);
                     let (from, speed) = (turn.angle(now), turn.speed(now).max(FULL * 0.3));
                     // On to the next upright place it can run down to without braking hard.
@@ -415,7 +421,7 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
         ]));
 
     let turning_over = matches!(deck.flip, Some(Flip::Over { .. }));
-    let settled = deck.flip.is_none() && side == rec.side;
+    let settled = deck.flip.is_none() && side == rec.side && !s.side_over();
     let playing = s.playback.state.is_active();
     let (angle, motion) = deck.spin();
     let full = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
@@ -438,8 +444,9 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
                 ring("np-band", d, radius_at(from) - 0.006, radius_at(ends[rec.cut]) + 0.006, rune::Color::WHITE.alpha(if settled { 0.085 } else { 0.0 }))
             }))
             .children(parts.as_ref().map(|p| full().key("np-light").pixels(&p.light)))
-            // The song under the pointer. Nothing to press: a record isn't skipped through.
-            .child(full().key("np-grooves").radius(d / 2.0)
+            // The song under the pointer. Nothing to press, a record isn't skipped through; but
+            // at the end of its side a press turns it over.
+            .child(turned(s, full().key("np-grooves").radius(d / 2.0))
                 .on_pointer_move_local(move |s: &mut State, p, tx: &mut Tx| {
                     let r = (p.x - d / 2.0).hypot(p.y - d / 2.0) / (d / 2.0);
                     let hover = s.playback.song.as_ref().map(|song| self::record(s, song)).filter(|r| r.is_album()).and_then(|rec| rec.cut_at(r));
@@ -483,6 +490,23 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
     table
 }
 
+/// `e` turns the record over when pressed, while its side is over (`State::side_over`).
+fn turned(s: &State, e: El) -> El {
+    if s.side_over() { e.cursor(rune::Cursor::Pointer).on_press(|s: &mut State| s.play()) } else { e }
+}
+
+/// "Turn over to side B", where the side and song are said until it is.
+fn turn_over(rec: &Record) -> El {
+    let label = format!("Turn over to side {}", side_name(rec.side + 1));
+    row().w_full().center_y().child(
+        row().key("np-turn-over").role("button").label(label.clone()).focusable(true).h(36.0).px(16.0).gap(8.0).center().radius(18.0)
+            .fill(PAL.accent).hover(crate::theme::ov(0.08)).press(rune::Color::BLACK.alpha(0.12)).cursor(rune::Cursor::Pointer)
+            .on_press(|s: &mut State| s.play())
+            .child(icon(&icons::TURN_OVER, 15.0).color(PAL.ink))
+            .child(text(label).font(TextStyle::new(14.0, 600.0)).color(PAL.ink).truncate()),
+    )
+}
+
 /// The record's own colour: the cover's, or that of the tile shown without one.
 fn tint(s: &State, song: &Song) -> [u8; 3] {
     if song.artwork.is_some() {
@@ -524,14 +548,15 @@ fn place(rec: &Record, known: bool, short: bool) -> El {
     r.child(text(rest).font(style).color(PAL.muted).truncate().min_w(0.0))
 }
 
-/// The back of the sleeve: every side's songs. Only to read.
-fn track_list(rec: &Record, narrow: bool, w: f32, cx: &Cx<State>) -> El {
+/// The back of the sleeve: every side's songs. Only to read. `at` starts its keys: this page's
+/// ("np") or the right sidebar's ("rp").
+pub fn track_list(rec: &Record, at: &str, narrow: bool, w: f32, cx: &Cx<State>) -> El {
     let line = TextStyle::new(16.0, 400.0);
     let mut body = col().w_full().px(14.0).pt(24.0).pb(40.0).gap(26.0);
     for (i, side) in rec.sides.iter().enumerate() {
         let mins = (side.iter().map(|c| c.secs).sum::<f64>() / 60.0).round().max(1.0);
         let name = if rec.sides.len() > 1 { format!("Side {}", side_name(i)) } else { "Songs".into() };
-        let mut c = col().key(format!("np-side-{i}")).w_full().child(
+        let mut c = col().key(format!("{at}-side-{i}")).w_full().child(
             row().w_full().pb(8.0).child(text(name).font(TextStyle::new(14.0, 600.0)).color(PAL.muted).grow(1.0))
                 .child(text(format!("{mins} min")).font(TextStyle::new(14.0, 400.0)).color(PAL.muted)),
         );
@@ -539,7 +564,7 @@ fn track_list(rec: &Record, narrow: bool, w: f32, cx: &Cx<State>) -> El {
             let now = i == rec.side && j == rec.cut;
             let (fg, dim) = if now { (PAL.accent, PAL.accent) } else { (PAL.text2, PAL.dim) };
             c = c.child(el().w_full().h(1.0).fill(crate::theme::ov(0.08))).child(
-                row().key(format!("np-cut-{i}-{j}")).w_full().h(40.0).gap(14.0).center_y()
+                row().key(format!("{at}-cut-{i}-{j}")).w_full().h(40.0).gap(14.0).center_y()
                     .child(row().w(20.0).child(text((j + 1).to_string()).font(line).color(dim)))
                     .child(text(cut.title.clone()).font(if now { TextStyle::new(16.0, 600.0) } else { line }).color(fg).truncate().grow(1.0).min_w(0.0))
                     .child(text(fmt_time(cut.secs)).font(line).color(if now { PAL.accent } else { PAL.muted })),
@@ -547,10 +572,11 @@ fn track_list(rec: &Record, narrow: bool, w: f32, cx: &Cx<State>) -> El {
         }
         body = body.child(c);
     }
-    let view_h = cx.layout_size("np-tracks-scroll").map_or(0.0, |v| v[1]);
-    let c = col().key("np-tracks").min_h(0.0);
+    let scroller = format!("{at}-tracks-scroll");
+    let view_h = cx.layout_size(&scroller).map_or(0.0, |v| v[1]);
+    let c = col().key(format!("{at}-tracks")).min_h(0.0);
     let c = if narrow { c.w_full().grow(1.0) } else { c.w(w.min(520.0)).h_full() };
-    c.child(col().key("np-tracks-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0)
+    c.child(col().key(scroller).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0)
         // Short lists sit in the middle, beside the record.
         .child(col().w_full().min_h(view_h).justify_center().child(body)))
 }
@@ -569,7 +595,7 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
         .child(play_pause(s, "np-play-pause", PLAY))
         .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
     let buttons = row().key("np-buttons").gap(6.0).center_y().children(secondary_buttons(s, rec.is_album()));
-    let place = el().grow(1.0).min_w(0.0).child(place(&rec, known, !narrow && w < 500.0));
+    let place = el().grow(1.0).min_w(0.0).child(if s.side_over() { turn_over(&rec) } else { place(&rec, known, !narrow && w < 500.0) });
     // What is left for the lyrics or the songs, beside the turntable or under it.
     let room = if narrow {
         [win[0] - 40.0, win[1] - 112.0 - TABLE[1] * k - PLAY - 40.0]
@@ -578,7 +604,7 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
     };
     let panel = |narrow: bool| {
         if queue && rec.is_album() {
-            track_list(&rec, narrow, room[0], cx)
+            track_list(&rec, "np", narrow, room[0], cx)
         } else if queue {
             queue_panel(s, narrow, cx)
         } else {

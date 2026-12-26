@@ -240,15 +240,17 @@ impl State {
                 self.ui.search_tab = crate::ui::SearchTab::Local;
                 self.back_stack.retain(|r| !r.needs_apple());
                 if self.route.needs_apple() {
-                    self.route = Route::LocalFiles;
+                    self.route = if self.vinyl_mode() { Route::LocalAlbums } else { Route::LocalFiles };
                     self.ui.route_changed();
                     self.remember_route();
                 }
             }
             MusicSource::Apple => {
-                // Albums, Artists and Folders of the music folders are local only mode's.
-                self.back_stack.retain(|r| !r.local_library());
-                if self.route.local_library() {
+                // Albums, Artists and Folders of the music folders are local only mode's (and
+                // vinyl mode's, with the album and artist pages).
+                let vinyl = self.vinyl_mode();
+                self.back_stack.retain(|r| vinyl || !r.local_library());
+                if self.route.local_library() && !vinyl {
                     self.route = Route::LocalFiles;
                     self.ui.route_changed();
                     self.remember_route();

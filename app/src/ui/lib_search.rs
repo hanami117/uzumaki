@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::songs_table::fold;
-use crate::models::Song;
+use crate::models::{Collection, Song};
 use crate::state::State;
 
 /// Songs matched before stopping, unless the user asks for all.
@@ -64,6 +64,32 @@ pub struct Cache {
     sub_last: Last,
     index: RefCell<Option<Index>>,
     last: RefCell<Option<((String, IndexKey, bool), Rc<Found>)>>,
+    albums: RefCell<Option<(AlbumsKey, Rc<Vec<usize>>)>>,
+}
+
+/// The words, and the list they were looked for in: its length, first and last id.
+type AlbumsKey = (String, usize, String, String);
+
+/// Vinyl mode's search: which of `items` match the search field's text (all of its words, in the
+/// title or the artist), or None while it is empty.
+pub fn find_albums(s: &State, items: &[Collection]) -> Option<Rc<Vec<usize>>> {
+    let q = fold(&s.ui.search.text);
+    if q.is_empty() {
+        return None;
+    }
+    let id = |c: Option<&Collection>| c.map(|c| c.id.clone()).unwrap_or_default();
+    let key = (q.clone(), items.len(), id(items.first()), id(items.last()));
+    let cache = &s.ui.lib.albums;
+    if let Some((k, v)) = cache.borrow().as_ref()
+        && *k == key
+    {
+        return Some(v.clone());
+    }
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let found = |c: &Collection| hit(&fold(&format!("{}\u{1}{}", c.title, c.subtitle)), &words);
+    let v = Rc::new((0..items.len()).filter(|&i| found(&items[i])).collect::<Vec<usize>>());
+    *cache.borrow_mut() = Some((key, v.clone()));
+    Some(v)
 }
 
 fn key_of(s: &State) -> IndexKey {

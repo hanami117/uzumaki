@@ -518,7 +518,7 @@ mod tests {
         };
         tray.set_song(Some(&song));
         tray.set_playing(true);
-        tray.set_modes(&Modes { shuffle: false, repeat: Repeat::Off, autoplay: true, autoplay_offered: true });
+        tray.set_modes(&Modes { shuffle: false, repeat: Repeat::Off, autoplay: true, autoplay_offered: true, vinyl: false });
         tray.set_output(&OutputVolume { output: Output::ThisComputer, label: "This Computer".into(), volume: Some(0.4) });
         let root = wait_for("the first sync", || {
             let r = layout();
@@ -574,7 +574,7 @@ mod tests {
 
         // The app answers: Shuffle on, Repeat One, AirPlay at 75%. The host is told and reads the new marks.
         let mut updated = menu.receive_signal("ItemsPropertiesUpdated").unwrap();
-        tray.set_modes(&Modes { shuffle: true, repeat: Repeat::One, autoplay: true, autoplay_offered: true });
+        tray.set_modes(&Modes { shuffle: true, repeat: Repeat::One, autoplay: true, autoplay_offered: true, vinyl: false });
         tray.set_output(&OutputVolume { output: Output::AirPlay, label: "Bedroom".into(), volume: Some(0.75) });
         assert!(updated.next().is_some(), "ItemsPropertiesUpdated");
         let root = wait_for("the new marks", || {

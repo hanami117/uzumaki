@@ -138,6 +138,18 @@ fn id_of(parts: &[&str]) -> u64 {
     h.finish()
 }
 
+/// How many songs of the playing list are the album that is on (`album_run`).
+pub fn album_len(queue: &PlayQueue, song: &Song) -> Option<usize> {
+    album_run(queue, song).map(|run| run.len())
+}
+
+/// The index in the playing list of the last song on the side playing, when another side follows.
+pub fn side_end(queue: &PlayQueue, song: &Song) -> Option<usize> {
+    let rec = Record::of(queue, song, 0.0, 0.0);
+    let songs = rec.sides[rec.side].len();
+    (rec.side + 1 < rec.sides.len()).then(|| queue.pos + songs - 1 - rec.cut)
+}
+
 /// The songs of the playing list that are one album played in its order: from the list's first
 /// song on (AutoPlay's songs may follow). None for a playlist, a shuffled list, a station or a
 /// song queued by hand.

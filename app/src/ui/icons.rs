@@ -90,6 +90,9 @@ stroke_icon!(QUEUE, "cad-queue", "M3 6h13M3 12h13M3 18h9M19 14v6M16 17h6");
 stroke_icon!(TRACKS, "cad-tracks", "M3 6h18M3 12h18M3 18h11");
 stroke_icon!(CHEVRON_DOWN, "cad-chevron-down", "M6 9l6 6 6-6");
 stroke_icon!(CHEVRON_RIGHT, "cad-chevron-right", "M9 6l6 6-6 6");
+// A record: started over, and turned to its other side.
+stroke_icon!(RESTART, "uzu-restart", "M4 4.5v5h5M4.6 9.5a8 8 0 1 1-.6 4");
+stroke_icon!(TURN_OVER, "uzu-turn-over", "M20 4.5v5h-5M19.4 9.5a8 8 0 1 0 .6 4");
 stroke_icon!(SEARCH, "cad-search", "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5");
 pub static MORE: Icon = Icon {
     name: "cad-more",

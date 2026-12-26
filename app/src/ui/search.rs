@@ -4,6 +4,7 @@
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input};
 
 use super::cards::artist_row;
+use super::grids::{self, GridSrc};
 use super::lib_search::{self, Found};
 use super::tracks::song_row;
 use super::widgets::{Grid, card, card_row, chip, heading, muted, small_button, status, subheading};
@@ -45,6 +46,10 @@ pub fn focus(s: &mut State) {
 
 fn field(s: &State) -> El {
     let ph = match s.ui.search_tab {
+        Tab::Apple if s.vinyl_mode() => "Search albums on Apple Music",
+        Tab::Library if s.vinyl_mode() => "Search the albums in your library",
+        Tab::Local if s.vinyl_mode() => "Search your local albums",
+        Tab::Subsonic if s.vinyl_mode() => "Search the albums on your Subsonic server",
         Tab::Library => "Search your library",
         Tab::Local => "Search your local files",
         Tab::Subsonic => "Search your Subsonic server",
@@ -137,6 +142,49 @@ fn apple_body(s: &State, grid: Grid) -> El {
         }
     }
     scroller(format!("search-{}", s.search_seq), body)
+}
+
+// ---- vinyl mode ----
+
+/// Vinyl mode's Apple Music results: whole albums, nothing else.
+fn apple_records(s: &State, grid: Grid) -> El {
+    let mut body = col().w_full().px(PAGE_PX).pt(8.0).pb(40.0);
+    if s.search_query.is_empty() {
+        body = body.child(muted("Type and press Enter to search the albums on Apple Music."));
+    } else {
+        body = body.child(heading(format!("Albums for \u{201c}{}\u{201d}", s.search_query)).mb(8.0));
+        body = body.child(match &s.search {
+            Load::Ready(r) => {
+                let albums: Vec<Collection> = r.albums.iter().filter(|c| s.is_record(c)).cloned().collect();
+                if albums.is_empty() {
+                    status(format!("No albums for \u{201c}{}\u{201d}.", s.search_query), false)
+                } else {
+                    col().w_full().children((0..albums.len().div_ceil(grid.n)).map(|r| card_row(s, &albums, grid, r).mx(-8.0)))
+                }
+            }
+            Load::Failed(e) => status(format!("Search failed: {e}"), true),
+            _ => status("Searching\u{2026}", false),
+        });
+    }
+    scroller(format!("search-{}", s.search_seq), body)
+}
+
+/// Vinyl mode's other tabs: the albums that match, as you type.
+fn records(s: &State, tab: Tab, g: Grid) -> El {
+    let (src, key, place) = match tab {
+        Tab::Local => (GridSrc::LocalAlbums, "search-local", "in your music folders"),
+        Tab::Subsonic => (GridSrc::SubsonicAlbums, "search-subsonic", "on your Subsonic server"),
+        _ => (GridSrc::Albums, "search-lib", "in your library"),
+    };
+    let note = |key: String, e: El| scroller(key, col().w_full().px(PAGE_PX).pt(8.0).gap(4.0).child(e));
+    let Some(found) = lib_search::find_albums(s, src.items(s)) else {
+        let n = grids::count(s, &src);
+        return note(format!("{key}-hint"), muted(format!("Type to search. {n} album{} {place}.", if n == 1 { "" } else { "s" })));
+    };
+    if !found.iter().filter_map(|&i| src.items(s).get(i)).any(|c| s.is_record(c)) {
+        return note(format!("{key}-none"), status(format!("No albums {place} for \u{201c}{}\u{201d}.", s.ui.search.text.trim()), false));
+    }
+    grids::grid(s, key.into(), src, g, false, Some(found), s.ui.search.text.clone())
 }
 
 // ---- Library tab ----
@@ -395,6 +443,8 @@ pub fn page(s: &State, grid: Grid) -> El {
     }
     let tab = if tab_shown(s, s.ui.search_tab) { s.ui.search_tab } else { Tab::Local };
     let body = match tab {
+        Tab::Apple if s.vinyl_mode() => apple_records(s, grid),
+        _ if s.vinyl_mode() => records(s, tab, grid),
         Tab::Apple => apple_body(s, grid),
         Tab::Library => library_body(s, grid),
         Tab::Local => local_body(s),

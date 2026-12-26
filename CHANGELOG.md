@@ -14,6 +14,14 @@ takes each release's notes from its section here.
   lists and stations put each song on as a single. It fills the window, however large; with Reduce Motion the record
   stands still. Animated covers play on the sleeve, and (Linux, Windows) on the turning label too. Settings →
   Now Playing → Style → Vinyl; the record is black, or pressed in the cover's colour.
+- **Vinyl mode: whole albums only, as on a record player.** Settings → Playback → Vinyl mode (off by default). An album
+  starts at its first song and plays to its last: no skipping, seeking, shuffle, repeat, queue or AutoPlay, not with the
+  keys, media keys, the tray or `uzu` either. Pause works, and the album's page has a Start Over button. The sidebar
+  keeps Search, Recently Added, Artists and Albums (and your music folders' and Subsonic server's albums); search finds
+  albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album.
+  Full-screen Now Playing is the turntable. Switched off, everything is back as it was, your shuffle and repeat too.
+- **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
+  Play, or the record in Now Playing (Settings → Playback).
 
 ## [0.5.0] - 2026-12-09
 

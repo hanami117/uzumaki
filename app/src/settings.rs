@@ -295,6 +295,10 @@ pub struct Settings {
     pub now_playing_style: NowPlayingStyle,
     /// That record's colour.
     pub vinyl_colour: VinylColour,
+    /// Vinyl mode: whole albums only, from the first song to the last (`state/vinyl_mode.rs`).
+    pub vinyl_mode: bool,
+    /// In vinyl mode the music stops at the end of a side until the record is turned over (Play).
+    pub vinyl_flip: bool,
     /// Word-by-word highlight when Apple has word timing (else whole lines light up).
     pub lyrics_words: bool,
     /// Lyrics in other scripts, by language ("ja", "ko", "zh"; `Lyrics::lang_key`): Original,
@@ -422,6 +426,8 @@ impl Default for Settings {
             now_playing_queue: false,
             now_playing_style: NowPlayingStyle::Cover,
             vinyl_colour: VinylColour::Black,
+            vinyl_mode: false,
+            vinyl_flip: false,
             lyrics_words: true,
             lyrics_show: BTreeMap::new(),
             data_saver: false,

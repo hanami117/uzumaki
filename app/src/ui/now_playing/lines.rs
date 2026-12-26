@@ -109,7 +109,7 @@ fn style(d: isize, active: bool) -> (f32, f32, f32) {
 /// `opacity_motion`), and a word-timed line always has its fill overlays, driven by lives that
 /// are 1 for sung lines and 0 for upcoming ones, so a line change adds and removes nothing.
 #[allow(clippy::too_many_arguments)]
-fn line_el(i: usize, l: &Line, show: Show, d: isize, active: bool, lives: Option<Vec<Live<f32>>>, place_at: Option<f32>, word_mode: bool) -> El {
+fn line_el(i: usize, l: &Line, show: Show, d: isize, active: bool, lives: Option<Vec<Live<f32>>>, place_at: Option<f32>, word_mode: bool, vinyl: bool) -> El {
     let (alpha, blur, scale) = style(d, active);
     let main_words = l.main_words(show);
     let word_row = word_mode && !main_words.is_empty();
@@ -141,13 +141,17 @@ fn line_el(i: usize, l: &Line, show: Show, d: isize, active: bool, lives: Option
     });
     let start = l.start;
     let c = col().key(format!("ly-{i}")).w_full().px(14.0).py(8.0).gap(4.0).radius(14.0)
-        .hover(crate::theme::ov(0.06)).cursor(Cursor::Pointer).role("button").label(l.text.clone())
+        .label(l.text.clone())
         .origin(if second { 1.0 } else { 0.0 }, 0.5).scale(scale).blur(blur)
-        .opacity(opacity).opacity_motion(follow::FADE)
-        .on_press(move |s: &mut State| {
+        .opacity(opacity).opacity_motion(follow::FADE);
+    let c = if vinyl {
+        c // a record isn't skipped through
+    } else {
+        c.role("button").hover(crate::theme::ov(0.06)).cursor(Cursor::Pointer).on_press(move |s: &mut State| {
             follow::user_seek();
             seek_to_line(s, start);
-        });
+        })
+    };
     let c = if second { c.items_end() } else { c.items_start() };
     let c = match place_at {
         // First layout of the current line while placement is pending: put it at the focus
@@ -236,8 +240,9 @@ fn synced(s: &State, song: &Song, l: &Lyrics, show: Show, cx: &Cx<State>, view: 
         let sid = song.id.clone();
         let place_at = (d == 0).then_some(view[1] * FOCUS);
         let hbucket = view[1] as u32;
-        content = content.child(memo(id, (sid.clone(), i, dc, active, epoch, word_mode, show, wbucket, hbucket, crate::theme::is_light()), move || {
-            line_el(i, line, show, dc, active, word_mode.then(|| follow::line_lives(i)), place_at, word_mode)
+        let vinyl = s.vinyl_mode();
+        content = content.child(memo(id, (sid.clone(), i, dc, active, epoch, word_mode, show, wbucket, hbucket, crate::theme::is_light(), vinyl), move || {
+            line_el(i, line, show, dc, active, word_mode.then(|| follow::line_lives(i)), place_at, word_mode, vinyl)
         }));
     }
 

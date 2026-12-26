@@ -86,6 +86,9 @@ impl State {
         self.playback.local = song.is_local();
         self.playback.song = Some(song.clone());
         self.resume = Some(Pending::default());
+        self.plan_side();
+        // Closed at the end of a side: Play turns the record over.
+        self.vinyl_state.side_over = self.at_side_end() && song.duration > 0.0 && snap.position >= song.duration - 1.0;
         if let Some(t) = &mut self.tray {
             t.set_song(Some(&song));
             t.set_playing(false);
@@ -100,7 +103,8 @@ impl State {
     /// ready and signed in. The answer comes back as `ResumePrimed` (or `QueueFailed`).
     pub(super) fn prime_resume(&mut self) {
         let Some(p) = &self.resume else { return };
-        if p.primed.is_some() || !self.session.bridge_up || !self.session.authorized || self.local_only() {
+        // (At the end of a side Play starts the next song, not this one.)
+        if p.primed.is_some() || !self.session.bridge_up || !self.session.authorized || self.local_only() || self.side_over() {
             return;
         }
         let Some(song) = self.playback.song.clone().filter(|s| !s.is_local()) else { return };

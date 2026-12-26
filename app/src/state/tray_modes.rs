@@ -18,6 +18,8 @@ pub struct Modes {
     pub autoplay: bool,
     /// AutoPlay can play here (the window shows its button).
     pub autoplay_offered: bool,
+    /// Vinyl mode: Previous, Next, Shuffle and Repeat do nothing.
+    pub vinyl: bool,
 }
 
 impl Modes {
@@ -44,6 +46,7 @@ impl State {
             repeat: self.playback.repeat,
             autoplay: self.settings.autoplay,
             autoplay_offered: self.autoplay_offered(),
+            vinyl: self.vinyl_mode(),
         }
     }
 
@@ -95,7 +98,7 @@ mod tests {
 
     #[test]
     fn the_items_are_greyed_while_nothing_is_loaded() {
-        let m = Modes { shuffle: false, repeat: Repeat::Off, autoplay: true, autoplay_offered: true };
+        let m = Modes { shuffle: false, repeat: Repeat::Off, autoplay: true, autoplay_offered: true, vinyl: false };
         assert!(!m.autoplay_enabled(false) && m.autoplay_enabled(true));
         assert!(!Modes { autoplay_offered: false, ..m }.autoplay_enabled(true));
     }

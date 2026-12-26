@@ -59,16 +59,16 @@ fn star_button(on: bool) -> El {
         .child(icon(if on { &icons::STAR_FILLED } else { &icons::STAR }, 18.0).color(if on { PAL.accent } else { PAL.text2 }))
 }
 
-/// The Shuffle button: a pill whose label folds away (width and fade) when `compact`, leaving a
-/// round icon button the size of More.
-fn shuffle_button(compact: bool) -> El {
-    let label = el().key("shuffle-label").max_w(if compact { 0.0 } else { 120.0 }).clip_rounded(0.0)
+/// The Shuffle button (vinyl mode's is Start Over): a pill whose label folds away (width and
+/// fade) when `compact`, leaving a round icon button the size of More.
+fn folding_button(key: &'static str, name: &'static str, glyph: &'static rune::Icon, compact: bool) -> El {
+    let label = el().key(format!("{key}-label")).max_w(if compact { 0.0 } else { 120.0 }).clip_rounded(0.0)
         .opacity(if compact { 0.0 } else { 1.0 })
-        .child(text("Shuffle").font(BUTTON).color(PAL.text).pl(8.0));
-    row().key("shuffle").role("button").label("Shuffle").focusable(true).h(44.0).px(if compact { 14.0 } else { 22.0 })
+        .child(text(name).font(BUTTON).color(PAL.text).pl(8.0));
+    row().key(key).role("button").label(name).focusable(true).h(44.0).px(if compact { 14.0 } else { 22.0 })
         .center().radius(22.0).fill(PAL.nav_active).hover(crate::theme::ov(0.08)).press(rune::Color::BLACK.alpha(0.12))
         .cursor(Cursor::Pointer)
-        .child(icon(&icons::SHUFFLE, 16.0).color(PAL.text))
+        .child(icon(glyph, 16.0).color(PAL.text))
         .child(label)
 }
 
@@ -81,8 +81,8 @@ fn accent_hover() -> rune::Color {
 /// when the song's artist is the album artist (the common case, with no extra request).
 fn row_artists(s: &State, c: &Collection, t: &Song) -> Vec<Artist> {
     if t.is_file() {
-        // Local only mode: the music folders' artist page. Apple mode: plain text, as before.
-        return if s.local_only() { vec![crate::local::view::artist_of(t)] } else { Vec::new() };
+        // Local only and vinyl mode: the music folders' artist page. Else plain text, as before.
+        return if s.local_only() || s.vinyl_mode() { vec![crate::local::view::artist_of(t)] } else { Vec::new() };
     }
     if !t.artists.is_empty() {
         t.artists.clone()
@@ -145,6 +145,27 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+/// Vinyl mode's buttons: Play puts the album on from its first song. The one that is on pauses,
+/// plays on from where it was, and starts over.
+fn record_buttons(s: &State, c: &Collection, fit: Fit, buttons: El) -> El {
+    let (on, playing) = on_now(s, c);
+    let id = c.id.clone();
+    let play = if playing {
+        pill("play", "Pause", &icons::PAUSE, PAL.accent, PAL.ink).on_press(|s: &mut State| s.pause())
+    } else {
+        pill("play", "Play", &icons::PLAY, PAL.accent, PAL.ink).on_press(move |s: &mut State| play_at(s, &id, 0))
+    };
+    buttons.child(play).children(on.then(|| {
+        folding_button("start-over", "Start Over", &icons::RESTART, fit != Fit::Full).on_press(|s: &mut State| s.restart_record())
+    }))
+}
+
+/// Whether the album is the record that is on, and whether it plays (vinyl mode's header).
+fn on_now(s: &State, c: &Collection) -> (bool, bool) {
+    let on = s.vinyl_mode() && s.on_table(c);
+    (on, on && s.playback.state.is_active())
+}
+
 fn header(s: &State, c: &Collection, fit: Fit) -> El {
     let kind = match c.kind {
         CollectionKind::Album => "ALBUM",
@@ -177,13 +198,17 @@ fn header(s: &State, c: &Collection, fit: Fit) -> El {
     if fit == Fit::Wrap {
         buttons = buttons.flex_wrap();
     }
-    buttons = buttons
-        .child(pill("play", "Play", &icons::PLAY, PAL.accent, PAL.ink).on_press(move |s: &mut State| play_at(s, &id_play, 0)))
-        .child(shuffle_button(fit != Fit::Full).on_press(move |s: &mut State| {
-            if let Some(c) = s.collections.get(&id_shuffle).and_then(|l| l.ready()).cloned() {
-                s.shuffle_collection(&c);
-            }
-        }));
+    if s.vinyl_mode() {
+        buttons = record_buttons(s, c, fit, buttons);
+    } else {
+        buttons = buttons
+            .child(pill("play", "Play", &icons::PLAY, PAL.accent, PAL.ink).on_press(move |s: &mut State| play_at(s, &id_play, 0)))
+            .child(folding_button("shuffle", "Shuffle", &icons::SHUFFLE, fit != Fit::Full).on_press(move |s: &mut State| {
+                if let Some(c) = s.collections.get(&id_shuffle).and_then(|l| l.ready()).cloned() {
+                    s.shuffle_collection(&c);
+                }
+            }));
+    }
     if has_star(s, c) {
         let id_star = c.id.clone();
         buttons = buttons.child(star_button(s.is_favourite_collection(c)).on_press(move |s: &mut State| {
@@ -411,9 +436,15 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
     let lead = match c.kind {
         CollectionKind::Album => {
             let n = t.track_number.map_or(i + 1, |n| n as usize);
-            el().w(44.0).h(36.0).items_center()
-                .child(text(n.to_string()).font(TIME14).color(PAL.dim).group_opacity(1.0, 0.0))
-                .child(el().absolute(0.0, 10.0).group_opacity(0.0, 1.0).child(play_icon(16.0)))
+            let slot = el().w(44.0).h(36.0).items_center();
+            let n = text(n.to_string()).font(TIME14);
+            if s.vinyl_mode() {
+                // The songs are to read: the album plays from its first one.
+                slot.child(n.color(if cur { PAL.accent } else { PAL.dim }))
+            } else {
+                slot.child(n.color(PAL.dim).group_opacity(1.0, 0.0))
+                    .child(el().absolute(0.0, 10.0).group_opacity(0.0, 1.0).child(play_icon(16.0)))
+            }
         }
         CollectionKind::Playlist => el().w(44.0).child(
             song_art(s, t, Size::Fixed(36.0), 6.0).child(
@@ -423,7 +454,8 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
         ),
     };
     let rk = lists::row_key(s, i);
-    let lead = select::play_button(lead.key(format!("{key}-play")), list, &rk);
+    let lead = lead.key(format!("{key}-play"));
+    let lead = if s.vinyl_mode() { lead } else { select::play_button(lead, list, &rk) };
     let star = super::tracks::star_slot(s, t, &key);
     let r_key = key.clone();
     let r = row().key(key).role("button").label(t.title.clone()).focusable(true).w_full().min_h(48.0)
@@ -505,7 +537,7 @@ pub fn page(s: &State, id: &str, avail: f32) -> El {
                     }
                 },
             )
-            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), s.mixed.rev)),
+            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), (s.mixed.rev, s.vinyl_mode(), on_now(s, c)))),
     );
     let mut page = col().grow(1.0).min_h(0.0).w_full();
     if let Some(bar) = filter::bar(s, m, lists::songs(s).len()) {

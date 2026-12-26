@@ -52,6 +52,7 @@ pub mod sound;
 pub mod subsonic;
 pub mod tray_modes;
 mod update;
+pub mod vinyl_mode;
 
 pub use self::edits::in_library;
 pub use self::local::{LocalLibrary, LocalWhat};
@@ -430,6 +431,8 @@ pub enum Msg {
     MotionSongAlbum { id: String, result: Result<Option<String>, String> },
     /// A library album's catalog album, for its page's animated cover (`state::motion`).
     MotionPageAlbum { id: String, result: Result<Option<String>, String> },
+    /// Vinyl mode: the catalog album of a library album, and how many songs it has.
+    WholeAlbum { id: String, result: Result<Option<(String, u32)>, String> },
     /// A catalog album's motion art (`api::album_motion`); Ok(None) when it has none.
     Motion { album: String, result: Result<Option<crate::motion::MotionArt>, String> },
     /// A catalog album's page asked with its motion art: both land.
@@ -533,6 +536,8 @@ pub struct State {
     pub backdrops: crate::backdrop::Backdrops,
     /// The pictures of the vinyl Now Playing page (Settings → Now Playing → Style).
     pub vinyl: crate::vinyl::Press,
+    /// Vinyl mode (`vinyl_mode.rs`).
+    pub vinyl_state: vinyl_mode::VinylMode,
     pub session: Session,
     pub route: Route,
     pub back_stack: Vec<Route>,
@@ -729,7 +734,12 @@ impl State {
             (StartPage::Last, Some(r)) => r.clone(),
             _ => Route::Home,
         };
-        let playback = Playback { shuffle: settings.shuffle, repeat: settings.repeat, ..Playback::default() };
+        let (route, shuffle, repeat) = if settings.vinyl_mode {
+            (if route.has_records() { route } else { vinyl_mode::records_home(&settings) }, false, Repeat::Off)
+        } else {
+            (route, settings.shuffle, settings.repeat)
+        };
+        let playback = Playback { shuffle, repeat, ..Playback::default() };
         if let Some(p) = &local {
             p.set_sound(&settings.sound);
         }
@@ -758,6 +768,7 @@ impl State {
             art: Art::new(handle.clone()),
             backdrops: crate::backdrop::Backdrops::new(handle.clone()),
             vinyl: crate::vinyl::Press::new(handle.clone()),
+            vinyl_state: Default::default(),
             session: Session::default(),
             route,
             back_stack: Vec::new(),
@@ -1120,6 +1131,7 @@ impl State {
                 return false;
             }
             Msg::MotionPageAlbum { id, result } => return self.motion_page_album_known(id, result),
+            Msg::WholeAlbum { id, result } => return self.whole_album_known(id, result),
             Msg::Motion { album, result } => {
                 // The album page shown needs a frame for `poll_page_motion` to take the next step.
                 let page = self.page_shows(&album);
@@ -1258,6 +1270,8 @@ impl State {
             // A resumed song waits for Play: MusicKit (holding it paused, or not yet) has
             // nothing to say about playback until then.
             Event::NowPlaying(_) | Event::PlayState(_) | Event::Time { .. } if self.resume.is_some() => return false,
+            // The side is over: MusicKit's queue ended with it, and Play starts the next one.
+            Event::NowPlaying(_) | Event::PlayState(_) | Event::Time { .. } if self.side_over() => return false,
             // The local player is in charge: the paused bridge has nothing to say about playback.
             Event::NowPlaying(_) | Event::PlayState(_) | Event::Time { .. } if self.playback.local => return false,
             // Queue replaced or ended: keep showing the last song. The end of the last song of a

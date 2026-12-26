@@ -30,6 +30,8 @@ mod lyrics_snap_tests;
 mod np_keys_tests;
 #[cfg(test)]
 mod volume_wheel_tests;
+#[cfg(test)]
+mod vinyl_mode_tests;
 mod marquee;
 mod menu;
 #[cfg(any(target_os = "macos", test))]
@@ -159,12 +161,15 @@ impl UiState {
         self.sel.clear();
         self.filter.open = false;
         self.filter.edit.clear();
-        self.menu = None;
-        self.ctx = None;
+        self.close_menus();
         self.volume_open = false;
         self.airplay.open = false; // `airplay::poll` then stops looking for speakers
         self.lib_show_all = false;
         self.near.clear();
+    }
+
+    pub fn close_menus(&mut self) {
+        (self.menu, self.ctx) = (None, None);
     }
 }
 

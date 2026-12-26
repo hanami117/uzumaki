@@ -132,6 +132,30 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
         for song in s.queue.context.iter_mut().chain(s.playback.song.as_mut()) { song.album_id = Some("1440857781".into()); }
         crate::ui::scene_clip(s, "1440857781");
     }),
+    ("vinyl-mode-albums", |s| vinyl_mode(s, library_albums)),
+    ("vinyl-mode-album", |s| vinyl_mode(s, vinyl_album)),
+    ("vinyl-mode-album-other", |s| vinyl_mode(s, album)),
+    ("vinyl-mode-rail", |s| { vinyl_mode(s, vinyl_album); s.settings.sidebar_collapsed = true }),
+    ("vinyl-mode-floating", |s| { vinyl_mode(s, vinyl_album); s.settings.player_style = crate::settings::PlayerStyle::Floating }),
+    ("vinyl-mode-recently-added", |s| vinyl_mode(s, recently_added)),
+    ("vinyl-mode-search", |s| vinyl_mode(s, search_apple)),
+    ("vinyl-mode-search-library", |s| vinyl_mode(s, search_library)),
+    ("vinyl-mode-search-local", |s| vinyl_mode(s, local_only_search)),
+    ("vinyl-mode-artist", |s| vinyl_mode(s, artist_full)),
+    ("vinyl-mode-local-albums", |s| vinyl_mode(s, local_only_albums)),
+    ("vinyl-mode-local-artist", |s| vinyl_mode(s, local_only_artist)),
+    ("vinyl-mode-subsonic", |s| vinyl_mode(s, |s| subsonic(s, crate::state::SubsonicTab::Albums, ""))),
+    ("vinyl-mode-subsonic-artist", |s| vinyl_mode(s, subsonic_artist)),
+    ("vinyl-mode-tracks", |s| {
+        vinyl_mode(s, vinyl_album);
+        (s.settings.right_panel, s.settings.right_tab) = (true, crate::settings::RightTab::Queue);
+    }),
+    ("vinyl-mode-settings", |s| { settings_playback(s); s.settings.vinyl_mode = true }),
+    ("vinyl-mode-side-over", |s| {
+        now_playing_vinyl(s);
+        s.set_vinyl_mode(true);
+        s.scene_side_over();
+    }),
     ("now-playing-vinyl-no-art", |s| { now_playing_vinyl(s); if let Some(now) = s.playback.song.as_mut() { now.artwork = None } }),
     ("now-playing-no-art-lyrics", now_playing_no_art_lyrics),
     ("player-bar-no-art", player_bar_no_art),
@@ -993,6 +1017,21 @@ fn now_playing_vinyl(s: &mut State) {
     s.playback.shuffle = false;
     s.playback.repeat = crate::state::Repeat::Off;
     s.playback.state = crate::bridge::PlayState::Playing;
+    vinyl_at(s, 2, 45.0);
+}
+
+/// `scene` in vinyl mode.
+fn vinyl_mode(s: &mut State, scene: fn(&mut State)) {
+    scene(s);
+    s.set_vinyl_mode(true);
+}
+
+/// The album page of the record that plays.
+fn vinyl_album(s: &mut State) {
+    album(s);
+    let Route::Collection { id, .. } = &s.route else { return };
+    let Some(c) = s.collections.get(id).and_then(Load::ready).cloned() else { return };
+    s.queue = PlayQueue::start(&c.tracks, 0, false, &c.title, Default::default());
     vinyl_at(s, 2, 45.0);
 }
 

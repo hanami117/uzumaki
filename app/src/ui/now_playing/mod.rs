@@ -6,7 +6,7 @@
 
 mod lines;
 mod follow;
-mod vinyl;
+pub mod vinyl;
 
 pub use vinyl::Deck;
 
@@ -321,6 +321,7 @@ fn volume_row(s: &State) -> El {
 /// (only where it exists), Up Next. Each lit while it has the column beside the cover (lyrics and
 /// Up Next take turns). `tracks`: the Up Next button shows the record's track list instead.
 fn secondary_buttons(s: &State, tracks: bool) -> Vec<El> {
+    let tracks = tracks || s.vinyl_mode();
     let lyrics = lyrics_on(s);
     let queue = s.settings.now_playing_queue;
     let mut v = vec![

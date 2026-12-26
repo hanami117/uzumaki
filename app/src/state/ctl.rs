@@ -255,6 +255,9 @@ impl State {
     /// `modified` date (the socket thread fills counts the app doesn't hold from the disk cache,
     /// `ctl::fill_counts`). Pinned albums, artists and stations don't count.
     pub fn ctl_playlist_entries(&self) -> Vec<(ctl::CollectionInfo, Option<String>)> {
+        if self.vinyl_mode() {
+            return Vec::new(); // albums only
+        }
         let items = &self.library_playlists.items;
         let favs = items.iter().filter(|c| c.favorites);
         let pin_ids = self.settings.pins.iter().filter(|p| p.kind == PinKind::Playlist).map(|p| p.id.as_str());
@@ -300,11 +303,12 @@ impl State {
     }
 
     pub fn ctl_albums(&self) -> Vec<ctl::CollectionInfo> {
+        let listed = |c: &Collection| !self.vinyl_mode() || self.is_record(c);
         if self.local_only() {
             // The music folders' albums (their counts are in the view).
-            return self.local_lib.view.albums.iter().map(collection_info).collect();
+            return self.local_lib.view.albums.iter().filter(|c| listed(c)).map(collection_info).collect();
         }
-        self.library_albums.items.iter().map(|c| self.info_with_count(c)).collect()
+        self.library_albums.items.iter().filter(|c| listed(c)).map(|c| self.info_with_count(c)).collect()
     }
 
     fn info_with_count(&self, c: &Collection) -> ctl::CollectionInfo {
@@ -369,6 +373,14 @@ impl State {
     /// `song_id`: the song the client showed at `index`. When the list changed since, that song
     /// plays from where it is now; gone (or a sorted list that changed) is an error.
     pub fn ctl_play_collection(&mut self, c: &Collection, index: Option<usize>, order: Option<&[usize]>, song_id: Option<&str>) -> Result<(), String> {
+        if self.vinyl_mode() {
+            // An album, from its first song.
+            if !self.is_record(c) || index.is_some_and(|i| i > 0) || order.is_some_and(|o| !o.is_empty()) {
+                return Err(Self::vinyl_answer(super::vinyl_mode::WHOLE_ALBUMS));
+            }
+            self.play_collection(c, 0);
+            return Ok(());
+        }
         // With the local songs of its overlay: `Tracks` listed them so (`mixed.rs`).
         let all = self.playlist_songs(c);
         let reordered: Vec<Song>;

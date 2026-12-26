@@ -467,6 +467,7 @@ fn main() {
                 m.observe(e);
             }
         }));
+        media::set_fixed(s.vinyl_mode());
         s.engine = Some(ui_engine);
         s.load_local();
         s.subsonic_start();

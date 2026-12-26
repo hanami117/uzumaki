@@ -50,7 +50,7 @@ fn label(text_: &str) -> El {
 // ---------------------------------------------------------------- Albums
 
 pub fn albums_page(s: &State, g: Grid) -> El {
-    let all = s.local_lib.view.albums.len();
+    let all = grids::count(s, &GridSrc::LocalAlbums);
     let sub = if all > 0 { plural(all, "album", "albums") + " in your music folders" } else { String::new() };
     let page = col().key("local-albums").grow(1.0).min_h(0.0).w_full().child(head("Albums", sub));
     if let Some(p) = local_files::placeholder(s) {
@@ -75,6 +75,10 @@ pub fn artist_page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
         return col().key(key).grow(1.0).min_h(0.0).w_full().child(head(name.to_string(), String::new()))
             .child(col().w_full().px(PAGE_PX).child(status(msg, false)));
     };
+    if s.vinyl_mode() {
+        let albums = std::rc::Rc::new(v.artist_albums[a].iter().map(|&k| k as usize).collect::<Vec<_>>());
+        return records_page(s, key, name, GridSrc::LocalAlbums, albums, g, s.local_lib.generation.to_string());
+    }
     let n_albums = v.artist_albums[a].len();
     let album_rows = n_albums.div_ceil(g.n);
     let n_songs = v.artist_songs[a].len();
@@ -144,6 +148,16 @@ pub fn artist_page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
         page = page.child(el().h(12.0)).child(bar);
     }
     page.child(super::widgets::scroll_bar(col().key(format!("{key}-scroll")).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
+}
+
+/// Vinyl mode's page of a local or Subsonic artist: their albums (`albums`: indices in `src`).
+pub fn records_page(s: &State, key: String, name: &str, src: GridSrc, albums: std::rc::Rc<Vec<usize>>, g: Grid, tag: String) -> El {
+    let n = albums.iter().filter_map(|&i| src.items(s).get(i)).filter(|c| s.is_record(c)).count();
+    let page = col().key(key.clone()).grow(1.0).min_h(0.0).w_full().child(head(name.to_string(), if n > 0 { plural(n, "album", "albums") } else { String::new() }));
+    if n == 0 {
+        return page.child(col().w_full().px(PAGE_PX).child(status("Only singles from this artist.", false)));
+    }
+    page.child(grids::grid(s, format!("{key}-albums"), src, g, false, Some(albums), tag))
 }
 
 // ---------------------------------------------------------------- Folders

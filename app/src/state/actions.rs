@@ -8,6 +8,10 @@ impl State {
         if self.local_only() && route.needs_apple() {
             return;
         }
+        // Vinyl mode keeps the pages with albums.
+        if self.vinyl_mode() && !route.has_records() {
+            return;
+        }
         if route != self.route {
             let old = std::mem::replace(&mut self.route, route);
             self.back_stack.push(old);
@@ -20,6 +24,9 @@ impl State {
     pub fn back(&mut self) {
         if self.local_only() {
             self.back_stack.retain(|r| !r.needs_apple());
+        }
+        if self.vinyl_mode() {
+            self.back_stack.retain(Route::has_records);
         }
         if let Some(route) = self.back_stack.pop() {
             self.route = route;
@@ -47,7 +54,8 @@ impl State {
         self.search_seq += 1;
         let seq = self.search_seq;
         self.search = if self.bridge.is_some() { Load::Loading } else { Load::Idle };
-        self.request(api::search(query), SearchResults::parse, move |result| Msg::Search { seq, result });
+        let ask = if self.vinyl_mode() { api::search_albums(query) } else { api::search(query) };
+        self.request(ask, SearchResults::parse, move |result| Msg::Search { seq, result });
         if self.route != Route::Search {
             self.navigate(Route::Search);
         }
@@ -64,6 +72,9 @@ impl State {
     /// A Shuffle button: turns shuffle on and plays `songs` from a random playable song (not
     /// always the first, as in Apple Music), the rest shuffled behind it.
     pub fn shuffle_play(&mut self, songs: &[Song], source: &str) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         self.set_shuffle(true);
         // None playable: start at 0 so `play_list` says why nothing plays.
         self.play_list(songs, super::queue::random_playable(songs).unwrap_or(0), source);
@@ -71,6 +82,9 @@ impl State {
 
     /// The Shuffle button of an album or playlist (its songs loaded first when needed).
     pub fn shuffle_collection(&mut self, c: &Collection) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         self.start_collection(c, Start::Shuffle);
     }
 
@@ -118,6 +132,9 @@ impl State {
     /// Plays `c`'s songs, with the local songs of its overlay in their places (`mixed.rs`):
     /// `Start::At` counts in that merged list, as the page's rows do.
     fn play_loaded(&mut self, c: &Collection, start: Start) {
+        if self.vinyl_mode() {
+            return self.play_record(c);
+        }
         let tracks = self.playlist_songs(c);
         match start {
             Start::At(i) => self.play_list(&tracks, i, &c.title),
@@ -146,6 +163,9 @@ impl State {
     /// The album or playlist `id` landed (or failed): plays it if a Play was waiting for it.
     /// `more`: further pages of songs are on their way.
     pub(super) fn pending_play_landed(&mut self, id: &str, more: bool) {
+        if self.show_whole() {
+            self.load_route_data(); // vinyl mode: the page of an album the library has only part of
+        }
         if self.pending_play.as_ref().is_none_or(|p| p.id != id) {
             return;
         }
@@ -196,8 +216,16 @@ impl State {
     }
 
     /// Plays `songs[index]` and makes the list the play order ("Continue playing from `source`").
-    /// With shuffle on, the rest of the list follows in random order.
+    /// With shuffle on, the rest of the list follows in random order. Vinyl mode plays albums only
+    /// (`play_record`), so it refuses.
     pub fn play_list(&mut self, songs: &[Song], index: usize, source: &str) {
+        if !self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
+            self.start_list(songs, index, source);
+        }
+    }
+
+    /// `play_list`, also in vinyl mode.
+    pub(super) fn start_list(&mut self, songs: &[Song], index: usize, source: &str) {
         let Some(first) = songs.get(index) else { return };
         if !first.playable {
             self.toast = Some(self.unavailable_toast(first));
@@ -243,6 +271,7 @@ impl State {
             return;
         }
         self.resume = None;
+        self.vinyl_state.side_over = false;
         self.pending_play = None; // a newer click than the album or playlist still loading
         if !followed {
             self.airplay_song_change();
@@ -261,6 +290,7 @@ impl State {
         self.playback.duration = song.duration;
         // Whichever player starts now starts its own queue here (Previous before it is ours).
         self.queue.base = self.queue.pos;
+        self.plan_side();
         self.want_lyrics(&song);
         self.preload_art();
         // The song starts now, before the player says so.
@@ -371,6 +401,7 @@ impl State {
     /// file plays there's nothing to tell: the next Apple song starts a fresh bridge queue.
     pub(super) fn sync_upcoming(&mut self) {
         self.queue.plan_lap(self.playback.repeat);
+        self.plan_side();
         self.autoplay_check();
         self.resume_changed(false);
         self.sync_tray_modes();
@@ -387,7 +418,7 @@ impl State {
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
-        if on == self.playback.shuffle {
+        if on == self.playback.shuffle || self.fixed(super::vinyl_mode::NO_SKIPPING) {
             return;
         }
         self.playback.shuffle = on;
@@ -403,6 +434,9 @@ impl State {
     }
 
     pub fn set_repeat(&mut self, mode: Repeat) {
+        if mode == self.playback.repeat && self.vinyl_mode() || self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         self.playback.repeat = mode;
         if let Some(b) = &self.bridge {
             b.set_repeat(self.playback.repeat.bridge_name());
@@ -414,6 +448,9 @@ impl State {
 
     /// Plays `songs` right after the current song (before anything else queued).
     pub fn play_next(&mut self, songs: &[Song]) {
+        if self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
+            return;
+        }
         let songs: Vec<Song> = songs.iter().filter(|s| s.playable).cloned().collect();
         if songs.is_empty() {
             return;
@@ -431,6 +468,9 @@ impl State {
 
     /// Adds `songs` after what the user already queued (before the rest of the list).
     pub fn add_to_queue(&mut self, songs: &[Song]) {
+        if self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
+            return;
+        }
         let songs: Vec<Song> = songs.iter().filter(|s| s.playable).cloned().collect();
         if songs.is_empty() {
             return;
@@ -448,6 +488,9 @@ impl State {
 
     /// Plays the `i`-th entry of Up Next now.
     pub fn play_up_next(&mut self, i: usize) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         if let Some(song) = self.queue.jump(i) {
             self.begin_current(song);
         }
@@ -464,6 +507,9 @@ impl State {
     /// Play Next would, and the queue that was playing (Play Next, the list, AutoPlay) carries on
     /// after it; with no queue it plays on its own. The app's History rows and uzu share this.
     pub fn play_history(&mut self, i: usize) {
+        if self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
+            return;
+        }
         let Some((_, song)) = self.history.tracks.get(i).cloned() else { return };
         if !song.playable { return; }
         if self.queue.station.is_some() {
@@ -491,18 +537,27 @@ impl State {
     }
 
     pub fn remove_up_next(&mut self, i: usize) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         self.queue.remove_up_next(i);
         self.sync_upcoming();
     }
 
     /// Removes several Up Next entries at once (0-based, any order).
     pub fn remove_up_next_many(&mut self, indices: &[usize]) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         self.queue.remove_up_next_many(indices);
         self.sync_upcoming();
     }
 
     /// Moves Up Next entry `from` to index `to`. False when out of range.
     pub fn move_up_next(&mut self, from: usize, to: usize) -> bool {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return false;
+        }
         let moved = self.queue.move_up_next(from, to);
         if moved {
             self.sync_upcoming();
@@ -520,6 +575,12 @@ impl State {
 
     /// Resumes (or, for a local file that ended, plays it again from the start).
     pub fn play(&mut self) {
+        if self.side_over() {
+            return self.turn_over();
+        }
+        if self.record_over() {
+            return self.restart_record();
+        }
         if self.resume.is_some() {
             return self.play_resumed();
         }
@@ -567,6 +628,9 @@ impl State {
     /// Skips to the next song. MusicKit does it when it has that song; otherwise (a local file
     /// plays, or comes next) the app starts it.
     pub fn next(&mut self) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         let repeat = self.playback.repeat;
         // Next on the last song played on its own on a station: the station picks up again
         // (MusicKit has nothing after it, so its skip would only stop).
@@ -597,6 +661,9 @@ impl State {
     /// Restarts the song after 3 s; otherwise the previous song of the list, also one before
     /// the song playback started from (MusicKit doesn't have those, so the queue restarts there).
     pub fn previous(&mut self) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            return;
+        }
         // What is heard (a Cast device plays seconds behind the player), as the bar shows it.
         let heard = self.playback.heard_now();
         if self.resume.is_some() && heard <= 3.0 {
@@ -756,6 +823,9 @@ impl State {
     /// Plays a radio station (live or personal). Apple picks its songs as it goes, so there is
     /// no list to continue: Up Next shows the songs the station already played instead.
     pub fn play_station(&mut self, station: &Station) {
+        if self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
+            return;
+        }
         self.start_station(&station.id, &station.name, None);
     }
 
@@ -789,7 +859,7 @@ impl State {
         if song.is_local() {
             // Local only mode has an album page for it; Apple mode keeps Local Files.
             return match &song.album_id {
-                Some(id) if self.local_only() && crate::local::view::is_album_id(id) => {
+                Some(id) if (self.local_only() || self.vinyl_mode()) && crate::local::view::is_album_id(id) => {
                     self.navigate(Route::Collection { kind: CollectionKind::Album, id: id.clone() })
                 }
                 _ => self.navigate(Route::LocalFiles),
@@ -984,6 +1054,10 @@ impl State {
 
     /// Seeks to `seconds` from the start of the current track (MPRIS SetPosition).
     pub fn seek_seconds(&mut self, seconds: f64) {
+        if self.fixed(super::vinyl_mode::NO_SKIPPING) {
+            self.playback.seek_preview = None;
+            return;
+        }
         if self.resume.is_some() {
             return self.seek_resumed(seconds);
         }

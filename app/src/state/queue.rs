@@ -135,6 +135,9 @@ pub struct PlayQueue {
     pub run: u64,
     /// The account refuses explicit songs (`state::restricted`): they are not handed to MusicKit.
     pub block_explicit: bool,
+    /// Vinyl mode with the record turned over by hand: the index in `context` of the last song of
+    /// the side playing. The players aren't told what follows it (`state/vinyl_mode.rs`).
+    pub hold_at: Option<usize>,
 }
 
 impl PlayQueue {
@@ -260,6 +263,7 @@ impl PlayQueue {
             autoplay: Vec::new(),
             run: next_run(),
             block_explicit: false,
+            hold_at: None,
         }
     }
 
@@ -292,7 +296,9 @@ impl PlayQueue {
         if self.station_live() {
             return Vec::new(); // MusicKit's queue is the station; queued songs are the app's
         }
-        let after = self.up_next().chain(&self.autoplay);
+        // Nothing past the end of the side: the record is turned over first.
+        let on_side = self.hold_at.map_or(usize::MAX, |end| end.saturating_sub(self.pos));
+        let after = self.up_next().chain(&self.autoplay).take(on_side);
         after.take_while(|s| !s.is_local()).filter(|s| self.can_bridge(s)).map(|s| s.play_id().to_string()).collect()
     }
 
@@ -389,6 +395,9 @@ impl PlayQueue {
     pub fn bridge_has_next(&self, repeat: Repeat) -> bool {
         if self.station_live() && !self.user.is_empty() {
             return false; // the station would pick its own song over the queued one
+        }
+        if self.hold_at == Some(self.pos) {
+            return false; // the end of the side
         }
         match self.peek_next(repeat) {
             None => false,

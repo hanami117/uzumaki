@@ -71,10 +71,13 @@ impl GridSrc {
 }
 
 /// `shown` lists indices into the source list (a filtered view). `tag` goes into the key version: change
-/// it when the shown items change without changing their number.
+/// it when the shown items change without changing their number. Vinyl mode's grids leave out
+/// singles and playlists, whatever they show.
 pub fn grid(s: &State, key: String, src: GridSrc, g: Grid, loading: bool, shown: Option<Rc<Vec<usize>>>, tag: String) -> El {
+    let loading = loading && shown.is_none();
+    let shown = if s.vinyl_mode() { Some(records(s, &src, shown)) } else { shown };
     let n_items = shown.as_ref().map_or_else(|| src.len(s), |v| v.len());
-    let count = n_items.div_ceil(g.n) + usize::from(loading && shown.is_none());
+    let count = n_items.div_ceil(g.n) + usize::from(loading);
     let first = shown.as_ref().map_or(0, |v| v.first().copied().unwrap_or(0));
     scroll_page(
         &key,
@@ -105,10 +108,25 @@ pub fn grid(s: &State, key: String, src: GridSrc, g: Grid, loading: bool, shown:
     )
 }
 
+/// The records among `shown` (or all) of `src`'s items.
+fn records(s: &State, src: &GridSrc, shown: Option<Rc<Vec<usize>>>) -> Rc<Vec<usize>> {
+    let items = src.items(s);
+    let keep = |i: &usize| items.get(*i).is_some_and(|c| s.is_record(c));
+    Rc::new(match shown {
+        Some(v) => v.iter().copied().filter(keep).collect(),
+        None => (0..items.len()).filter(keep).collect(),
+    })
+}
+
+/// How many cards a grid of all of `src` shows.
+pub fn count(s: &State, src: &GridSrc) -> usize {
+    if s.vinyl_mode() { src.items(s).iter().filter(|c| s.is_record(c)).count() } else { src.len(s) }
+}
+
 pub fn recently_added_page(s: &State, g: Grid) -> El {
     let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).gap(4.0)
         .child(heading("Recently Added"))
-        .child(muted("Albums and playlists newest in your library"));
+        .child(muted(if s.vinyl_mode() { "Albums newest in your library" } else { "Albums and playlists newest in your library" }));
     let ra = &s.recently_added;
     let body = if ra.items.is_empty() {
         col().w_full().px(PAGE_PX).child(match &ra.load {

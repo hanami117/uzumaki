@@ -56,12 +56,13 @@ fn status_color(s: &State) -> rune::Color {
 
 fn head(s: &State, tab: SubsonicTab) -> El {
     let lib = &s.subsonic.lib;
-    let counts = [plural(lib.albums.len(), "album", "albums"), plural(lib.songs.len(), "song", "songs")].join(" \u{b7} ");
+    let albums = plural(grids::count(s, &GridSrc::SubsonicAlbums), "album", "albums");
+    let counts = if s.vinyl_mode() { albums } else { [albums, plural(lib.songs.len(), "song", "songs")].join(" \u{b7} ") };
     // A sync in the background (every few minutes) keeps the counts: only the button says so.
     let syncing = s.subsonic.status == Status::Connecting;
     let line = if s.subsonic.has_library() && (s.subsonic.status == Status::Online || syncing) { counts } else { s.subsonic.status_line() };
     let mut tabs = row().gap(8.0).mt(12.0);
-    for (t, key, label) in TABS {
+    for (t, key, label) in TABS.into_iter().filter(|(t, ..)| !s.vinyl_mode() || Route::Subsonic(*t).has_records()) {
         tabs = tabs.child(chip(key.to_string(), label, t == tab).on_press_tx(move |s: &mut State, tx: &mut Tx| {
             s.navigate(Route::Subsonic(t));
             tx.instant();
@@ -124,7 +125,7 @@ pub fn page(s: &State, tab: SubsonicTab, g: Grid, avail: f32, win_h: f32) -> El 
     let lib = &s.subsonic.lib;
     match tab {
         SubsonicTab::Albums => {
-            let all = lib.albums.len();
+            let all = grids::count(s, &GridSrc::SubsonicAlbums);
             let shown = lists::album_matches(s);
             let n = shown.as_ref().map_or(all, |m| m.len());
             let tag = format!("{}{}", lib.synced_at, lists::query(s));
@@ -210,6 +211,12 @@ pub fn artist_page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
             .child(col().w_full().px(PAGE_PX).pt(28.0).child(heading(name.to_string())))
             .child(col().w_full().px(PAGE_PX).child(status("Loading\u{2026}", false)));
     };
+    if s.vinyl_mode() {
+        let ids: std::collections::HashSet<&str> = s.subsonic.page.iter().flat_map(|(_, _, albums)| albums).map(|c| c.id.as_str()).collect();
+        let lib = &s.subsonic.lib;
+        let albums = std::rc::Rc::new((0..lib.albums.len()).filter(|&i| ids.contains(lib.albums[i].id.as_str())).collect::<Vec<_>>());
+        return super::local_lib::records_page(s, key, name, GridSrc::SubsonicAlbums, albums, g, lib.synced_at.to_string());
+    }
     let album_rows = n_albums.div_ceil(g.n);
     let order = lists::order(s);
     let m = order.len();

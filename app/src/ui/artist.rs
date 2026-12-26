@@ -16,7 +16,7 @@ use super::grids::{GridSrc, grid};
 use super::widgets::{Grid, Size, art, avatar, card, heading, muted, pill, status, subheading};
 use super::{PAGE_PX, ctx_menu, icons, lists, tracks};
 use crate::artist::{ArtistCard, ArtistPage, Shelf, fmt_release};
-use crate::models::Artist;
+use crate::models::{Artist, Collection};
 use crate::state::{Load, More, Route, State};
 use crate::theme::*;
 
@@ -66,11 +66,12 @@ pub fn page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
     };
     let shown_name = if p.name.is_empty() { name } else { &p.name };
     let mut inner = col().w_full().px(PAGE_PX).pt(8.0);
-    if p.latest.is_some() || !p.top_songs.is_empty() {
+    let vinyl = s.vinyl_mode();
+    if latest(s, p).is_some() || (!p.top_songs.is_empty() && !vinyl) {
         inner = inner.child(top_row(s, id, p, avail));
     }
     for shelf in Shelf::ALL {
-        if !p.section(shelf).items.is_empty() {
+        if !shelf_items(s, p, shelf).is_empty() {
             inner = inner.child(shelf_view(s, id, shown_name, p, shelf, avail));
         }
     }
@@ -90,6 +91,20 @@ pub fn page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
     }
     let body = col().w_full().pb(40.0).child(header(s, id, shown_name, p, avail)).child(inner);
     scroll_page(&format!("artist-{id}"), body)
+}
+
+/// The cards of a shelf. Vinyl mode's are albums: no playlists and no singles (EPs stay).
+fn shelf_items<'a>(s: &State, p: &'a ArtistPage, shelf: Shelf) -> Vec<&'a Collection> {
+    p.section(shelf).items.iter().filter(|c| !s.vinyl_mode() || s.is_record(c)).collect()
+}
+
+fn shelf_title(s: &State, shelf: Shelf) -> &'static str {
+    if s.vinyl_mode() && shelf == Shelf::Singles { "EPs" } else { shelf.title() }
+}
+
+/// The Latest Release card (in vinyl mode only when it is an album).
+fn latest<'a>(s: &State, p: &'a ArtistPage) -> Option<&'a Collection> {
+    p.latest.as_ref().filter(|c| !s.vinyl_mode() || s.is_record(c))
 }
 
 /// Play, Shuffle (both play the top songs) and the artist menu.
@@ -118,7 +133,7 @@ fn name_text(name: &str) -> El {
 }
 
 fn header(s: &State, id: &str, name: &str, p: &ArtistPage, avail: f32) -> El {
-    let has_songs = !p.top_songs.is_empty();
+    let has_songs = !p.top_songs.is_empty() && !s.vinyl_mode();
     let Some(hero) = &p.hero else {
         // No editorial picture: a round portrait beside the name, like a collection header.
         let portrait = match &p.artwork {
@@ -168,8 +183,10 @@ fn more_trigger(key: String, id: &str, what: More, w: f32, h: f32) -> El {
 }
 
 fn top_row(s: &State, id: &str, p: &ArtistPage, avail: f32) -> El {
-    let side = avail >= SIDE_BY_SIDE && p.latest.is_some() && !p.top_songs.is_empty();
-    let latest = p.latest.as_ref().map(|c| {
+    let has_songs = !p.top_songs.is_empty() && !s.vinyl_mode();
+    let latest = latest(s, p);
+    let side = avail >= SIDE_BY_SIDE && latest.is_some() && has_songs;
+    let latest = latest.map(|c| {
         let date = p.latest_date.as_deref().map(fmt_release).unwrap_or_default();
         col().key("artist-latest").w(LATEST_W + 8.0).mb(18.0)
             .child(subheading("Latest Release").mb(6.0))
@@ -179,7 +196,7 @@ fn top_row(s: &State, id: &str, p: &ArtistPage, avail: f32) -> El {
                     .child(card(s, c, LATEST_W)),
             )
     });
-    let top = (!p.top_songs.is_empty()).then(|| {
+    let top = has_songs.then(|| {
         let n = p.top_songs.len();
         let top_w = if side { avail - LATEST_W - 8.0 - 28.0 } else { avail };
         let col_w = if top_w >= 640.0 { (top_w - 24.0) / 2.0 } else { top_w - 24.0 }.clamp(280.0, 480.0);
@@ -213,17 +230,18 @@ fn see_all(id: &str, name: &str, shelf: Shelf) -> El {
 
 fn shelf_view(s: &State, id: &str, name: &str, p: &ArtistPage, shelf: Shelf, avail: f32) -> El {
     let sec = p.section(shelf);
-    let n = sec.items.len().min(MAX_CARDS);
+    let items = shelf_items(s, p, shelf);
+    let n = items.len().min(MAX_CARDS);
     let fits = ((avail + 12.0) / (CARD_W + 12.0)).floor() as usize;
-    let extra = (sec.items.len() > fits || sec.next.is_some()).then(|| see_all(id, name, shelf));
+    let extra = (items.len() > fits || sec.next.is_some()).then(|| see_all(id, name, shelf));
     let more = sec.next.is_some() && sec.items.len() < MAX_CARDS;
     let key = format!("artist-{}", shelf.view());
     let id2 = id.to_string();
-    carousel_with(s, &key, shelf.title(), extra, n + usize::from(more), |i| {
+    carousel_with(s, &key, shelf_title(s, shelf), extra, n + usize::from(more), |i| {
         if i == n {
             return more_trigger(format!("{key}-more"), &id2, More::Shelf(shelf), 60.0, CARD_W);
         }
-        card(s, &sec.items[i], CARD_W)
+        card(s, items[i], CARD_W)
     })
 }
 
@@ -245,7 +263,7 @@ fn similar_card(s: &State, a: &ArtistCard) -> El {
 /// See All: one shelf of an artist page in full, newest first. Its pages load while it is open.
 pub fn shelf_page(s: &State, id: &str, name: &str, shelf: Shelf, g: Grid) -> El {
     let head = col().w_full().px(PAGE_PX).pt(28.0).pb(16.0).gap(4.0)
-        .child(heading(shelf.title()))
+        .child(heading(shelf_title(s, shelf)))
         .child(muted(name.to_string()));
     let body = match s.artist_pages.get(id) {
         Some(Load::Ready(Some(p))) => {

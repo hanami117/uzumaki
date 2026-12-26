@@ -207,6 +207,9 @@ impl State {
 
     /// A local file played to its end: the app decides what's next.
     fn local_ended(&mut self) {
+        if self.at_side_end() {
+            return self.hold_side();
+        }
         if self.playback.repeat == Repeat::One {
             if let Some(song) = self.playback.song.clone() {
                 return self.begin_current(song);
@@ -243,6 +246,13 @@ impl State {
                 return true;
             }
             return false;
+        }
+        if self.at_side_end() {
+            let over = self.one_off_over();
+            if over {
+                self.hold_side();
+            }
+            return over;
         }
         if repeat == Repeat::One || self.queue.bridge_has_next(repeat) || self.queue.peek_next(repeat).is_none() {
             return false;
@@ -284,6 +294,10 @@ impl State {
     pub(super) fn bridge_queue_emptied(&mut self) -> bool {
         if self.last_station_one_off() && self.one_off_over() {
             self.resume_station();
+            return true;
+        }
+        if self.at_side_end() && self.one_off_over() {
+            self.hold_side();
             return true;
         }
         false

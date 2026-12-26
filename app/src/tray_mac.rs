@@ -412,8 +412,8 @@ impl TrayCtl {
         let it = &self.modes;
         let mark = |on: bool| if on { NSControlStateValueOn } else { NSControlStateValueOff };
         it.shuffle.setState(mark(m.shuffle));
-        it.shuffle.setEnabled(self.loaded);
-        it.repeat.setEnabled(self.loaded);
+        it.shuffle.setEnabled(self.loaded && !m.vinyl);
+        it.repeat.setEnabled(self.loaded && !m.vinyl);
         for (item, (_, mode)) in it.repeats.iter().zip(REPEATS) {
             item.setState(mark(m.repeat == mode));
         }

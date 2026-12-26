@@ -41,6 +41,9 @@ pub enum Row {
     /// Now Playing's look: the cover, or a record on a turntable; and the record's colour.
     NpStyle,
     VinylColour,
+    /// Whole albums only (`state/vinyl_mode.rs`), and the stop at the end of a side.
+    VinylMode,
+    VinylFlip,
     NpBackground,
     NpCoverEffect,
     Sidebar,
@@ -134,6 +137,8 @@ impl Row {
             Row::Fade => "fade",
             Row::NpStyle => "np-style",
             Row::VinylColour => "vinyl-colour",
+            Row::VinylMode => "vinyl-mode",
+            Row::VinylFlip => "vinyl-flip",
             Row::NpBackground => "np-background",
             Row::NpCoverEffect => "np-cover-effect",
             Row::AnimatedArtwork => "animated-artwork",
@@ -269,6 +274,8 @@ const SPECS: &[Spec] = &[
     spec(Row::Quality, Tab::Playback, "Audio quality", "Data saver uses a quarter of the data. Apple Music on the web has no Lossless or Dolby Atmos.", "streaming quality best high bitrate kbps audio sound 256 64 mobile"),
     spec(Row::AutoPlay, Tab::Playback, "AutoPlay", "When the queue ends, similar music keeps playing (the \u{221e} in Up Next). Not with Repeat or on radio.", "auto play infinite endless continue similar songs radio station suggestions queue end infinity"),
     spec(Row::Resume, Tab::Playback, "Resume where you left off", "Uzumaki opens on the last song and its queue, paused.", "restore continue last song position queue startup launch remember session"),
+    spec(Row::VinylMode, Tab::Playback, "Vinyl mode", "Whole albums only, from the first song to the last, as on a record player: no skipping, no seeking, no shuffle and no queue. Search finds albums.", "vinyl record turntable lp whole full album albums only no skip shuffle listening focus"),
+    spec(Row::VinylFlip, Tab::Playback, "Turn the record over yourself", "At the end of a side the music stops until you press Play, or the record in Now Playing.", "vinyl record flip side a b turn over pause stop turntable lp"),
     // ---- Speakers ----
     spec(Row::AirPlay, Tab::Speakers, "Reconnect to the last speaker", "At start, play on the AirPlay speaker you used last, if it is on. Off: always this computer.", "airplay device speaker homepod apple tv output cast wireless reconnect startup launch remember"),
     spec(Row::Chromecast, Tab::Speakers, "Chromecast", "Google TVs and Cast speakers on this network show up in the speaker menu. Apple Music plays a couple of seconds behind; local files play on the TV itself. Off: Uzumaki doesn't look for them.", "chromecast google cast tv android tv google tv nest speaker output wireless stream network device"),

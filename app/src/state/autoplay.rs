@@ -78,12 +78,14 @@ impl State {
             && self.playback.repeat == Repeat::Off
             && self.queue.station.is_none()
             && !self.local_only()
+            && !self.vinyl_mode()
             && self.session.authorized
     }
 
-    /// Whether the ∞ button shows: Apple Music in use, and not on a radio station (which never ends).
+    /// Whether the ∞ button shows: Apple Music in use, and not on a radio station (which never ends)
+    /// or in vinyl mode (a record does).
     pub fn autoplay_offered(&self) -> bool {
-        !self.local_only() && self.queue.station.is_none()
+        !self.local_only() && !self.vinyl_mode() && self.queue.station.is_none()
     }
 
     /// The ∞ button and Settings → Playback → AutoPlay.

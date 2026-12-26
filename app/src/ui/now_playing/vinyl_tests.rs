@@ -67,6 +67,15 @@ impl Deckhand {
         self.rt.update(|s, _| f(s));
     }
 
+    fn tap(&mut self, key: &str) {
+        let ([x, y, w, h], _) = self.rt.presented(key).unwrap_or_else(|| panic!("{key} isn't shown"));
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        self.rt.pointer_move(x, y);
+        self.rt.pointer_down(x, y);
+        self.rt.pointer_up(x, y);
+        self.frame(false);
+    }
+
     fn see<T>(&mut self, f: impl FnOnce(&State) -> T) -> T {
         let mut out = None;
         self.rt.update(|s, _| out = Some(f(s)));
@@ -76,6 +85,10 @@ impl Deckhand {
     fn state(&mut self, state: PlayState) {
         self.rt.update(|s, tx| { s.apply(Msg::Bridge(Event::PlayState(state)), tx); });
     }
+}
+
+fn steady_at(turns: &[f32], step: f32) -> bool {
+    turns.iter().all(|t| (t - step).abs() < 1e-3)
 }
 
 fn steady(turns: &[f32]) -> bool {
@@ -156,6 +169,29 @@ fn at_the_end_of_a_side_the_record_is_turned_over() {
     assert!(narrowest < 60.0 && *widths.last().unwrap() > narrowest * 3.0, "edge on, then wide again: {narrowest}");
     assert_eq!(d.see(|s| s.ui.vinyl.flip), None);
     assert!(steady(&d.turns(60)), "and turning again");
+}
+
+#[test]
+fn turned_over_by_hand_the_standing_record_shows_its_other_side() {
+    let mut d = Deckhand::new("vinyl-mode-side-over", (1360.0, 860.0), |_| {});
+    for _ in 0..120 {
+        d.frame(false);
+    }
+    assert!(steady_at(&d.turns(30), 0.0), "it stands still while the side is over");
+    assert!(d.rt.presented("np-turn-over").is_some());
+    d.tap("np-turn-over");
+    assert!(!d.see(|s| s.side_over()));
+    assert_eq!(d.see(|s| s.queue.pos), d.see(|s| record(s, s.playback.song.as_ref().unwrap()).sides[0].len()), "the first song of side B");
+    d.set(|s| s.playback.set_state(PlayState::Playing));
+    let mut flipped = false;
+    for _ in 0..240 {
+        d.frame(false);
+        flipped |= d.rt.presented("np-flip").is_some();
+    }
+    assert!(flipped, "it is seen turning over");
+    assert_eq!(d.see(|s| s.ui.vinyl.on.unwrap().side), 1);
+    assert!(steady(&d.turns(30)), "and plays");
+    assert!(d.rt.presented("np-turn-over").is_none());
 }
 
 #[test]

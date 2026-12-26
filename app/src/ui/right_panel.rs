@@ -223,7 +223,7 @@ fn header(s: &State) -> El {
     let switch = row().key("rp-switch").grow(1.0).padding(3.0).gap(2.0).radius(11.0).fill(PAL.chip)
         .child(segment("rp-tab-lyrics", "Lyrics", tab == RightTab::Lyrics)
             .on_press(|s: &mut State| pick(s, RightTab::Lyrics)))
-        .child(segment("rp-tab-queue", "Up Next", tab == RightTab::Queue)
+        .child(segment("rp-tab-queue", if s.vinyl_mode() { "Track list" } else { "Up Next" }, tab == RightTab::Queue)
             .on_press(|s: &mut State| pick(s, RightTab::Queue)));
     row().w_full().px(14.0).h(56.0).gap(8.0).center_y().child(switch).child(
         el().key("rp-close").role("button").label("Close sidebar").focusable(true).size(32.0, 32.0).radius(16.0).center()
@@ -288,19 +288,20 @@ fn synced(s: &State, l: &Lyrics, show: Show, cx: &Cx<State>) -> El {
     for (i, line) in l.lines.iter().enumerate() {
         let active = cur == Some(i);
         let start = line.start;
-        content = content.child(
-            col().key(format!("rp-ly-{i}")).w_full().px(10.0).py(7.0).radius(10.0).role("button").label(line.text.clone())
-                .hover(crate::theme::ov(0.06)).cursor(Cursor::Pointer)
-                .opacity(if active { 1.0 } else { 0.38 }).opacity_motion(FADE)
-                .on_press(move |s: &mut State| {
-                    FOLLOW.with_borrow_mut(|f| {
-                        f.manual = None;
-                        f.resume = true;
-                    });
-                    s.seek_seconds(start);
-                })
-                .child(line_body(line, show, LINE, PAL.text)),
-        );
+        let row = col().key(format!("rp-ly-{i}")).w_full().px(10.0).py(7.0).radius(10.0).label(line.text.clone())
+            .opacity(if active { 1.0 } else { 0.38 }).opacity_motion(FADE)
+            .child(line_body(line, show, LINE, PAL.text));
+        content = content.child(if s.vinyl_mode() {
+            row // a record isn't skipped through
+        } else {
+            row.role("button").hover(crate::theme::ov(0.06)).cursor(Cursor::Pointer).on_press(move |s: &mut State| {
+                FOLLOW.with_borrow_mut(|f| {
+                    f.manual = None;
+                    f.resume = true;
+                });
+                s.seek_seconds(start);
+            })
+        });
     }
     col().key("rp-lyrics").grow(1.0).min_h(0.0).w_full()
         .scroll(ScrollSpec { stick_bottom: false })
@@ -337,6 +338,11 @@ fn lyrics_tab(s: &State, cx: &Cx<State>) -> El {
 }
 
 fn queue_tab(s: &State, cx: &Cx<State>) -> El {
+    if let (Some(song), true) = (&s.playback.song, s.vinyl_mode()) {
+        // Vinyl mode's queue is the record: its sides, to read.
+        let rec = super::now_playing::vinyl::record(s, song);
+        return super::now_playing::vinyl::track_list(&rec, "rp", true, W, cx);
+    }
     // Songs dropped anywhere on the list are queued.
     let body = if s.playback.song.is_none() {
         col().key("up-next").grow(1.0).min_h(0.0).w_full().child(message("Nothing is playing"))

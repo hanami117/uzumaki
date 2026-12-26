@@ -358,6 +358,8 @@ fn parent(row: Row) -> Option<Row> {
         Row::LrclibSave | Row::LrclibAll => Some(Row::Lrclib),
         Row::NpCoverEffect => Some(Row::NpBackground),
         Row::VinylColour => Some(Row::NpStyle),
+        // Vinyl mode has no AutoPlay, and its Now Playing is always the record.
+        Row::VinylFlip | Row::AutoPlay | Row::NpStyle => Some(Row::VinylMode),
         Row::RgPreamp | Row::RgClipGuard => Some(Row::ReplayGain),
         Row::EqPreset | Row::EqBands => Some(Row::Equalizer),
         Row::SubsonicQuality | Row::SubsonicScrobble => Some(Row::SubsonicServer),
@@ -379,7 +381,9 @@ fn available(s: &State, row: Row) -> bool {
             Row::CloseToTray => s.settings.tray_icon,
             Row::LrclibSave | Row::LrclibAll => s.settings.lrclib,
             Row::NpCoverEffect => ap.np == NpBg::Cover,
-            Row::VinylColour => s.settings.now_playing_style == NowPlayingStyle::Vinyl,
+            Row::VinylColour => super::now_playing::vinyl::on(s),
+            Row::VinylFlip => s.vinyl_mode(),
+            Row::AutoPlay | Row::NpStyle => !s.vinyl_mode(),
             Row::RgPreamp | Row::RgClipGuard => s.settings.sound.replaygain != RgMode::Off,
             Row::EqPreset | Row::EqBands => s.settings.sound.eq,
             Row::SubsonicQuality | Row::SubsonicScrobble => s.settings.subsonic.enabled,
@@ -630,6 +634,8 @@ fn row_el(r: &Rx, id: Row) -> El {
                 seg("settings/np/style/vinyl", "Vinyl", NowPlayingStyle::Vinyl),
             ]))
         }
+        Row::VinylMode => setting(narrow, title, desc(), switch("settings/vinyl-mode", title, s.settings.vinyl_mode, true, |s, on| s.set_vinyl_mode(on))),
+        Row::VinylFlip => setting(narrow, title, desc(), switch("settings/vinyl-flip", title, s.settings.vinyl_flip, true, |s, on| s.set_vinyl_flip(on))),
         Row::VinylColour => {
             let seg = |key: &'static str, label: &'static str, v: VinylColour| {
                 segment(key, label, s.settings.vinyl_colour == v).on_press(move |s: &mut State| s.set_vinyl_colour(v))
@@ -1091,7 +1097,7 @@ use Part::{Heading as H, Row as R};
 
 const GENERAL: &[Part] = &[R(Row::OpenOn), R(Row::StartAtLogin), R(Row::StartHidden), R(Row::Tray), R(Row::CloseToTray), R(Row::Sidebar)];
 const ACCOUNT: &[Part] = &[R(Row::MusicSource), R(Row::AppleMusic), R(Row::ExplicitContent)];
-const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume)];
+const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume), R(Row::VinylMode), R(Row::VinylFlip)];
 const SPEAKERS: &[Part] = &[R(Row::AirPlay), R(Row::Chromecast)];
 const SUBSONIC: &[Part] = &[R(Row::SubsonicServer), R(Row::SubsonicQuality), R(Row::SubsonicScrobble)];
 const APPEARANCE: &[Part] = &[

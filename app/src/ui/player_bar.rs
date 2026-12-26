@@ -60,14 +60,19 @@ fn on_seek(s: &mut State, f: f32, phase: Phase, cancelled: bool, _tx: &mut rune:
     }
 }
 
+/// A seek bar's hit area, `h` tall. Vinyl mode's only shows where the song is.
+fn seek_hit(s: &State, key: &'static str, h: f32, frac: f32) -> El {
+    if s.vinyl_mode() { el().key(key).w_full().h(h).items_center() } else { slider_hit(key, h, frac, on_seek) }
+}
+
 /// A seek bar: 16pt hit area around a 4pt track.
 pub fn seek_slider(s: &State, key: &'static str, frac: f32, fill: rune::Color) -> El {
-    slider_hit(key, 16.0, frac, on_seek).child(seek_track(s, key, 4.0, frac, fill))
+    seek_hit(s, key, 16.0, frac).child(seek_track(s, key, 4.0, frac, fill))
 }
 
 /// The floating bar's progress line: 2 px thick, with a taller hit area.
 fn thin_seek(s: &State, key: &'static str, frac: f32) -> El {
-    slider_hit(key, 10.0, frac, on_seek).child(seek_track(s, "seek-thin", 2.0, frac, PAL.text))
+    seek_hit(s, key, 10.0, frac).child(seek_track(s, "seek-thin", 2.0, frac, PAL.text))
 }
 
 // ---- smooth seek fills ----
@@ -284,11 +289,32 @@ pub fn volume_popover(s: &State, right: f32, bottom: f32) -> El {
 fn panel_buttons(s: &State, still: bool) -> (El, El) {
     use super::narrow::{Target, bind, show_tab};
     let lit = |tab: RightTab| super::right_panel::visible(s) && s.settings.right_tab == tab;
-    let queue = icon_button("queue", "Up Next", &icons::QUEUE, 18.0, if lit(RightTab::Queue) { PAL.accent } else { PAL.text2 })
+    let (label, glyph) = if s.vinyl_mode() { ("Track list", &icons::TRACKS) } else { ("Up Next", &icons::QUEUE) };
+    let queue = icon_button("queue", label, glyph, 18.0, if lit(RightTab::Queue) { PAL.accent } else { PAL.text2 })
         .on_press(|s: &mut State| show_tab(s, RightTab::Queue));
     let lyrics = icon_button("lyrics", "Lyrics", &icons::LYRICS, 18.0, if lit(RightTab::Lyrics) { PAL.accent } else { PAL.text2 })
         .on_press(|s: &mut State| show_tab(s, RightTab::Lyrics));
     (bind(s, Target::PanelButtons, queue, still), bind(s, Target::PanelButtons, lyrics, still))
+}
+
+/// Songs dropped on the queue button go to Up Next (vinyl mode has none).
+fn queue_drop(s: &State, queue: El) -> El {
+    if s.vinyl_mode() { queue } else { super::dnd::queue_target(s, queue, |e| e.fill(crate::theme::drop_fill(0.25))) }
+}
+
+/// Previous, play (`size` across) and next, between shuffle and repeat when there is room for
+/// them (`modes`). Vinyl mode has only play: a record goes on to its end.
+fn transport(s: &State, size: f32, modes: bool) -> El {
+    let play = play_pause(s, "play-pause", size);
+    if s.vinyl_mode() {
+        return row().center_y().child(play);
+    }
+    row().center_y()
+        .children(modes.then(|| shuffle_button(s, "shuffle")))
+        .child(icon_button("prev", "Previous", &icons::PREV, 20.0, PAL.text2).on_press(|s: &mut State| s.previous()))
+        .child(play)
+        .child(icon_button("next", "Next", &icons::NEXT, 20.0, PAL.text2).on_press(|s: &mut State| s.next()))
+        .children(modes.then(|| repeat_button(s, "repeat")))
 }
 
 pub fn player_bar(s: &State, compact: bool, still: bool) -> El {
@@ -316,21 +342,10 @@ pub fn player_bar(s: &State, compact: bool, still: bool) -> El {
         .child(el().grow(1.0).min_w(0.0).child(seek_slider(s, "seek", frac, PAL.text)))
         .child(time(fmt_time(dur), true));
 
-    let mut transport = row().gap(6.0).center_y();
-    if !compact {
-        transport = transport.child(shuffle_button(s, "shuffle"));
-    }
-    transport = transport
-        .child(icon_button("prev", "Previous", &icons::PREV, 20.0, PAL.text2).on_press(|s: &mut State| s.previous()))
-        .child(play_pause(s, "play-pause", 40.0))
-        .child(icon_button("next", "Next", &icons::NEXT, 20.0, PAL.text2).on_press(|s: &mut State| s.next()));
-    if !compact {
-        transport = transport.child(repeat_button(s, "repeat"));
-    }
+    let transport = transport(s, 40.0, !compact).gap(6.0);
 
     let (queue, lyrics) = panel_buttons(s, still);
-    // Songs dropped on the queue button go to Up Next.
-    let queue = super::dnd::queue_target(s, queue, |e| e.fill(crate::theme::drop_fill(0.25)));
+    let queue = queue_drop(s, queue);
 
     if compact {
         // Seek on top, then cover and title | transport | queue and a volume button.
@@ -388,12 +403,7 @@ pub fn floating_bar(s: &State, win_w: f32, still: bool) -> El {
     let w = (win_w - 2.0 * FLOAT_MARGIN).min(FLOAT_MAX_W);
     let narrow = w < FLOAT_NARROW_W;
 
-    let transport = row().gap(2.0).center_y()
-        .child(shuffle_button(s, "shuffle"))
-        .child(icon_button("prev", "Previous", &icons::PREV, 20.0, PAL.text2).on_press(|s: &mut State| s.previous()))
-        .child(play_pause(s, "play-pause", 44.0))
-        .child(icon_button("next", "Next", &icons::NEXT, 20.0, PAL.text2).on_press(|s: &mut State| s.next()))
-        .child(repeat_button(s, "repeat"));
+    let transport = transport(s, 44.0, true).gap(2.0);
 
     let menu_song = song.clone();
     let lines = now_lines(s, song, !narrow, still);
@@ -421,7 +431,7 @@ pub fn floating_bar(s: &State, win_w: f32, still: bool) -> El {
     let now = col().grow(1.0).min_w(0.0).gap(2.0).justify_center().child(open).child(seek);
 
     let (queue, lyrics) = panel_buttons(s, still);
-    let queue = super::dnd::queue_target(s, queue, |e| e.fill(crate::theme::drop_fill(0.25)));
+    let queue = queue_drop(s, queue);
     let volume = wheel_volume(
         icon_button("volume-button", "Volume", icons::volume(s.playback.volume), 18.0, if s.ui.volume_open { PAL.accent } else { PAL.text2 })
             .on_press(|s: &mut State| {

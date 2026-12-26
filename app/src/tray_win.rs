@@ -463,7 +463,7 @@ mod tests {
             playing: false,
             song: "Simon & Garfunkel — The Boxer".into(),
             loaded: true,
-            modes: Some(Modes { shuffle: true, repeat: Repeat::One, autoplay: false, autoplay_offered: false }),
+            modes: Some(Modes { shuffle: true, repeat: Repeat::One, autoplay: false, autoplay_offered: false, vinyl: false }),
             output: Some(OutputVolume { output: Output::ThisComputer, label: "This Computer".into(), volume: Some(0.8) }),
         };
         let (items, cmds) = numbered(&entries(&snap));

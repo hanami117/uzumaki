@@ -112,6 +112,11 @@ impl Ctl {
                 return Err(crate::state::local_only_answer(what));
             }
         }
+        if let Some(why) = vinyl_refuses(&req)
+            && self.on_ui(false, |s| s.vinyl_mode())?
+        {
+            return Err(State::vinyl_answer(why));
+        }
         match req {
             R::Status => self.read(|s| Reply::Status(s.ctl_status())),
             R::Play => self.act(|s| s.play()),
@@ -423,6 +428,18 @@ pub fn needs_apple(req: &Request) -> Option<&'static str> {
         R::Tracks { .. } => "uzu tracks",
         R::PlayCollection { .. } => "uzu play of an album or playlist",
         R::Lyrics => "uzu lyrics",
+        _ => return None,
+    })
+}
+
+/// Commands vinyl mode has no use for, and why (`state/vinyl_mode.rs`; an album still plays).
+fn vinyl_refuses(req: &Request) -> Option<&'static str> {
+    use crate::state::vinyl_mode::{NO_SKIPPING, WHOLE_ALBUMS};
+    use Request as R;
+    Some(match req {
+        R::Next | R::Prev | R::Seek { .. } | R::Shuffle { .. } | R::Repeat { .. } | R::Autoplay { .. } => NO_SKIPPING,
+        R::Jump { .. } | R::Move { .. } | R::Remove { .. } => NO_SKIPPING,
+        R::History { .. } | R::Search { .. } | R::Pick { .. } => WHOLE_ALBUMS,
         _ => return None,
     })
 }

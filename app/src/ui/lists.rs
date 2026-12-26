@@ -170,6 +170,7 @@ pub fn songs(s: &State) -> Songs<'_> {
         r if subsonic_artist(r) => s.subsonic.page_songs(r),
         r if local_group(r) => s.local_lib.page_songs(r),
         Route::Artist { id, .. } => super::artist::top_songs(s, id).unwrap_or(&[]),
+        Route::Search if s.vinyl_mode() => &[], // albums only
         Route::Search if s.ui.search_tab == SearchTab::Library => {
             return Songs::Shared(super::lib_search::find(s).map_or_else(Default::default, |f| f.songs.clone()));
         }

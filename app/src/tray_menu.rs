@@ -109,12 +109,12 @@ pub fn entries(s: &Snapshot) -> Vec<Entry> {
         out.push(Entry::Separator);
     }
     out.push(action(if s.playing { "Pause" } else { "Play" }, Cmd::PlayPause));
-    out.push(action("Previous", Cmd::Previous));
-    out.push(action("Next", Cmd::Next));
+    let m = s.modes.unwrap_or(Modes { shuffle: false, repeat: Repeat::Off, autoplay: false, autoplay_offered: false, vinyl: false });
+    out.push(Entry::Action { label: "Previous".into(), cmd: Cmd::Previous, enabled: !m.vinyl });
+    out.push(Entry::Action { label: "Next".into(), cmd: Cmd::Next, enabled: !m.vinyl });
     out.push(Entry::Separator);
-    let m = s.modes.unwrap_or(Modes { shuffle: false, repeat: Repeat::Off, autoplay: false, autoplay_offered: false });
     let synced = s.modes.is_some();
-    let loaded = s.loaded && synced;
+    let loaded = s.loaded && synced && !m.vinyl;
     out.push(Entry::Check { label: "Shuffle".into(), cmd: Cmd::Shuffle, checked: m.shuffle, enabled: loaded });
     out.push(Entry::Submenu {
         label: "Repeat".into(),
@@ -314,7 +314,7 @@ mod tests {
             playing: true,
             song: "Song — Artist".into(),
             loaded: true,
-            modes: Some(Modes { shuffle: true, repeat: Repeat::All, autoplay: false, autoplay_offered: true }),
+            modes: Some(Modes { shuffle: true, repeat: Repeat::All, autoplay: false, autoplay_offered: true, vinyl: false }),
             output: Some(OutputVolume { output: Output::AirPlay, label: "Bedroom".into(), volume: Some(0.4) }),
         }
     }
@@ -385,6 +385,16 @@ mod tests {
         let items = entries(&local);
         assert!(matches!(find(&items, "Shuffle"), Entry::Check { enabled: true, .. }));
         assert!(matches!(find(&items, "AutoPlay"), Entry::Check { enabled: false, .. }), "no ∞ button: greyed");
+        // Vinyl mode: an album goes on to its end, so only Play / Pause is left.
+        let mut vinyl = snap();
+        vinyl.modes = vinyl.modes.map(|m| Modes { autoplay_offered: false, vinyl: true, ..m });
+        let items = entries(&vinyl);
+        for name in ["Previous", "Next"] {
+            assert!(matches!(find(&items, name), Entry::Action { enabled: false, .. }), "{name}");
+        }
+        assert!(matches!(find(&items, "Shuffle"), Entry::Check { enabled: false, .. }));
+        assert!(matches!(find(&items, "Repeat"), Entry::Submenu { enabled: false, .. }));
+        assert!(matches!(find(&items, "Pause"), Entry::Action { enabled: true, .. }));
         let first = entries(&Snapshot { playing: true, ..Snapshot::default() });
         assert_eq!(outline(&first)[0], "Pause");
         for name in ["Shuffle", "Repeat", "AutoPlay", "Volume"] {

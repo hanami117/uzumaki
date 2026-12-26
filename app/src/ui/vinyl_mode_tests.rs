@@ -1,0 +1,126 @@
+//! Vinyl mode's window (`state/vinyl_mode.rs`): nothing on any of its pages skips, seeks or
+//! picks a song.
+
+use rune::{Env, Runtime};
+
+use crate::bridge::PlayState;
+use crate::state::{LibraryTab, Route, State};
+
+fn window(scene: &str, size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::offline();
+    (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap_or_else(|| panic!("{scene}")).1)(&mut s);
+    let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+    frames(&mut rt, 40);
+    rt
+}
+
+fn frames(rt: &mut Runtime<State>, n: usize) {
+    for _ in 0..n {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn see<T>(rt: &mut Runtime<State>, f: impl FnOnce(&State) -> T) -> T {
+    let mut out = None;
+    rt.update(|s, _| out = Some(f(s)));
+    out.unwrap()
+}
+
+fn tap(rt: &mut Runtime<State>, key: &str) {
+    let r = rt.presented(key).unwrap_or_else(|| panic!("{key} isn't shown")).0;
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(rt, 30);
+}
+
+fn playing(rt: &mut Runtime<State>) -> (String, f64) {
+    see(rt, |s| (s.playback.song.as_ref().map(|x| x.title.clone()).unwrap_or_default(), s.playback.position))
+}
+
+#[test]
+fn no_page_has_a_way_to_skip_or_pick_a_song() {
+    let gone = [
+        "prev", "next", "shuffle", "repeat", "artist-play", "artist-shuffle", "artist-top", "artist-featured-playlists", "group-play",
+        "group-shuffle", "nav-home", "nav-new", "nav-radio", "nav-songs", "nav-mfy", "nav-stats", "nav-playlists", "h-Playlists",
+        "new-playlist-btn", "sr-0", "subsonic/tab/songs", "subsonic/tab/playlists",
+    ];
+    for scene in ["albums", "album", "floating", "search", "search-library", "artist", "local-artist", "subsonic", "recently-added", "tracks"] {
+        for size in [(1360.0, 860.0), (700.0, 700.0)] {
+            let rt = window(&format!("vinyl-mode-{scene}"), size);
+            for key in gone {
+                assert!(rt.presented(key).is_none(), "{key} shows in {scene} at {size:?}");
+            }
+            assert!(rt.presented("nav-search").is_some());
+        }
+    }
+}
+
+#[test]
+fn the_seek_bar_only_shows_where_the_song_is() {
+    for scene in ["vinyl-mode-album", "vinyl-mode-floating"] {
+        let mut rt = window(scene, (1360.0, 860.0));
+        let was = playing(&mut rt);
+        tap(&mut rt, "seek");
+        assert_eq!(playing(&mut rt), was, "{scene}");
+        assert!(see(&mut rt, |s| s.playback.seek_preview.is_none() && s.toast.is_none()));
+    }
+}
+
+#[test]
+fn the_album_that_plays_starts_over_but_its_songs_are_only_to_read() {
+    let mut rt = window("vinyl-mode-album", (1360.0, 860.0));
+    let was = playing(&mut rt);
+    let row = see(&mut rt, |s| {
+        let Route::Collection { id, .. } = &s.route else { panic!() };
+        format!("t4-{}", s.collections[id].ready().unwrap().tracks[4].id)
+    });
+    // Its number, where a play button is otherwise; then again, as a double-click.
+    let number = format!("{row}-play");
+    tap(&mut rt, &number);
+    assert_eq!(playing(&mut rt), was);
+    assert!(see(&mut rt, |s| s.toast.is_none()), "one press only selects it");
+    tap(&mut rt, &number);
+    assert_eq!(playing(&mut rt), was);
+    tap(&mut rt, "start-over");
+    let first = see(&mut rt, |s| s.queue.original[0].title.clone());
+    assert_eq!(playing(&mut rt), (first, 0.0));
+}
+
+#[test]
+fn another_albums_page_puts_it_on() {
+    let mut rt = window("vinyl-mode-album-other", (1360.0, 860.0));
+    assert!(rt.presented("start-over").is_none(), "it isn't on");
+    rt.update(|s, _| {
+        s.queue = Default::default();
+        s.playback.song = None;
+        s.playback.set_state(PlayState::None);
+    });
+    frames(&mut rt, 30);
+    tap(&mut rt, "play");
+    assert!(see(&mut rt, |s| s.queue.pos == 0 && s.playback.song.is_some()));
+    assert!(rt.presented("start-over").is_some());
+}
+
+#[test]
+fn switching_it_on_and_off_in_settings_changes_the_window() {
+    let mut rt = window("settings-playback", (1360.0, 860.0));
+    assert!(rt.presented("settings/row/vinyl-flip").is_none(), "only with vinyl mode");
+    assert!(rt.presented("settings/row/autoplay").is_some());
+    tap(&mut rt, "settings/vinyl-mode");
+    assert!(see(&mut rt, |s| s.settings.vinyl_mode));
+    assert!(rt.presented("settings/row/vinyl-flip").is_some() && rt.presented("settings/row/autoplay").is_none());
+    assert_eq!(see(&mut rt, |s| s.route.clone()), Route::Library(LibraryTab::Albums));
+    assert!(rt.presented("nav-home").is_none() && rt.presented("next").is_none());
+    tap(&mut rt, "settings/vinyl-mode");
+    assert!(rt.presented("nav-home").is_some() && rt.presented("next").is_some());
+}
+
+#[test]
+fn the_number_keys_open_its_pages() {
+    let mut s = State::offline();
+    s.set_vinyl_mode(true);
+    let pages: Vec<String> = (1..=9).filter_map(|n| super::slot_target(&s, n)).collect();
+    assert_eq!(pages, ["Albums", "Recently Added", "Artists"]);
+}

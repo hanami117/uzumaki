@@ -46,7 +46,7 @@ impl State {
         if self.playback.repeat == Repeat::One {
             return Some(cur.clone());
         }
-        if self.last_station_one_off() {
+        if self.last_station_one_off() || self.at_side_end() {
             return None;
         }
         self.queue.peek_next(self.playback.repeat).filter(|s| s.is_local() && s.playable).cloned()

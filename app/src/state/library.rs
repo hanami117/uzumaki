@@ -86,7 +86,7 @@ impl State {
         self.history.tracks.retain(|(_, s)| s.is_local());
         self.back_stack.retain(|r| !r.personal());
         if self.route.personal() {
-            self.route = Route::Home;
+            self.route = self.home_route();
             self.ui.route_changed();
             self.remember_route();
         }
@@ -571,6 +571,9 @@ impl State {
             return;
         }
         self.lookup_collection_cache();
+        if self.show_whole() {
+            return self.load_route_data(); // vinyl mode: another page now, the whole album's
+        }
         self.favourite_lookups();
         // Headless runs have no bridge; tests have none either but still record requests.
         if (self.bridge.is_none() && !cfg!(test)) || !self.session.bridge_up {
