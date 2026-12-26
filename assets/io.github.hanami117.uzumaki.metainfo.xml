@@ -3,8 +3,8 @@
      Goes into the AppImage as usr/share/metainfo/ (packaging/appimage/build.sh).
      Each version needs its <release> line below; packaging/release.sh checks it.
      The screenshots are site/assets/metainfo/: keep those addresses, released files point at them.
-     Check: appstreamcli validate --no-net assets/io.github.hanami117.uzumaki.metainfo.xml
-     (with the network it warns about Ko-fi, which refuses scripts). -->
+     Check: appstreamcli validate assets/io.github.hanami117.uzumaki.metainfo.xml
+     (a warning about Ko-fi is fine: it refuses scripts). -->
 <component type="desktop-application">
   <id>io.github.hanami117.uzumaki</id>
   <name>Uzumaki</name>
