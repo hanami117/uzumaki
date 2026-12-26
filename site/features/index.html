@@ -73,7 +73,7 @@
     <p>Uzumaki runs Apple&rsquo;s own web player hidden in the background and draws everything you see itself, in Rust, on the GPU. You sign in on Apple&rsquo;s own page, so Uzumaki never sees your password.</p>
     <ul>
       <li><strong>Your library.</strong> Albums, Artists, Songs, Playlists, Favourite Songs and Recently Added, plus Home, New, Radio and Made for You. Playlists you keep in folders show too, and big libraries load whole, up to Apple&rsquo;s own limit of 100,000 songs. The library is kept on disk, so it opens at once and you can browse it offline.</li>
-      <li><strong>Sync Library.</strong> Fetches your whole library again when you want: songs, albums, artists, playlists, the pages you have open and your stars, and your Subsonic server&rsquo;s library too. What shows stays on screen until the new copy has arrived, and a page Apple fails to send is asked for again before Uzumaki gives up. <code><kbd>&#8679;&#8984;R</kbd> on a Mac, <kbd>Ctrl+Shift+R</kbd> on Linux and Windows#8679;<kbd>&#8679;&#8984;R</kbd> on a Mac, <kbd>Ctrl+Shift+R</kbd> on Linux and Windows#8984;R</code> on a Mac, <code>Ctrl+Shift+R</code> on Linux and Windows, the tray menu, the Sync button on the Library pages, or <code>uzu sync</code>. Uzumaki also checks for changes by itself every 15 minutes.</li>
+      <li><strong>Sync Library.</strong> Fetches your whole library again when you want: songs, albums, artists, playlists, the pages you have open and your stars, and your Subsonic server&rsquo;s library too. What shows stays on screen until the new copy has arrived, and a page Apple fails to send is asked for again before Uzumaki gives up. <code>&#8679;&#8984;R</code> on a Mac, <code>Ctrl+Shift+R</code> on Linux and Windows, the tray menu, the Sync button on the Library pages, or <code>uzu sync</code>. Uzumaki also checks for changes by itself every 15 minutes.</li>
       <li><strong>Playlists.</strong> Create them, rename them, give them a picture, reorder songs, add and remove songs. Changes you make on your iPhone or Mac show up here.</li>
       <li><strong>AutoPlay and stations.</strong> When the queue, album or playlist ends, similar songs keep playing. Create a station from any song or artist.</li>
       <li><strong>Animated artwork.</strong> Albums with a motion cover play it on the album page and in Now Playing. Always, Now Playing only, or off. On Linux this needs ffmpeg.</li>
@@ -96,6 +96,23 @@
       <img src="/assets/shots/lyrics-romaji.webp" width="1360" height="860" loading="lazy" decoding="async"
            alt="An album page with the lyrics panel open on the right: buttons for Original, Romaji, Both and Translation, and each Japanese line with its romaji and its English translation underneath.">
       <figcaption>Romaji under each line, and the translation under that.</figcaption>
+    </figure>
+
+    <h2 id="vinyl">Vinyl mode</h2>
+    <p>Whole albums only, as on a record player. An album starts at its first song and plays to its last, with no skipping, seeking, shuffle or queue. It is off until you switch it on, in Settings &rsaquo; Playback or at the bottom of the sidebar, and your shuffle and repeat come back when you switch it off.</p>
+    <ul>
+      <li><strong>The arm changes the song.</strong> Drag it on the turntable in Now Playing: lifted, the music stops while the record keeps turning; put down, it goes on from there. In the gap before a song, that song starts. Each song is a band on the record, as wide as the song is long.</li>
+      <li><strong>Albums have sides.</strong> Longer albums are split into sides of up to 25 minutes, and the track list shows them as on the back of a sleeve. The record turns over by itself at the end of a side, or waits for you to do it.</li>
+      <li><strong>It sounds like a record player.</strong> A soft thump when the needle lands, the faint noise of the groove, and the tick at the end of a side. The music itself isn&rsquo;t changed. You can switch the sounds off, or add some crackle.</li>
+      <li><strong>Search finds albums,</strong> and an album you have only some songs of opens as the whole one. Nothing is added to your library.</li>
+      <li><strong>Only want the look?</strong> Settings &rsaquo; Now Playing &rsaquo; Style &rsaquo; Vinyl puts the turntable in full-screen Now Playing, with the seek bar and every control. The record is black, or pressed in the cover&rsquo;s colour.</li>
+      <li><strong>In the terminal</strong> too: <code>uzu vinyl</code> switches it, and <code>uzu flip</code> turns the record over.</li>
+    </ul>
+
+    <figure class="shot">
+      <img src="/assets/shots/vinyl-mode.webp" width="1600" height="900" loading="lazy" decoding="async"
+           alt="Now Playing in vinyl mode: a record half out of its sleeve on a turntable, the needle on the third song of side A, and synced lyrics on the right.">
+      <figcaption>Vinyl mode, with synced lyrics beside the record.</figcaption>
     </figure>
 
     <h2 id="local-files">Your own music files</h2>
@@ -221,9 +238,11 @@
 
     <h2 id="uzu">uzu, the terminal player</h2>
     <p><code>uzu</code> controls the running app the way <code>mpc</code> controls <code>mpd</code>. Use it in scripts and key bindings, or type <code>uzu</code> on its own for a full-screen terminal player with your queue, playlists, search, albums and lyrics. It works over SSH, and <code>uzu start</code> runs the app in the background with no window.</p>
+    <p>In vinyl mode the terminal player shows the record by side and searches for albums: <code>V</code> switches the mode, <code>T</code> turns the record over, and <code>{side}</code> puts the side in your status bar.</p>
     <span class="cmd">$ uzu play "late night"
 $ uzu next
 $ uzu eq rock
+$ uzu vinyl on
 $ uzu stats year</span>
     <p>More, with a picture of it running, on the <a href="/#uzu">home page</a>.</p>
 

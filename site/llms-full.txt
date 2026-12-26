@@ -3,7 +3,7 @@
 Source: https://getuzumaki.app/
 Licence: GPL-3.0-or-later
 Repository: https://github.com/hanami117/uzumaki
-Last updated: 2026-12-09
+Last updated: 2026-12-26
 
 Uzumaki is a free, open source desktop app for Apple Music, for the music files on your
 computer and for your own Subsonic server (Navidrome and others; in Beta). It runs on
@@ -101,6 +101,25 @@ Differences between systems:
   when LRCLIB has them. On by default, switchable in Settings, Local Files, Lyrics. The
   song's title, artist, album and length are sent. Uzumaki can save what it finds as
   .lrc files next to your songs, and can fetch lyrics for a whole collection at once.
+
+### Vinyl mode
+
+- Whole albums only, as on a record player: an album starts at its first song and plays to
+  its last, with no skipping, seeking, shuffle, repeat, queue or AutoPlay. Off by default;
+  switched on in Settings, Playback, or at the bottom of the sidebar.
+- The arm changes the song: drag it on the turntable in full-screen Now Playing. Lifted,
+  the music stops while the record keeps turning; put down, it goes on from there. In the
+  gap before a song, that song starts.
+- Albums longer than 25 minutes have sides. The record turns over by itself at the end of
+  a side, or waits for you to turn it over (a setting).
+- The sounds of a record player: a soft thump when the needle lands, faint groove noise,
+  and the tick at the end of a side, with optional crackle. The music itself is not
+  changed. They can be switched off, and play on this computer only.
+- Search finds albums. An album you have only some songs of opens as Apple Music's whole
+  album; nothing is added to the library.
+- The turntable is also a style for Now Playing without vinyl mode, with the seek bar and
+  every control: Settings, Now Playing, Style, Vinyl. The record is black or in the
+  cover's colour.
 
 ### Your own music files
 
@@ -283,6 +302,9 @@ from source puts it in ~/.local/bin. On Windows it talks to the app over a named
   `uzu playlists`, `uzu search copper sky`, `uzu insert 1`, `uzu shuffle`, `uzu repeat`,
   `uzu autoplay`, `uzu airplay <name>`, `uzu cast`, `uzu eq rock`, `uzu stats year`, `uzu sync`,
   `uzu start` (runs the app in the background, no window).
+- Vinyl mode: `uzu vinyl [on|off]` switches it, `uzu flip` turns the record over at the end
+  of its side, and `uzu search` finds albums then. In the terminal player V switches the
+  mode and T turns the record over. Status bars can show the side with `{side}`.
 - Typing `uzu` on its own opens a full-screen terminal player with five screens: Queue,
   Playlists, Search, Albums and Lyrics, with filtering and sorting.
 - Covers show as real images in kitty, Ghostty, WezTerm, iTerm2 and sixel terminals, and
