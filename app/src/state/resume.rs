@@ -80,7 +80,7 @@ impl State {
         self.history = History::restore(snap.history);
         // Closed at the end of a side: Play turns the record over.
         self.vinyl_state.side_over = snap.side_over && self.by_hand() && self.queue.more_to_play();
-        let at = if snap.side_over && !self.side_over() { 0.0 } else { snap.position };
+        let at = if snap.side_over && !self.vinyl_state.side_over { 0.0 } else { snap.position };
         self.cue(song, at);
         true
     }

@@ -334,6 +334,8 @@ fn a_side_that_was_over_when_the_app_closed_is_turned_over_by_play() {
     s.settings.vinyl_flip = true;
     assert!(s.restore_playback(load()));
     assert!(s.side_over());
+    assert_eq!((title(&s), s.playback.position), ("A-4", s.playback.duration), "shown at its end");
+    assert!(s.playback.duration > 0.0);
     s.play();
     assert_eq!(title(&s), "A-5");
     // Turned over by itself meanwhile: the song is simply the one to play.
@@ -432,6 +434,9 @@ fn a_song_that_breaks_off_isnt_the_end_of_its_side() {
     (s.playback.duration, s.playback.position, s.playback.position_at) = (240.0, 100.0, None);
     bridge(&mut s, Event::PlayState(PlayState::Stopped));
     assert!(!s.side_over());
+    // MusicKit has no song any more: it ended before its listed length, and the side with it.
+    bridge(&mut s, Event::NowPlaying(None));
+    assert!(s.side_over());
 }
 
 #[test]

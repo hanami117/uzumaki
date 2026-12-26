@@ -302,6 +302,7 @@ impl State {
             self.resume_station();
             return true;
         }
+        // (Also well before the listed end, see `OWN_END_AFTER`: there is nothing left to play.)
         if self.at_side_end() && self.one_off_over() {
             self.hold_side();
             return true;
