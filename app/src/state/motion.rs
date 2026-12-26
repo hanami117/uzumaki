@@ -124,12 +124,6 @@ impl MotionState {
         (Some(p.album.as_str()) == album && p.shown()).then(|| p.layer())
     }
 
-    /// The same clip again for the label of the record (`Playback::copy`), once it shows.
-    pub fn copy_for(&self, album: Option<&str>) -> Option<rune::El> {
-        let p = self.playback.as_ref()?;
-        if Some(p.album.as_str()) == album && p.shown() { p.copy() } else { None }
-    }
-
     /// The album page's clip before its first frame is drawn (`Playback::warm_layer`).
     pub fn page_warm_layer_for(&self, album: Option<&str>) -> Option<rune::El> {
         let p = self.page.as_ref()?;

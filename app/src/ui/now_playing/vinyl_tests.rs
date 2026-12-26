@@ -334,7 +334,6 @@ fn animated_artwork_plays_on_the_sleeve() {
     d.turns(40);
     let (clip, sleeve) = (d.rt.presented("np-motion").expect("shown").0, d.rt.presented("np-sleeve").unwrap().0);
     assert_eq!(clip, sleeve, "it fills the sleeve");
-    #[cfg(not(target_os = "macos"))]
     assert!(d.rt.presented("np-label-motion").is_some(), "and the label");
     assert!(steady(&d.turns(60)), "the record turns as before");
     d.set(|s| s.set_animated_artwork(crate::settings::AnimatedArtwork::Off));

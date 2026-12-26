@@ -366,7 +366,7 @@ fn ring(key: &'static str, d: f32, outer: f32, inner: f32, color: rune::Color) -
 /// in the drawn record (`crate::vinyl`).
 fn label_motion(s: &State, song: &Song, d: f32) -> Option<El> {
     song.artwork.as_ref()?;
-    let clip = s.motion.copy_for(s.motion_album(song))?;
+    let clip = s.motion.layer_for(s.motion_album(song))?;
     let middle = |size: f32| at((d - size) / 2.0, (d - size) / 2.0, size, size).radius(size / 2.0);
     let (label, hole) = (d * vinyl::LABEL, (d * vinyl::HOLE).max(4.0));
     Some(el().key("np-label-motion").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(motion_transition())

@@ -268,23 +268,14 @@ impl Playback {
         }
     }
 
-    /// The element that draws the clip, filling its parent.
+    /// The element that draws the clip, filling its parent. It may be on the page more than once
+    /// (the vinyl page has it on the sleeve and the label): all show the same frame.
     pub fn layer(&self) -> rune::El {
         let e = rune::el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         match &self.backend {
             #[cfg(target_os = "macos")]
             Backend::Native(n) => e.video(n.player(), rune::SurfaceFit::Fill),
             Backend::Frames(f) => e.pixels_fit(f.pixels(), rune::SurfaceFit::Fill),
-        }
-    }
-
-    /// The clip in a second place at the same time. Only for the ffmpeg path, whose frames are
-    /// a picture like any other: None for the Mac's player, which feeds one element.
-    pub fn copy(&self) -> Option<rune::El> {
-        match &self.backend {
-            #[cfg(target_os = "macos")]
-            Backend::Native(_) => None,
-            Backend::Frames(_) => Some(self.layer()),
         }
     }
 }
