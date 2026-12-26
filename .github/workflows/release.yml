@@ -263,7 +263,7 @@ jobs:
           if [ "$build" = 1 ]; then r=$version; else r=$version-$build; fi
           [ "v$r" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME != v$r"; exit 1; }
           echo "R=$r" >> "$GITHUB_ENV"
-      - run: brew install librsvg
+      # No librsvg here: Homebrew has none ready-made for Intel, so build.sh uses the committed icons.
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
       - name: castLabs Electron (x64)
         run: |
