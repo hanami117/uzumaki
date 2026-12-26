@@ -29,7 +29,7 @@ pub const NO_SKIPPING: &str = "Vinyl mode plays an album from its first song to 
 /// Why a song, a playlist, a station or a queue is refused.
 pub const WHOLE_ALBUMS: &str = "Vinyl mode plays whole albums only.";
 /// Where it is switched off, after either in `uzu`'s answers.
-const SWITCH: &str = "Switch it off in Settings \u{2192} Playback.";
+const SWITCH: &str = "Switch it off with: uzu vinyl off";
 
 /// An album of files or of a Subsonic server with this many songs or fewer, and shorter than
 /// `SINGLE_SECS`, counts as a single (Apple's are named so).
@@ -509,6 +509,11 @@ impl State {
         }
         self.seek_anyway(at);
         self.play();
+    }
+
+    /// The record `rec` that is on can be turned over: its side is over, or the arm is on its rest.
+    pub fn can_turn(&self, rec: &crate::vinyl::Record) -> bool {
+        self.side_over() || self.needle_off() && rec.sides.len() > 1
     }
 
     /// The record is turned over: at the end of its side, or with the arm on its rest at any time.

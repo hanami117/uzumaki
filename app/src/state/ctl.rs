@@ -192,7 +192,58 @@ impl State {
             // The whole answer to `Queue`, so every change of it shows (a client's polls cost a
             // fingerprint, not the list).
             queue_rev: Some(self.ctl_queue().rev()),
+            vinyl: self.vinyl_mode().then(|| ctl::Vinyl {
+                record: self.on_turntable().filter(|r| r.is_album()).map(|r| ctl::RecordAt {
+                    side: r.side,
+                    sides: r.sides.len(),
+                    song: r.cut,
+                    songs: r.sides[r.side].len(),
+                    over: self.side_over(),
+                }),
+            }),
         }
+    }
+
+    /// What is on, as a record.
+    fn on_turntable(&self) -> Option<crate::vinyl::Record> {
+        self.playback.song.as_ref().map(|song| crate::vinyl::Record::of(&self.queue, song, 0.0, 0.0))
+    }
+
+    /// In vinyl mode, its songs by side.
+    fn ctl_record(&self) -> Option<ctl::Record> {
+        let (rec, song) = (self.on_turntable().filter(|_| self.vinyl_mode())?, self.playback.song.as_ref()?);
+        let info = |side: usize, cut: usize| {
+            // A song that is no part of an album is a record of its own.
+            let on = self.queue.context.get(rec.index(side, cut)).filter(|_| rec.is_album());
+            song_info(on.unwrap_or(song))
+        };
+        let sides = rec.sides.iter().enumerate().map(|(i, cuts)| (0..cuts.len()).map(|j| info(i, j)).collect()).collect();
+        Some(ctl::Record { sides, side: rec.side, song: rec.cut })
+    }
+
+    /// `uzu flip`: turns the record over where Now Playing would, or says why not.
+    pub fn ctl_flip(&mut self) -> Result<(), String> {
+        let Some(rec) = self.on_turntable() else {
+            return Err("There is no record on. Put one on with: uzu play album <name>".into());
+        };
+        if self.can_turn(&rec) {
+            self.turn_record();
+            return Ok(());
+        }
+        let side = crate::vinyl::side_name(rec.side);
+        Err(if !self.vinyl_mode() {
+            "Records are turned over in vinyl mode. Switch it on with: uzu vinyl on".into()
+        } else if rec.sides.len() == 1 {
+            "This record has only one side.".into()
+        } else if self.record_over() {
+            "The record is over. Start it again with: uzu play".into()
+        } else if rec.side + 1 == rec.sides.len() {
+            format!("Side {side} isn't over yet, and it is the last one.")
+        } else if self.by_hand() {
+            format!("Side {side} isn't over yet.")
+        } else {
+            format!("Side {side} isn't over yet. Uzumaki turns the record over by itself then (Settings \u{2192} Playback).")
+        })
     }
 
     fn ctl_airplay_now(&self) -> Option<ctl::AirPlayNow> {
@@ -230,6 +281,7 @@ impl State {
             autoplay: self.queue.autoplay.iter().map(song_info).collect(),
             autoplay_on: self.autoplay_offered().then_some(self.settings.autoplay),
             run: Some(self.queue.run),
+            record: self.ctl_record(),
         }
     }
 

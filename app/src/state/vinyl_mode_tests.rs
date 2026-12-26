@@ -549,6 +549,58 @@ fn uzu_is_told_what_vinyl_mode_refuses() {
 }
 
 #[test]
+fn uzu_sees_the_record_and_turns_it_over() {
+    let mut s = by_hand(|_| {});
+    hear(&mut s, 1..3);
+    let at = |s: &State| s.ctl_status().vinyl.expect("on").record;
+    let place = |side, song, over| Some(uzumaki_ctl::RecordAt { side, sides: 2, song, songs: 5, over });
+    assert_eq!(at(&s), place(0, 2, false));
+    let rec = s.ctl_queue().record.expect("the record");
+    assert_eq!(rec.sides.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
+    assert_eq!((rec.at(), rec.sides[0][2].title.as_str(), rec.sides[1][0].title.as_str()), (2, "A-2", "A-5"));
+    assert_eq!(s.ctl_flip(), Err("Side A isn't over yet.".into()));
+
+    hear(&mut s, 3..5);
+    let rev = s.ctl_status().queue_rev;
+    play_out(&mut s);
+    assert_eq!(at(&s), place(0, 4, true));
+    assert_eq!(s.ctl_flip(), Ok(()));
+    assert_eq!((title(&s), at(&s)), ("A-5", place(1, 0, false)));
+    assert_ne!(s.ctl_status().queue_rev, rev);
+    assert_eq!(s.ctl_flip(), Err("Side B isn't over yet, and it is the last one.".into()));
+    // With the arm on its rest it is turned at any time, back to side A too.
+    s.rest_needle();
+    bridge(&mut s, Event::PlayState(PlayState::Paused));
+    assert_eq!(s.ctl_flip(), Ok(()));
+    assert_eq!(title(&s), "A-0");
+
+    // Turned over by itself: nothing to do but wait.
+    s.set_vinyl_flip(false);
+    assert!(s.ctl_flip().unwrap_err().contains("by itself"));
+    let mut s = vinyl();
+    assert!(at(&s).is_none() && s.ctl_queue().record.is_none());
+    assert!(s.ctl_flip().unwrap_err().starts_with("There is no record on."));
+    s.play_collection(&album("2", "B", 4), 0);
+    assert_eq!(s.ctl_flip(), Err("This record has only one side.".into()));
+    s.set_vinyl_mode(false);
+    let q = s.ctl_queue();
+    assert!(s.ctl_status().vinyl.is_none() && q.record.is_none());
+    assert!(s.ctl_flip().unwrap_err().ends_with("uzu vinyl on"));
+}
+
+/// Vinyl mode switched on during a playlist: that song is a record of its own.
+#[test]
+fn a_lone_song_is_no_album_to_uzu() {
+    let mut s = vinyl();
+    s.set_vinyl_mode(false);
+    s.play_collection(&coll(CollectionKind::Playlist, "p.1", "Mix", songs("p", "P", 3).into_iter().rev().collect()), 0);
+    s.set_vinyl_mode(true);
+    assert_eq!(s.ctl_status().vinyl, Some(uzumaki_ctl::Vinyl { record: None }));
+    let rec = s.ctl_queue().record.unwrap();
+    assert_eq!((rec.songs().count(), rec.sides[0][0].title.as_str()), (1, "p2"));
+}
+
+#[test]
 fn search_asks_apple_for_albums_only() {
     let mut s = vinyl();
     s.search("blue");

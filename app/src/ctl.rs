@@ -135,6 +135,8 @@ impl Ctl {
                 s.set_autoplay(on.unwrap_or(!s.settings.autoplay));
                 Ok(Reply::Queue(s.ctl_queue()))
             })?,
+            R::Vinyl { on } => self.act(move |s| s.set_vinyl_mode(on.unwrap_or(!s.vinyl_mode()))),
+            R::Flip => self.try_act(|s| s.ctl_flip()),
             R::Playlists => {
                 let entries = self.on_ui(false, |s| s.ctl_playlist_entries())?;
                 let mut memo = self.disk_counts.lock().unwrap_or_else(|e| e.into_inner());

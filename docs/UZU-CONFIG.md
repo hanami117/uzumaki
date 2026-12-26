@@ -118,6 +118,8 @@ The actions and their default keys:
 | `shuffle`        | `s`                | shuffle on or off                                |
 | `repeat`         | `r`                | repeat: off, all, one                            |
 | `autoplay`       | `A`                | AutoPlay (∞) on or off                           |
+| `vinyl`          | `V`                | vinyl mode on or off                             |
+| `flip`           | `T`                | vinyl mode: turn the record over                 |
 | `goto_queue`     | `1`                | the Queue screen                                 |
 | `goto_playlists` | `2`                | the Playlists screen                             |
 | `goto_search`    | `3`                | the Search screen                                |
@@ -157,6 +159,10 @@ also switches panes, so if you change `history`, the old `h` stops switching pan
 
 The `lyrics` key is `l`. On the Playlists and Albums screens, `l` also switches panes. If you
 change `lyrics`, the old `l` stops switching panes there too. The arrow keys still work.
+
+In vinyl mode the Queue screen lists the record's songs by side, and the Playlists and Search screens are gone
+(their numbers stay the same: `4` is still Albums). The keys that skip, seek, shuffle or edit the queue do
+nothing there.
 
 ## [theme]: change the colours
 
@@ -315,6 +321,7 @@ The names you can use:
 | `{count}`     | the number of songs in that list           |
 | `{queued}`    | songs added with Play Next or Add to Queue |
 | `{autoplay}`  | `on` or `off` (AutoPlay, ∞); empty where it is not offered (local files, a station, an old app) |
+| `{side}`      | in vinyl mode, `Side A`, or `Side A is over` while the record waits to be turned over; empty otherwise |
 
 - `{title:20}` cuts the title to 20 columns and adds `…`.
 - `{{` and `}}` print a brace.

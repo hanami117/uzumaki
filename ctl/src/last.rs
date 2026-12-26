@@ -26,7 +26,7 @@ pub enum Last {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ids: Vec<String>,
     },
-    /// `queue`: the up-next song ids as printed.
+    /// `queue`: the up-next song ids as printed (in vinyl mode, all of the record's).
     Queue { ids: Vec<String> },
 }
 

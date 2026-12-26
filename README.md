@@ -268,8 +268,8 @@ To forget everything, quit Uzumaki and delete those folders.
 ## uzu: the command line
 
 `uzu` controls the running Uzumaki, the way `mpc` controls mpd. If Uzumaki isn't running, `uzu` starts it in
-the background, with no window (except for `uzu pause` and `uzu vol` with no value: with nothing playing, they only
-say so). Plain `uzu` in a terminal opens a terminal player with the queue,
+the background, with no window (except for `uzu pause`, `uzu flip` and `uzu vol` with no value: with nothing playing,
+they only say so). Plain `uzu` in a terminal opens a terminal player with the queue,
 playlists, search, albums, lyrics and the cover.
 
 ```sh
@@ -279,6 +279,8 @@ uzu toggle | next | prev # play/pause, next, previous
 uzu seek +10 | vol 60    # seek, volume
 uzu shuffle | repeat     # shuffle on/off, cycle repeat
 uzu autoplay [on|off]    # AutoPlay (∞): similar songs after the queue; prints the new state
+uzu vinyl [on|off]       # vinyl mode: whole albums only, as on a record player
+uzu flip                 # turn the record over, at the end of its side
 uzu playlists            # a numbered list; `uzu play <n|name>` plays one
 uzu playlist add-local <n|name> <file>   # a local file into a playlist (on this computer only)
 uzu albums [filter]      # `uzu play -a <n|name>` plays an album

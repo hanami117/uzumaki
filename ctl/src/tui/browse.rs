@@ -101,6 +101,13 @@ impl Browse {
         self.shown = None;
     }
 
+    /// Forgets the list too: the app has another one now (vinyl mode went on or off).
+    pub fn forget(&mut self) {
+        self.forget_songs();
+        self.items = None;
+        self.failed = false;
+    }
+
     pub fn got(&mut self, id: String, result: Result<(CollectionInfo, Vec<SongInfo>), String>) {
         self.inflight.remove(&id);
         match result {

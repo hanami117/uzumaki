@@ -36,6 +36,10 @@ takes each release's notes from its section here.
   turns before the arm lifts. The music itself isn't changed, from Apple Music or from files. Settings → Playback →
   Record player sounds turns them off or sets their volume, and adds crackle under the music if you want it (off by
   default). They come from this computer only, not from AirPlay speakers or a Chromecast.
+- **`uzu` knows vinyl mode.** `uzu vinyl [on|off]` switches it, `uzu flip` turns the record over at the end of its side,
+  and `uzu status` and `uzu queue` say which side is on and list the album by side. The terminal player does too: in vinyl
+  mode it has the record, your albums and the lyrics, `V` switches the mode and `T` turns the record over. Status bars
+  can show the side with `{side}`.
 - **Vinyl mode in the welcome tour.** A first start now offers it, with a switch that is off until you turn it on, and
   a turntable that plays when you do.
 - **What is new, after an update.** The first start of a version with something big to show opens two short cards about

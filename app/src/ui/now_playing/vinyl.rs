@@ -798,12 +798,7 @@ fn demo_drag(s: &mut State, d: &Drag, tx: &mut Tx, k: f32, turn: f32, of: fn(&mu
 
 /// `e` turns the record over when pressed, while that can be done.
 fn turned(s: &State, rec: &Record, e: El) -> El {
-    if can_turn(s, rec) { e.cursor(Cursor::Pointer).on_press(|s: &mut State| s.turn_record()) } else { e }
-}
-
-/// The record can be turned over: its side is over, or the arm is on its rest.
-fn can_turn(s: &State, rec: &Record) -> bool {
-    s.side_over() || s.needle_off() && rec.sides.len() > 1
+    if s.can_turn(rec) { e.cursor(Cursor::Pointer).on_press(|s: &mut State| s.turn_record()) } else { e }
 }
 
 /// "Turn over to side B".
@@ -949,7 +944,7 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
         true if in_panel => row().key("np-side").w_full().gap(5.0).center_y()
             .child(text(format!("Side {}", side_name(rec.side))).font(TextStyle::new(14.0, 600.0)).color(PAL.text2))
             .child(text("\u{b7} finished").font(TextStyle::new(14.0, 400.0)).color(PAL.muted)),
-        _ if can_turn(s, &rec) => row().w_full().center_y().child(turn_over(&rec)),
+        _ if s.can_turn(&rec) => row().w_full().center_y().child(turn_over(&rec)),
         // (The seek bar says how long a single still is.)
         _ => place(&rec, known && (rec.is_album() || !controls), !narrow && w < 500.0),
     });

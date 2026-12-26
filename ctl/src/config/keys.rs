@@ -44,6 +44,8 @@ pub const ACTIONS: &[Action] = &[
     a("shuffle", &["s"], "shuffle on or off"),
     a("repeat", &["r"], "repeat: off, all, one"),
     a("autoplay", &["A"], "AutoPlay (∞) on or off"),
+    a("vinyl", &["V"], "vinyl mode on or off"),
+    a("flip", &["T"], "vinyl mode: turn the record over"),
     a("goto_queue", &["1"], "the Queue screen"),
     a("goto_playlists", &["2"], "the Playlists screen"),
     a("goto_search", &["3"], "the Search screen"),

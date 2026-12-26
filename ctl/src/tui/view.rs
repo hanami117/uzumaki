@@ -59,6 +59,20 @@ pub(super) fn state_word(state: PlayState) -> (&'static str, &'static str, Style
     }
 }
 
+/// The player's glyph, words and style now: "Side A is over" while the record waits to be
+/// turned over, "Connecting" before the first answer.
+pub(super) fn state_text(app: &App) -> (&'static str, String, Style) {
+    match app.status.as_ref().map(|st| state_word(st.state)) {
+        Some((glyph, word, style)) => (glyph, app.side_over().unwrap_or_else(|| word.to_string()), style),
+        None => ("…", "Connecting".to_string(), dim()),
+    }
+}
+
+/// What the record's own place in the status says: "Side A, song 3 of 5", or "on".
+pub(super) fn vinyl_text(app: &App) -> String {
+    app.record_at().map_or("on".to_string(), |r| r.text())
+}
+
 // ------------------------------------------------------------------------------ frame pieces
 
 /// Writes `text` at (`x`, `y`), clipped to `max` columns and to the buffer (never panics).
@@ -114,6 +128,11 @@ fn fold_text(app: &App, now: Instant, level: usize) -> String {
         }
         if app.autoplay() == Some(true) {
             flags.push("[\u{221e}]");
+        }
+        let side = app.record_at().map(|r| r.side_text()).filter(|s| !s.is_empty()).unwrap_or_else(|| "vinyl".into());
+        let side = format!("[{side}]");
+        if app.vinyl() {
+            flags = vec![&side];
         }
         if !flags.is_empty() {
             out.push_str(&format!("  {}", flags.join(" ")));
@@ -189,13 +208,8 @@ fn status_lines(app: &App, width: usize, now: Instant) -> Vec<Line<'static>> {
     let label = |l: &str| Span::raw(pad_right(l, 9));
     let (shuffle, repeat) = app.flags();
     let volume = app.status.as_ref().map_or("--".to_string(), |st| format!("{}%", (st.volume * 100.0).round() as i64));
-    let status = match app.status.as_ref() {
-        Some(st) => {
-            let (glyph, word, style) = state_word(st.state);
-            Span::styled(format!("{glyph} {word}"), style)
-        }
-        None => Span::styled("… Connecting", dim()),
-    };
+    let (glyph, word, style) = state_text(app);
+    let status = Span::styled(format!("{glyph} {word}"), style);
     let rows = app.rows();
     let queue = if rows.is_empty() {
         "empty".to_string()
@@ -213,10 +227,14 @@ fn status_lines(app: &App, width: usize, now: Instant) -> Vec<Line<'static>> {
             None => Line::from(vec![label("Volume:"), Span::raw(volume)]),
         },
         Line::from(vec![label("Status:"), status]),
-        Line::from(vec![label("Repeat:"), Span::raw(pad_right(repeat_name(repeat), 8)), Span::raw(format!("Shuffle: {}", if shuffle { "on" } else { "off" }))]),
+        if app.vinyl() {
+            Line::from(vec![label("Vinyl:"), Span::raw(truncate(&vinyl_text(app), width.saturating_sub(9)))])
+        } else {
+            Line::from(vec![label("Repeat:"), Span::raw(pad_right(repeat_name(repeat), 8)), Span::raw(format!("Shuffle: {}", if shuffle { "on" } else { "off" }))])
+        },
         Line::from(vec![label("Time:"), Span::raw(time_text(app, now))]),
         Line::from(bar),
-        Line::from(vec![label("Queue:"), Span::raw(truncate(&queue, width.saturating_sub(9)))]),
+        Line::from(vec![label(if app.queue.record.is_some() { "Record:" } else { "Queue:" }), Span::raw(truncate(&queue, width.saturating_sub(9)))]),
     ]
 }
 
@@ -272,22 +290,22 @@ fn player_left(app: &App, width: usize, now: Instant, compact: bool, wide: bool)
 
 /// The rule under the player with the screen tabs written into it. The current tab is bold
 /// coral, the others dim. With a status column, `sep` is where its `│` meets the rule.
-fn tab_rule(buf: &mut Buffer, y: u16, w: u16, sep: Option<u16>, current: Screen) {
+fn tab_rule(buf: &mut Buffer, y: u16, w: u16, sep: Option<u16>, screens: &[Screen], current: Screen) {
     hline(buf, y, w, ("├", "┤"));
     if let Some(x) = sep {
         put(buf, x, y, "┴", 1, frame());
     }
     let room = (w as usize).saturating_sub(4);
-    let full: Vec<String> = Screen::ALL.iter().map(|s| format!(" {} {} ", s.number(), s.name())).collect();
+    let full: Vec<String> = screens.iter().map(|s| format!(" {} {} ", s.number(), s.name())).collect();
     let total = |tabs: &[String]| tabs.iter().map(|t| text_width(t)).sum::<usize>() + 2 * (tabs.len() - 1);
     // Too wide: the other tabs shrink to their numbers.
     let tabs: Vec<String> = if total(&full) <= room {
         full
     } else {
-        Screen::ALL.iter().map(|&s| if s == current { format!(" {} {} ", s.number(), s.name()) } else { format!(" {} ", s.number()) }).collect()
+        screens.iter().map(|&s| if s == current { format!(" {} {} ", s.number(), s.name()) } else { format!(" {} ", s.number()) }).collect()
     };
     let mut x = 2usize;
-    for (tab, &screen) in tabs.iter().zip(Screen::ALL.iter()) {
+    for (tab, &screen) in tabs.iter().zip(screens) {
         if x >= w as usize - 1 {
             break;
         }
@@ -306,6 +324,14 @@ fn hints(app: &App) -> &'static [&'static str] {
     }
     if app.filter_text().is_some() {
         return &["Enter keep", "Esc clear", "Backspace delete"];
+    }
+    if app.vinyl() {
+        // Nothing is skipped, queued or moved.
+        return match app.screen {
+            Screen::Queue => &["Space play/pause", "T turn over", "V vinyl off", "4 albums", "/ filter", "F view", "q quit"],
+            Screen::Lyrics => &["Space play/pause", "T turn over", "w words/lines", "j/k scroll", "g follow", "V vinyl off", "Esc back", "q quit"],
+            _ => &["Space play/pause", "P play album", "Tab pane", "/ filter", ", sort", "R reload", "V vinyl off", "Esc back", "q quit"],
+        };
     }
     match app.screen {
         Screen::Queue => &["Space play/pause", "n/p next/prev", "Enter play", "d remove", "J/K move", "h history", "/ filter", "F view", "q quit"],
@@ -347,6 +373,7 @@ fn context_line(app: &App, width: usize, now: Instant) -> Line<'static> {
         return Line::styled(truncate(m, width), app.message_style(now));
     }
     let (mut text, filter) = match app.screen {
+        Screen::Queue if app.vinyl() => (turn_over_hint(app).unwrap_or_else(|| if app.queue.source.is_empty() { "Vinyl mode".into() } else { format!("Vinyl mode: {}", app.queue.source) }), app.filter.as_str()),
         Screen::Queue => (if app.queue.source.is_empty() { "Queue".to_string() } else { format!("Playing from: {}", app.queue.source) }, app.filter.as_str()),
         Screen::Playlists | Screen::Albums => {
             let b = app.browse(app.screen);
@@ -359,6 +386,12 @@ fn context_line(app: &App, width: usize, now: Instant) -> Line<'static> {
         text.push_str(&format!("  /{filter}"));
     }
     Line::from(truncate(&text, width))
+}
+
+/// "Side A is over · Space turns the record over", while it waits for that.
+pub(super) fn turn_over_hint(app: &App) -> Option<String> {
+    let key = app.config.keys.relabel("Space");
+    app.side_over().map(|side| if key == "\u{2013}" { side } else { format!("{side} \u{b7} {key} turns the record over") })
 }
 
 /// The context line of the lyrics screen: the song and how it is shown.
@@ -437,13 +470,30 @@ const HELP_COMMON: &[(&str, &str)] = &[
     ("+  -", "volume +5% / -5%"),
     ("s  r", "shuffle / repeat (off, all, one)"),
     ("A", "AutoPlay (\u{221e}) on / off"),
+    ("V  T", "vinyl mode on/off, flip the record"),
     ("1 2 3 4 5", "queue/playlists/search/albums/lyrics"),
     ("i", "show / hide the cover"),
     ("F", "view: normal, showcase, solo (Esc: normal)"),
     ("l", "in solo: show / hide lyrics (w words/lines)"),
-    ("?", "this help"),
-    ("q  Ctrl+C", "quit"),
+    ("?  q  Ctrl+C", "this help / quit"),
 ];
+
+/// Keys vinyl mode has no use for: not in its help.
+const NOT_IN_VINYL: &[&str] = &["n  p", "f  b", "s  r", "A", "Left  Right", "Left Right", "h", "Enter", "d  Delete", "J  K"];
+
+/// The help's rows on this screen.
+fn help_rows(app: &App) -> Vec<(&'static str, &'static str)> {
+    let vinyl = app.vinyl();
+    let own = help_for(app.screen).iter().filter(|(k, _)| !vinyl || app.screen == Screen::Albums || !NOT_IN_VINYL.contains(k));
+    let common = HELP_COMMON.iter().filter(|(k, _)| !vinyl || !NOT_IN_VINYL.contains(k));
+    let words = |&(k, d): &(&'static str, &'static str)| match (vinyl, k) {
+        (true, "1 2 3 4 5") => ("1 4 5", "queue/albums/lyrics"),
+        (true, "Enter") => ("Enter", "open the list / play the album"),
+        (true, "Home End  g G") => (k, "first / last row"),
+        _ => (k, d),
+    };
+    own.chain(common).map(words).collect()
+}
 
 fn help_for(screen: Screen) -> &'static [(&'static str, &'static str)] {
     match screen {
@@ -496,19 +546,19 @@ fn help_for(screen: Screen) -> &'static [(&'static str, &'static str)] {
 }
 
 /// Where the help box goes: centred, 52 columns wide.
-pub(super) fn help_rect(area: Rect, screen: Screen) -> Rect {
-    let rows = help_for(screen).len() + HELP_COMMON.len();
+pub(super) fn help_rect(area: Rect, app: &App) -> Rect {
+    let rows = help_rows(app).len();
     let w = 52.min(area.width);
     let h = (rows as u16 + 2).min(area.height);
     Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
 }
 
-fn help_overlay(f: &mut Frame, area: Rect, screen: Screen, app: &App) {
-    let keys: Vec<_> = help_for(screen).iter().chain(HELP_COMMON).collect();
-    let r = help_rect(area, screen);
+fn help_overlay(f: &mut Frame, area: Rect, app: &App) {
+    let keys = help_rows(app);
+    let r = help_rect(area, app);
     let lines: Vec<Line> = keys.iter().map(|(k, d)| Line::from(vec![Span::styled(pad_right(&truncate(&app.config.keys.relabel(k), 15), 16), coral()), Span::raw(*d)])).collect();
     f.render_widget(Clear, r);
-    f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(format!(" Keys: {} ", screen.name())).border_style(frame_focused())), r);
+    f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(format!(" Keys: {} ", app.screen.name())).border_style(frame_focused())), r);
 }
 
 /// The sort popup, a rounded box at the bottom right of the body, above the bottom border.
@@ -559,7 +609,7 @@ fn overlays(f: &mut Frame, app: &App) {
         sort_popup(f, area, app, view);
     }
     if app.help {
-        help_overlay(f, area, app.screen, app);
+        help_overlay(f, area, app);
     }
 }
 
@@ -599,7 +649,7 @@ pub fn draw(f: &mut Frame, app: &App, now: Instant) {
             put(buf, x, y, "│", 1, frame());
         }
     }
-    tab_rule(buf, prows + 1, w, sep, app.screen);
+    tab_rule(buf, prows + 1, w, sep, &app.screens(), app.screen);
     sides(buf, prows + 2, w);
     hline(buf, prows + 3, w, ("├", "┤"));
     for y in chrome..h {
@@ -617,7 +667,7 @@ pub fn draw(f: &mut Frame, app: &App, now: Instant) {
     if let Some(cols) = cover_cols {
         let slot = Rect { x: 3, y: 1, width: cols, height: cover::ROWS };
         // Under the help box a picture would show through (sixel, iTerm2): leave it out then.
-        if !(app.help && help_rect(area, app.screen).intersects(slot)) {
+        if !(app.help && help_rect(area, app).intersects(slot)) {
             draw_cover(f, app, slot);
         }
     }
