@@ -26,6 +26,11 @@ takes each release's notes from its section here.
 - **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
   Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
 
+### Fixed
+- **Every playlist can be reached in "Add to Playlist".** Opened low in the window, from the player bar for example,
+  the list of playlists went on below the window's bottom edge, and scrolling didn't reach the last ones. It now stays
+  inside the window, and shows more playlists at once.
+
 ## [0.5.1] - 2026-12-26
 
 A small fix: explicit songs no longer stay dimmed, and are no longer passed over in albums and playlists, after you allow explicit content on music.apple.com (issue #5). Nothing else changed since 0.5.0. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
