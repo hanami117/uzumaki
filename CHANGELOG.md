@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+Vinyl mode: whole albums only, played on a turntable. There is no skipping, seeking or shuffle; to play another song you move the arm, and at the end of a side you can turn the record over yourself. It is off until you switch it on, and the turntable is there as a style for full-screen Now Playing with every control too. Also, every playlist can be reached in "Add to Playlist" now. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
+
 ### Added
 - **Vinyl, a second look for full-screen Now Playing.** An album played in its order is a record on a turntable,
   half out of its sleeve, with the lyrics beside it: it turns at 33⅓ rpm, slows down when you pause, and the needle

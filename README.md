@@ -52,6 +52,9 @@ The screenshots use made-up albums and artists.
 - **Playlists:** create, rename, add and remove songs, and mark Favourite Songs.
 - **Synced lyrics,** word by word when Apple has word timing, in full screen or in a side panel, with romaji
   (Original / Romaji / Both) and translations when Apple has them.
+- **Vinyl mode:** whole albums only, as on a record player. No skipping, seeking or shuffle: to play another song you
+  move the arm. Albums have sides, and you can turn the record over yourself. The turntable is a style for full-screen
+  Now Playing too, with every control. Settings → Playback → Vinyl mode, or the switch in the sidebar; off by default.
 - **Up Next** with History, Play Next, Add to Queue and drag to reorder. Shuffle, repeat all and repeat one.
 - **Resume where you left off.** The last song, its position and Up Next come back, paused, at the next start.
 - **Your own music files:** FLAC, MP3, AAC/ALAC, Ogg Vorbis, Opus and WAV play inside the app, in the same queue as
@@ -100,7 +103,7 @@ The screenshots use made-up albums and artists.
 
 ## Install
 
-> **Uzumaki 0.5.1 is out for Linux, macOS and Windows**: the AUR and an AppImage on Linux; a disk image and Homebrew on macOS; an installer and a zip on Windows.
+> **Uzumaki 0.6.0 is out for Linux, macOS and Windows**: the AUR and an AppImage on Linux; a disk image and Homebrew on macOS; an installer and a zip on Windows.
 > The install pages on
 > [getuzumaki.app](https://getuzumaki.app/#download) have the same steps.
 
