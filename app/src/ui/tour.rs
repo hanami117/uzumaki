@@ -112,6 +112,8 @@ pub fn cards(s: &State) -> Vec<Card> {
     let local = s.local_only();
     ORDER
         .into_iter()
+        // A record isn't skipped through.
+        .filter(|c| *c != Card::Skip || !s.vinyl_mode())
         .filter(|c| *c == Card::More || c.actions(local).iter().any(|a| keys::action_caps(s, *a).is_some()))
         .collect()
 }

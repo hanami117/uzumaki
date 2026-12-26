@@ -486,6 +486,12 @@ fn main() {
         // A new install starts no bridge until Apple Music is chosen (or the tour skipped).
         let onboarding = ui::onboarding::at_launch(s.settings.onboarded, fresh, test_instance, forced);
         ui::onboarding::launch(&mut s, onboarding, hidden, needs_sync, show_login);
+        // After an update with something to show, that instead of the intro, once
+        // (`UZUMAKI_ONBOARDING=news` shows it anyway).
+        let news = std::env::var_os("UZUMAKI_ONBOARDING").is_some_and(|v| v == "news");
+        if !onboarding && (news || ui::onboarding::news_at_launch(s.settings.onboarded, needs_sync, test_instance)) {
+            ui::onboarding::news(&mut s);
+        }
         // At most once a day, off the UI thread (`update.rs`); an hourly timer repeats it while
         // the app stays open.
         s.start_update_check();

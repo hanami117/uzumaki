@@ -118,9 +118,9 @@ impl State {
         self.needle_sync();
     }
 
-    /// The needle lands once, to hear how loud it is.
-    fn needle_sample(&self) {
-        if let Some(p) = self.needle_sound.player.as_ref().filter(|_| self.vinyl_mode()) {
+    /// The needle lands once, with nothing playing: to hear how loud it is, and in the tours.
+    pub fn needle_sample(&self) {
+        if let Some(p) = self.needle_sound.player.as_ref().filter(|_| self.settings.needle_sounds) {
             p.sample(self.needle_gain());
         }
     }

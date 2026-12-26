@@ -146,6 +146,26 @@ struct Grab {
     playing: bool,
 }
 
+impl Grab {
+    /// Taken hold of at `d` of its grip, with the arm turned to `turn`, at the scale `k`.
+    fn new(d: &Drag, k: f32, turn: f32) -> Grab {
+        let (x, y) = ((GRIP[0] - ARM_PIVOT[0]) * k + d.x, (GRIP[1] - ARM_PIVOT[1]) * k + d.y);
+        let (sin, cos) = turn.sin_cos();
+        Grab { from: [x * cos - y * sin, x * sin + y * cos], start: turn, turn, lifted: false, playing: false }
+    }
+
+    /// Turns with the pointer. False while that has hardly moved: a press alone lifts nothing.
+    fn follow(&mut self, d: &Drag) -> bool {
+        if !self.lifted && d.dx.hypot(d.dy) < LIFT {
+            return false;
+        }
+        let by = (self.from[1] + d.dy).atan2(self.from[0] + d.dx) - self.from[1].atan2(self.from[0]);
+        let by = (by + PI).rem_euclid(TAU) - PI;
+        self.turn = (self.start + by).clamp(REST, arm_angle(vinyl::RUN_OUT));
+        true
+    }
+}
+
 /// The turntable: what is on it and how it moves. Stepped by `poll`, read by the view.
 pub struct Deck {
     on: Option<On>,
@@ -327,7 +347,9 @@ pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
         if s.ui.vinyl.on.is_some() {
             s.ui.vinyl = Deck::default();
         }
-        s.vinyl.hide();
+        if !crate::ui::onboarding::shows_record(s) {
+            s.vinyl.hide();
+        }
         return false;
     };
     if s.ui.vinyl.away.get() {
@@ -415,19 +437,14 @@ fn under_needle(s: &State, turn: f32) -> Option<(usize, f64)> {
 fn arm_drag(s: &mut State, d: &Drag, tx: &mut Tx, k: f32, turn: f32) {
     match d.phase {
         Phase::Down => {
-            let (x, y) = ((GRIP[0] - ARM_PIVOT[0]) * k + d.x, (GRIP[1] - ARM_PIVOT[1]) * k + d.y);
-            let (sin, cos) = turn.sin_cos();
-            s.ui.vinyl.grab = Some(Grab { from: [x * cos - y * sin, x * sin + y * cos], start: turn, turn, lifted: false, playing: false });
+            s.ui.vinyl.grab = Some(Grab::new(d, k, turn));
             tx.live_only();
         }
         Phase::Move => {
             let Some(g) = &mut s.ui.vinyl.grab else { return };
-            if !g.lifted && d.dx.hypot(d.dy) < LIFT {
+            if !g.follow(d) {
                 return tx.live_only();
             }
-            let by = (g.from[1] + d.dy).atan2(g.from[0] + d.dx) - g.from[1].atan2(g.from[0]);
-            let by = (by + PI).rem_euclid(TAU) - PI;
-            g.turn = (g.start + by).clamp(REST, arm_angle(vinyl::RUN_OUT));
             if !std::mem::replace(&mut g.lifted, true) {
                 s.ui.vinyl.hover = None;
                 let playing = s.playback.state.is_active();
@@ -500,14 +517,40 @@ fn ring(key: &'static str, d: f32, outer: f32, inner: f32, color: rune::Color) -
 fn label_motion(s: &State, song: &Song, d: f32) -> Option<El> {
     song.artwork.as_ref()?;
     let clip = s.motion.layer_for(s.motion_album(song))?;
+    Some(on_label("np-label-motion", d, clip).transition(motion_transition()))
+}
+
+/// `picture` on the label of a record `d` across, with the hole and the spindle over it.
+fn on_label(key: &'static str, d: f32, picture: El) -> El {
     let middle = |size: f32| at((d - size) / 2.0, (d - size) / 2.0, size, size).radius(size / 2.0);
     let (label, hole) = (d * vinyl::LABEL, (d * vinyl::HOLE).max(4.0));
-    Some(el().key("np-label-motion").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(motion_transition())
-        .child(middle(label).key("clip").clip_rounded(label / 2.0).child(clip))
+    el().key(key).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .child(middle(label).key("clip").clip_rounded(label / 2.0).child(picture))
         .child(middle(hole + 3.0).key("hole").fill(rune::Color::BLACK.alpha(0.55)))
         .child(middle(hole).key("spindle").fill(PAL.muted).linear_gradient(FRAC_PI_4 * 3.0, [
             (0.0, rune::Color::WHITE.alpha(0.55)), (1.0, rune::Color::BLACK.alpha(0.1)),
-        ])))
+        ]))
+}
+
+/// The arm on its base, `up` (0: on the record, 1: just above it), and what it is taken hold of by.
+fn arm(p: &vinyl::Parts, k: f32, turn: f32, up: f32, held: bool, grip: Option<El>) -> [El; 3] {
+    let motion = if held { HAND } else { ARM };
+    let part = |key: &'static str, px: &rune::Pixels, x: f32, y: f32| {
+        at((PIVOT[0] - ARM_PIVOT[0]) * k, (PIVOT[1] - ARM_PIVOT[1]) * k, ARM_BOX[0] * k, ARM_BOX[1] * k).key(key)
+            .pixels(px).origin(ARM_PIVOT[0] / ARM_BOX[0], ARM_PIVOT[1] / ARM_BOX[1])
+            .rotate(turn).rotate_motion(motion).offset(x * k, y * k).offset_motion(Spring::new(0.35, 0.0))
+    };
+    let base = BASE_BOX / 2.0;
+    [
+        at((PIVOT[0] - base) * k, (PIVOT[1] - base) * k, BASE_BOX * k, BASE_BOX * k).key("np-arm-base").pixels(&p.base),
+        part("np-arm-shadow", &p.arm_shadow, -4.0 - 9.0 * up, 4.0 + 9.0 * up).opacity(0.5 - 0.18 * up),
+        part("np-arm", &p.arm, 0.0, -3.0 * up).children(grip),
+    ]
+}
+
+fn grip(k: f32, held: bool) -> El {
+    at(GRIP[0] * k, GRIP[1] * k, GRIP[2] * k, GRIP[3] * k).key("np-arm-grip").label("Tonearm")
+        .cursor(if held { Cursor::Grabbing } else { Cursor::Grab })
 }
 
 fn disc_of(s: &State, song: &Song, rec: &Record, side: usize, px: u32) -> Disc {
@@ -624,23 +667,11 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
             None => REST,
         };
         let up = if (settled && playing || run_out) && held.is_none() { 0.0 } else { 1.0 };
-        let motion = if held.is_some() { HAND } else { ARM };
-        let arm = |key: &'static str, px: &rune::Pixels, x: f32, y: f32| {
-            at((PIVOT[0] - ARM_PIVOT[0]) * k, (PIVOT[1] - ARM_PIVOT[1]) * k, ARM_BOX[0] * k, ARM_BOX[1] * k).key(key)
-                .pixels(px).origin(ARM_PIVOT[0] / ARM_BOX[0], ARM_PIVOT[1] / ARM_BOX[1])
-                .rotate(turn).rotate_motion(motion).offset(x * k, y * k).offset_motion(Spring::new(0.35, 0.0))
-        };
-        let base = BASE_BOX / 2.0;
-        table = table
-            .child(at((PIVOT[0] - base) * k, (PIVOT[1] - base) * k, BASE_BOX * k, BASE_BOX * k).key("np-arm-base").pixels(&p.base))
-            .child(arm("np-arm-shadow", &p.arm_shadow, -4.0 - 9.0 * up, 4.0 + 9.0 * up).opacity(0.5 - 0.18 * up))
-            .child(arm("np-arm", &p.arm, 0.0, -3.0 * up)
-                // (Not while the record is turned over, nor on a stream, which has no length.)
-                .children((deck.flip.is_none() && (s.playback.duration > 0.0 || song.duration > 0.0)).then(|| {
-                    at(GRIP[0] * k, GRIP[1] * k, GRIP[2] * k, GRIP[3] * k).key("np-arm-grip").label("Tonearm")
-                        .cursor(if held.is_some() { Cursor::Grabbing } else { Cursor::Grab })
-                        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| arm_drag(s, d, tx, k, turn))
-                })));
+        // (Not while the record is turned over, nor on a stream, which has no length.)
+        let grip = (deck.flip.is_none() && (s.playback.duration > 0.0 || song.duration > 0.0)).then(|| {
+            grip(k, held.is_some()).on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| arm_drag(s, d, tx, k, turn))
+        });
+        table = table.children(arm(p, k, turn, up, held.is_some(), grip));
     }
     let tip = match held {
         Some(_) => marked.then(|| {
@@ -667,6 +698,102 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
         );
     }
     table
+}
+
+// ---- the turntable of the tours --------------------------------------------------------------
+
+/// A turntable to look at and try (`ui::onboarding`), with a record of no album on it. Nothing plays.
+#[derive(Default)]
+pub struct Demo {
+    deck: Deck,
+    /// How far from the middle its needle is down; None: the arm is on its rest.
+    needle: Option<f32>,
+}
+
+/// Its size, for the scale 1: `TABLE` without the sleeve.
+pub const DEMO: [f32; 2] = [TABLE[0] - DEMO_LEFT, TABLE[1]];
+const DEMO_LEFT: f32 = 92.0;
+/// Where its songs end.
+const DEMO_ENDS: [f32; 5] = [0.17, 0.41, 0.58, 0.83, 1.0];
+
+impl Demo {
+    /// The needle goes down `r` from the middle, or the arm on its rest.
+    pub fn put(&mut self, r: Option<f32>) {
+        self.needle = r;
+    }
+
+    #[cfg(test)]
+    pub fn needle(&self) -> Option<f32> {
+        self.needle
+    }
+
+    /// Before each frame. True when the view must change.
+    pub fn step(&mut self, still: bool, tx: &mut Tx) -> bool {
+        let playing = self.deck.held().map_or(self.needle.is_some(), |g| g.playing);
+        let (changed, due) = self.deck.step(crate::clock::now(), On { id: 0, side: 0 }, playing, still, false);
+        if let Some(d) = due {
+            tx.wake_after(d);
+        }
+        changed
+    }
+}
+
+/// `demo` at the scale `k`, with `label` on its record. `try_it`: its arm can be moved; that says
+/// where in the state the demo is.
+pub fn demo_table(s: &State, cx: &Cx<State>, demo: &Demo, label: &rune::Pixels, k: f32, try_it: Option<fn(&mut State) -> Option<&mut Demo>>) -> El {
+    let d = (2.0 * R * k).round();
+    let dpr = cx.env().scale;
+    let px = (((d * dpr) / 16.0).round() as u32 * 16).clamp(160, 1536);
+    let pixels = s.vinyl.disc(&Disc { ends: DEMO_ENDS.to_vec(), vinyl: Vinyl::Black, art: None, label: [30, 26, 34], px });
+    let parts = s.vinyl.parts(k * dpr);
+    let (angle, motion) = demo.deck.spin();
+    let full = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let record = at((MID[0] - R) * k, (MID[1] - R) * k, d, d).key("demo-record")
+        .child(at(1.0, 1.0, d - 2.0, d - 2.0).radius(d / 2.0 - 1.0).key("demo-platter")
+            .fill(rune::color::hex("#0d0c10").unwrap_or(PAL.np_base)).shadow(16.0 * k, 44.0 * k, crate::theme::shadow(0.55)))
+        .child(el().key("demo-turn").size(d, d).rotate(angle).rotate_motion(motion)
+            .child(full().key("demo-disc").pixels(&pixels))
+            .child(on_label("demo-label", d, full().pixels_fit(label, rune::SurfaceFit::Fill))))
+        .children(parts.as_ref().map(|p| full().key("demo-light").pixels(&p.light)));
+    let held = demo.deck.held();
+    let turn = held.map_or_else(|| demo.needle.map_or(REST, arm_angle), |g| g.turn);
+    let up = if demo.needle.is_some() && held.is_none() { 0.0 } else { 1.0 };
+    let grip = try_it.map(|of| {
+        grip(k, held.is_some()).on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| demo_drag(s, d, tx, k, turn, of))
+    });
+    let table = at(-DEMO_LEFT * k, 0.0, TABLE[0] * k, TABLE[1] * k).child(record)
+        .children(parts.as_ref().into_iter().flat_map(|p| arm(p, k, turn, up, held.is_some(), grip.clone())));
+    el().key("demo-table").size(DEMO[0] * k, DEMO[1] * k).role("img").label("A record on a turntable").child(table)
+}
+
+fn demo_drag(s: &mut State, d: &Drag, tx: &mut Tx, k: f32, turn: f32, of: fn(&mut State) -> Option<&mut Demo>) {
+    let Some(demo) = of(s) else { return };
+    match d.phase {
+        Phase::Down => {
+            demo.deck.grab = Some(Grab::new(d, k, turn));
+            tx.live_only();
+        }
+        Phase::Move => {
+            let playing = demo.needle.is_some();
+            let Some(g) = &mut demo.deck.grab else { return };
+            if !g.follow(d) {
+                return tx.live_only();
+            }
+            if !std::mem::replace(&mut g.lifted, true) {
+                g.playing = playing;
+            }
+        }
+        Phase::Up => {
+            let Some(g) = demo.deck.grab.take().filter(|g| g.lifted) else { return };
+            if !d.cancelled() {
+                let r = needle_radius(g.turn);
+                demo.needle = (r <= vinyl::RIM).then(|| r.clamp(vinyl::INNER, OUTER));
+            }
+            if demo.needle.is_some() {
+                s.needle_sample();
+            }
+        }
+    }
 }
 
 /// `e` turns the record over when pressed, while that can be done.

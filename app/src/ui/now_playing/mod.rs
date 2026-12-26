@@ -8,7 +8,7 @@ mod lines;
 mod follow;
 pub mod vinyl;
 
-pub use vinyl::Deck;
+pub use vinyl::{Deck, Demo};
 
 use rune::{Cx, Edge, El, Spring, SpringPair, TextStyle, Transition, Tx, col, el, icon, row, text};
 

@@ -340,7 +340,7 @@ const SPECS: &[Spec] = &[
     spec(Row::NumberKeys, Tab::Keyboard, "Number keys 1\u{2013}9", "Your sidebar pins or pages.", "shortcuts keys hotkeys keybindings pins pages ctrl alt digits"),
     // ---- Advanced ----
     spec(Row::CheckUpdates, Tab::Advanced, "Check for updates daily", "Sends only the app version and system details. Nothing is downloaded.", "update updates upgrade new version release download check now last checked"),
-    spec(Row::Tour, Tab::Advanced, "Welcome tour", "The welcome and the shortcuts tour.", "onboarding intro help tutorial shortcuts keys keyboard show again"),
+    spec(Row::Tour, Tab::Advanced, "Welcome tour", "The welcome, vinyl mode and the shortcuts.", "onboarding intro help tutorial shortcuts keys keyboard show again"),
     spec(Row::ListeningLog, Tab::Advanced, "Keep listening history", "Counts the time songs actually play, for Stats and your yearly recap. Kept on this computer only, never sent anywhere. Off pauses it.", "stats statistics history listening log recap wrapped year plays played time privacy pause track tracking"),
     spec(Row::ListeningClear, Tab::Advanced, "Clear listening history", "Deletes every play counted so far. Stats and the recap start again from nothing.", "stats statistics history listening log recap delete remove erase reset privacy"),
     spec(Row::ArtCache, Tab::Advanced, "Artwork cache", "The downloaded covers.", "cache caches clear disk storage space covers images"),

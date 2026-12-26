@@ -33,7 +33,7 @@ pub const INNER: f32 = 0.43;
 pub const RUN_OUT: f32 = 0.38;
 pub const LABEL: f32 = 0.335;
 /// A needle put down by hand further out than this is beside the record.
-const RIM: f32 = 1.05;
+pub const RIM: f32 = 1.05;
 /// How near the gap before a song it finds the gap: 25 minutes are only as wide as a hand.
 const GAP: f32 = 0.014;
 pub const HOLE: f32 = 0.0225;
