@@ -390,6 +390,17 @@ impl PlayQueue {
         }
     }
 
+    /// Whether a song that can play follows the current one (without repeat).
+    pub fn more_to_play(&self) -> bool {
+        let rest = self.context.iter().skip(self.pos + 1);
+        self.user.iter().chain(rest).chain(&self.autoplay).any(|s| self.can_bridge(s))
+    }
+
+    /// The last index in `from..=to` whose song can play, else `from`.
+    pub fn last_playable(&self, from: usize, to: usize) -> usize {
+        (from..=to).rev().find(|&i| self.context.get(i).is_some_and(|s| self.can_bridge(s))).unwrap_or(from)
+    }
+
     /// Whether MusicKit was given the song after the current one, so it moves on by itself:
     /// false when that song is a local file, or the wrap of a list MusicKit can't loop.
     pub fn bridge_has_next(&self, repeat: Repeat) -> bool {

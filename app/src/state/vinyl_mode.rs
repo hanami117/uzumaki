@@ -84,6 +84,11 @@ impl State {
         self.vinyl_mode()
     }
 
+    /// A press on something that only shows how far the music is.
+    pub fn say_fixed(&mut self) {
+        self.fixed(NO_SKIPPING);
+    }
+
     /// What `uzu` answers to a command vinyl mode refuses.
     pub fn vinyl_answer(why: &str) -> String {
         format!("{why} {SWITCH}")
@@ -98,6 +103,7 @@ impl State {
         }
         self.settings.vinyl_mode = on;
         self.save_settings();
+        self.pending_play = None; // a Play still waiting for its songs was the other mode's
         self.ui.close_menus();
         self.ui.sel.clear();
         self.playback.seek_preview = None;
@@ -115,6 +121,7 @@ impl State {
         if on {
             self.keep_the_record();
         }
+        self.cue_next_side();
         self.leave_hidden_page();
         self.sync_upcoming();
         self.sync_local_next();
@@ -129,6 +136,7 @@ impl State {
         }
         self.settings.vinyl_flip = on;
         self.save_settings();
+        self.cue_next_side();
         self.sync_upcoming(); // the players get the other side too, or only what is left of this one
         self.sync_local_next();
     }
@@ -161,12 +169,17 @@ impl State {
     /// Vinyl mode was just switched on: an album played in its order stays on, without what was
     /// queued around it. Any other song is the last one.
     fn keep_the_record(&mut self) {
-        (self.pending_play, self.growing) = (None, None);
+        self.growing = None;
         let Some(song) = self.playback.song.clone() else {
             self.queue = PlayQueue::default();
             return;
         };
         let station = self.queue.station.is_some();
+        if station && song.duration <= 0.0 {
+            // Live radio: there is no song to go on with.
+            self.pause();
+            return self.drop_apple_playback();
+        }
         let q = &mut self.queue;
         q.user.clear();
         q.autoplay.clear();
@@ -221,14 +234,18 @@ impl State {
         self.start_list(&c.tracks, first_playable(&c.tracks), &c.title);
     }
 
-    /// The record `c` is the one on the turntable (also when paused or over).
+    /// The record `c` is the one on the turntable (also when paused or over): all of it, not one
+    /// song that was playing when the mode was switched on, or the part of it in the library.
     pub fn on_table(&self, c: &Collection) -> bool {
-        let on = &self.queue.original;
+        // Greyed songs don't count: a playback resumed from the last run left them out.
+        let songs = |v: &[Song]| v.iter().filter(|s| s.playable).count();
+        let (on, growing) = (&self.queue.original, self.growing.is_some());
+        let mut pairs = on.iter().filter(|s| s.playable).zip(c.tracks.iter().filter(|s| s.playable));
         self.playback.song.is_some()
             && self.queue.station.is_none()
-            && !on.is_empty()
-            && on.len() <= c.tracks.len()
-            && on.iter().zip(&c.tracks).all(|(a, b)| a.same_track(b))
+            && songs(on) > 0
+            && (songs(on) == songs(&c.tracks) || growing && songs(on) < songs(&c.tracks))
+            && pairs.all(|(a, b)| a.same_track(b))
     }
 
     /// The needle back to the first song.
@@ -249,7 +266,7 @@ impl State {
         let p = &self.playback;
         self.vinyl_mode()
             && p.song.is_some()
-            && self.queue.peek_next(p.repeat).is_none()
+            && !self.queue.more_to_play()
             && self.queue.original.len() > 1
             && matches!(p.state, PlayState::Ended | PlayState::Completed | PlayState::Stopped)
             && p.position_now() >= p.duration - 3.0
@@ -257,15 +274,49 @@ impl State {
 
     // ---------------------------------------------------------------- the end of a side
 
-    /// Where the players stop (`PlayQueue::hold_at`), from what plays now.
+    /// The record is turned over by the user, not by itself.
+    pub(super) fn by_hand(&self) -> bool {
+        self.settings.vinyl_mode && self.settings.vinyl_flip
+    }
+
+    /// Where the players stop (`PlayQueue::hold_at`), from what plays now: the last song of the
+    /// side that can play, when one on another side still can.
     pub(super) fn plan_side(&mut self) {
-        let by_hand = self.settings.vinyl_mode && self.settings.vinyl_flip;
-        self.queue.hold_at = self.playback.song.as_ref().filter(|_| by_hand).and_then(|song| crate::vinyl::side_end(&self.queue, song));
+        let q = &self.queue;
+        let end = self.playback.song.as_ref().filter(|_| self.by_hand()).and_then(|song| crate::vinyl::side_end(q, song));
+        self.queue.hold_at = end.filter(|&end| q.last_playable(end, q.context.len().saturating_sub(1)) > end).map(|end| q.last_playable(q.pos, end));
     }
 
     /// The song playing is the last of its side, and the record is turned over by hand.
     pub(super) fn at_side_end(&self) -> bool {
         self.queue.hold_at == Some(self.queue.pos)
+    }
+
+    /// The song playing can't be played after all. When it was the last of its side, the record
+    /// waits to be turned over, as if it had been heard. Returns whether it does.
+    pub(super) fn side_ends_unheard(&mut self) -> bool {
+        if !self.at_side_end() {
+            return false;
+        }
+        if let Some(b) = self.bridge.as_ref().filter(|_| !self.playback.local) {
+            b.pause(); // MusicKit may still be playing the song from before
+        }
+        self.hold_side();
+        true
+    }
+
+    /// The record no longer waits to be turned over by hand (the setting, or the mode, went
+    /// off): the song that follows waits for Play instead, at its start.
+    fn cue_next_side(&mut self) {
+        if self.by_hand() || !std::mem::take(&mut self.vinyl_state.side_over) {
+            return;
+        }
+        let Some(next) = self.next_allowed() else { return };
+        self.stop_local();
+        self.cue(next, 0.0);
+        self.discord_sync();
+        self.media_sync(false);
+        self.resume_changed(true);
     }
 
     /// The side's last song ended: the music stops until `play`.
@@ -304,7 +355,7 @@ impl State {
 
     /// The side is over and Play turns the record over.
     pub fn side_over(&self) -> bool {
-        self.vinyl_state.side_over
+        self.vinyl_state.side_over && self.playback.song.is_some()
     }
 
     /// The record is turned over: the next side starts.
@@ -383,7 +434,9 @@ impl State {
         if self.vinyl_mode() {
             // Without its songs yet, the album's own landing plays it.
             let songs = self.collections.get(&id).and_then(Load::ready).filter(|c| !c.tracks.is_empty()).cloned();
-            if let (Some(c), Some(_)) = (songs, self.pending_play.take_if(|p| p.id == id)) {
+            if let Some(c) = songs
+                && self.pending_play.take_if(|p| p.id == id).is_some()
+            {
                 self.play_record(&c);
             }
             if self.show_whole() {
@@ -394,6 +447,12 @@ impl State {
             self.vinyl_state.whole.remove(&id);
         }
         true
+    }
+
+    /// The bridge was stopped: a question it had won't be answered. `account`: signed in or out,
+    /// so the answers were another library's too.
+    pub(super) fn forget_whole(&mut self, account: bool) {
+        self.vinyl_state.whole.retain(|_, l| !account && !matches!(l, Load::Loading));
     }
 
     /// A library album's page, when Apple's album has more songs: that one takes its place once

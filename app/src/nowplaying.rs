@@ -324,7 +324,20 @@ fn set_artwork(song_id: String, bytes: Vec<u8>) {
     });
 }
 
+/// Main thread: Next, Previous and the position slider are greyed in vinyl mode.
+fn offer_skips() {
+    let on = !crate::media::fixed();
+    // SAFETY: plain calls on the shared command center.
+    unsafe {
+        let center = MPRemoteCommandCenter::sharedCommandCenter();
+        center.nextTrackCommand().setEnabled(on);
+        center.previousTrackCommand().setEnabled(on);
+        center.changePlaybackPositionCommand().setEnabled(on);
+    }
+}
+
 fn apply_main(m: &MainState) {
+    offer_skips();
     let Some(info) = &m.info else { return };
     // Dictionary values are plain objects.
     fn any<T: Message>(r: Retained<T>) -> Retained<AnyObject> {

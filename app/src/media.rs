@@ -49,15 +49,15 @@ pub struct Now<'a> {
     pub tick: bool,
 }
 
-/// Vinyl mode: Next, Previous and seeking do nothing, so the controls that can say so (MPRIS)
-/// don't offer them. Set by `State::media_fixed`, read on the controls' own threads.
+/// Vinyl mode: Next, Previous and seeking do nothing, so the system's controls (`mpris.rs`,
+/// `nowplaying.rs`, `smtc.rs`) don't offer them. Set by `State::media_fixed`, which then has
+/// everything told again; read on the controls' own threads.
 static FIXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_fixed(on: bool) {
     FIXED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(unix)] // where `mpris.rs` is built
 pub fn fixed() -> bool {
     FIXED.load(std::sync::atomic::Ordering::Relaxed)
 }

@@ -458,8 +458,10 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
     let lead = if s.vinyl_mode() { lead } else { select::play_button(lead, list, &rk) };
     let star = super::tracks::star_slot(s, t, &key);
     let r_key = key.clone();
+    // Vinyl mode: a press selects the song (for its menu), it doesn't play it.
+    let cursor = if s.vinyl_mode() { Cursor::Default } else { Cursor::Pointer };
     let r = row().key(key).role("button").label(t.title.clone()).focusable(true).w_full().min_h(48.0)
-        .px(12.0).gap(12.0).center_y().radius(8.0).hover(PAL.row_hover).hover_group().cursor(Cursor::Pointer)
+        .px(12.0).gap(12.0).center_y().radius(8.0).hover(PAL.row_hover).hover_group().cursor(cursor)
         .child(lead)
         .child(super::tracks::title_with_mark(t, cur, s.unavailable_note(t)))
         .child(

@@ -13,6 +13,7 @@ use std::time::Instant;
 use super::queue::History;
 use super::{Msg, PlayQueue, State};
 use crate::bridge::PlayState;
+use crate::models::Song;
 use crate::resume::{self, Snapshot};
 
 /// The restored song hasn't been handed to a player yet.
@@ -49,7 +50,8 @@ impl State {
         }
         let pos = q.pos.min(q.context.len() - 1);
         let user_playing = q.user_playing.is_some() || !q.context[pos].same_track(&song);
-        Some(Snapshot::new(song, position, &q.original, &q.context, pos, user, user_playing, q.source.clone(), q.shuffled, history))
+        let snap = Snapshot::new(song, position, &q.original, &q.context, pos, user, user_playing, q.source.clone(), q.shuffled, history);
+        Some(Snapshot { side_over: self.side_over(), ..snap })
     }
 
     /// Shows a saved playback (already `prepare`d), paused. Not when a song was started
@@ -69,7 +71,6 @@ impl State {
             ..PlayQueue::default()
         };
         queue.pos = queue.pos.min(queue.context.len().saturating_sub(1));
-        queue.base = queue.pos;
         if snap.user_playing || queue.context.is_empty() {
             queue.user_playing = Some(song.clone());
         }
@@ -77,8 +78,20 @@ impl State {
         self.queue.block_explicit = self.explicit_blocked;
         self.queue.plan_lap(self.playback.repeat);
         self.history = History::restore(snap.history);
+        // Closed at the end of a side: Play turns the record over.
+        self.vinyl_state.side_over = snap.side_over && self.by_hand() && self.queue.more_to_play();
+        let at = if snap.side_over && !self.side_over() { 0.0 } else { snap.position };
+        self.cue(song, at);
+        true
+    }
+
+    /// Shows `song`, which the queue stands at, paused `at` seconds in: nothing is handed to a
+    /// player until Play.
+    pub(super) fn cue(&mut self, song: Song, at: f64) {
+        self.queue.base = self.queue.pos;
+        self.starting = None;
         self.playback.duration = song.duration.max(0.0);
-        self.playback.position = snap.position;
+        self.playback.position = at;
         self.playback.position_at = Some(crate::clock::now());
         self.playback.slew = 0.0;
         self.playback.seek_target = None;
@@ -87,8 +100,6 @@ impl State {
         self.playback.song = Some(song.clone());
         self.resume = Some(Pending::default());
         self.plan_side();
-        // Closed at the end of a side: Play turns the record over.
-        self.vinyl_state.side_over = self.at_side_end() && song.duration > 0.0 && snap.position >= song.duration - 1.0;
         if let Some(t) = &mut self.tray {
             t.set_song(Some(&song));
             t.set_playing(false);
@@ -96,7 +107,6 @@ impl State {
         self.want_lyrics(&song);
         self.preload_art();
         self.prime_resume();
-        true
     }
 
     /// Gives the restored Apple song to MusicKit, paused at its position, when the bridge is

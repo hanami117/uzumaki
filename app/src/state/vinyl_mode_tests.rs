@@ -328,13 +328,160 @@ fn a_side_that_was_over_when_the_app_closed_is_turned_over_by_play() {
     s.playback.song = s.queue.context.get(4).cloned();
     s.plan_side();
     play_out(&mut s);
-    let snap = s.resume_snapshot().unwrap();
+    let saved = serde_json::to_vec(&s.resume_snapshot().unwrap()).unwrap();
+    let load = || serde_json::from_slice::<crate::resume::Snapshot>(&saved).unwrap().prepare(false, |_| true).unwrap();
     let mut s = vinyl();
     s.settings.vinyl_flip = true;
-    assert!(s.restore_playback(snap));
+    assert!(s.restore_playback(load()));
     assert!(s.side_over());
     s.play();
     assert_eq!(title(&s), "A-5");
+    // Turned over by itself meanwhile: the song is simply the one to play.
+    let mut s = vinyl();
+    assert!(s.restore_playback(load()));
+    assert_eq!((title(&s), s.side_over(), s.playback.position), ("A-4", false, 0.0));
+}
+
+/// MusicKit goes on to the songs `range` of the queue.
+fn hear(s: &mut State, range: std::ops::Range<usize>) {
+    for i in range {
+        let song = s.queue.context[i].clone();
+        bridge(s, Event::NowPlaying(Some(song)));
+    }
+}
+
+/// 10 songs in two sides of 5, turned over by hand, the first one playing.
+fn by_hand(change: impl FnOnce(&mut Collection)) -> State {
+    let mut s = vinyl();
+    s.set_vinyl_flip(true);
+    let mut a = album("1", "A", 10);
+    change(&mut a);
+    s.play_collection(&a, 0);
+    s
+}
+
+#[test]
+fn a_side_that_ends_on_greyed_songs_is_over_after_the_last_one_that_plays() {
+    let mut s = by_hand(|a| a.tracks[4].playable = false);
+    assert_eq!(s.queue.upcoming_ids(), ["A-1", "A-2", "A-3"]);
+    hear(&mut s, 1..4);
+    play_out(&mut s);
+    assert!(s.side_over());
+    s.play();
+    assert_eq!(title(&s), "A-5");
+    // Nothing on side B plays: no use turning the record over, and Play starts it again.
+    let mut s = by_hand(|a| a.tracks[5..].iter_mut().for_each(|t| t.playable = false));
+    hear(&mut s, 1..5);
+    play_out(&mut s);
+    assert!(!s.side_over());
+    s.play();
+    assert_eq!(title(&s), "A-0");
+}
+
+#[test]
+fn a_side_whose_last_song_cant_be_played_is_over_too() {
+    let mut s = by_hand(|_| {});
+    hear(&mut s, 1..4);
+    let last = s.queue.advance(Repeat::Off).unwrap();
+    s.begin_current(last);
+    s.queue_failed("A-4", "NOT_FOUND");
+    assert_eq!((title(&s), s.side_over()), ("A-4", true));
+    assert!(s.toast.take().unwrap().contains("isn't available"));
+    s.play();
+    assert_eq!(title(&s), "A-5");
+}
+
+#[test]
+fn switching_it_off_at_the_end_of_a_side_leaves_the_next_song_waiting() {
+    let offs: [(&str, fn(&mut State)); 2] = [("the mode", |s| s.set_vinyl_mode(false)), ("the setting", |s| s.set_vinyl_flip(false))];
+    for (name, off) in offs {
+        let mut s = by_hand(|_| {});
+        hear(&mut s, 1..5);
+        play_out(&mut s);
+        assert!(s.side_over());
+        off(&mut s);
+        assert!(!s.side_over(), "{name}");
+        assert_eq!((title(&s), s.playback.position, s.playback.state), ("A-5", 0.0, PlayState::Paused), "{name}");
+        s.play();
+        s.starting = None;
+        // MusicKit is listened to again.
+        hear(&mut s, 5..6);
+        bridge(&mut s, Event::PlayState(PlayState::Playing));
+        assert!(s.playback.state.is_active(), "{name}");
+        hear(&mut s, 6..7);
+        assert_eq!(title(&s), "A-6", "{name}");
+    }
+}
+
+#[test]
+fn a_song_musickit_already_held_plays_on_to_the_end_of_its_side() {
+    let mut s = vinyl();
+    s.play_collection(&album("1", "A", 10), 0);
+    hear(&mut s, 1..5);
+    s.set_vinyl_flip(true); // in the last seconds of side A, with side B's first song handed over
+    hear(&mut s, 5..6);
+    assert_eq!(s.queue.upcoming_ids(), ["A-6", "A-7", "A-8", "A-9"]);
+}
+
+#[test]
+fn a_song_that_breaks_off_isnt_the_end_of_its_side() {
+    let mut s = by_hand(|_| {});
+    hear(&mut s, 1..5);
+    bridge(&mut s, Event::PlayState(PlayState::Playing));
+    s.starting = None;
+    (s.playback.duration, s.playback.position, s.playback.position_at) = (240.0, 100.0, None);
+    bridge(&mut s, Event::PlayState(PlayState::Stopped));
+    assert!(!s.side_over());
+}
+
+#[test]
+fn one_song_or_a_part_of_an_album_isnt_the_record_on_the_table() {
+    let mut s = State::offline();
+    let a = album("1", "A", 10);
+    let mut mix = a.tracks[..1].to_vec();
+    mix.extend(songs("b", "Two", 3));
+    s.play_list(&mix, 0, "Mix");
+    s.playback.set_state(PlayState::Playing);
+    s.set_vinyl_mode(true);
+    assert!(!s.on_table(&a));
+    s.play_collection(&a, 0);
+    assert!(s.on_table(&a) && s.queue.context.len() == 10);
+    // A greyed song is left out of what the last run saved: still that record.
+    s.queue.original.remove(3);
+    let mut greyed = a.clone();
+    greyed.tracks[3].playable = false;
+    assert!(s.on_table(&greyed));
+}
+
+#[test]
+fn a_play_waiting_for_songs_isnt_lost_and_doesnt_outlive_the_mode() {
+    let wait = |s: &mut State| s.pending_play = Some(PendingPlay { id: "l.1".into(), title: "A".into(), start: Start::At(0) });
+    let mut s = vinyl();
+    wait(&mut s);
+    s.apply_msg(Msg::WholeAlbum { id: "l.1".into(), result: Ok(None) });
+    assert!(s.pending_play.is_some(), "its songs are still to come");
+    s.set_vinyl_mode(false);
+    assert!(s.pending_play.is_none());
+
+    // The bridge stops with a question open: it is asked again later.
+    let mut s = vinyl();
+    let part = album("l.1", "A", 3);
+    s.collections.insert("l.1".into(), Load::Ready(part.clone()));
+    s.play_collection(&part, 0);
+    assert_eq!(title(&s), "");
+    s.stop_bridge();
+    s.play_collection(&part, 0);
+    assert_eq!(title(&s), "A-0", "the library's copy meanwhile");
+}
+
+#[test]
+fn live_radio_stops_when_the_mode_is_switched_on() {
+    let mut s = State::offline();
+    s.queue = PlayQueue::for_station("ra.1", "Radio", None);
+    s.playback.song = Some(Song { duration: 0.0, ..songs("r", "Live", 1).remove(0) });
+    s.playback.set_state(PlayState::Playing);
+    s.set_vinyl_mode(true);
+    assert!(s.playback.song.is_none() && s.resume.is_none() && s.queue.station.is_none());
 }
 
 #[test]

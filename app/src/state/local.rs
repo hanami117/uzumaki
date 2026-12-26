@@ -173,6 +173,10 @@ impl State {
             }
             return;
         }
+        if self.side_ends_unheard() {
+            self.toast = Some(format!("{error}. Press Play to turn the record over."));
+            return;
+        }
         self.skipped_in_row += 1;
         let next = if self.skipped_in_row < MAX_SKIPS { self.queue.advance(self.playback.repeat) } else { None };
         match next {
@@ -248,7 +252,9 @@ impl State {
             return false;
         }
         if self.at_side_end() {
-            let over = self.one_off_over();
+            // Stopped can also be a song that broke off: only at its end is the side over.
+            let p = &self.playback;
+            let over = self.one_off_over() && (state != PlayState::Stopped || p.position_now() >= p.duration - END_SLACK);
             if over {
                 self.hold_side();
             }

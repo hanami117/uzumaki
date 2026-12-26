@@ -55,6 +55,9 @@ pub struct Snapshot {
     pub shuffled: bool,
     /// The session History, oldest first.
     pub history: Vec<Song>,
+    /// Vinyl mode: the side ended with `song`, and Play turns the record over.
+    #[serde(default)]
+    pub side_over: bool,
 }
 
 impl Snapshot {
@@ -92,7 +95,7 @@ impl Snapshot {
         };
         let mut user = user;
         user.truncate(MAX_LIST);
-        Snapshot { version: VERSION, song, position: position.max(0.0), original, context, pos, user, user_playing, source, shuffled, history }
+        Snapshot { version: VERSION, song, position: position.max(0.0), original, context, pos, user, user_playing, source, shuffled, history, side_over: false }
     }
 
     /// Ready to show at start, or None when nothing of it can play here. Drops songs Apple said
@@ -132,13 +135,14 @@ impl Snapshot {
                 kept_before.saturating_sub(1)
             };
             self.position = self.position.max(0.0);
-            if self.song.duration > 0.0 && self.position >= self.song.duration {
+            if self.song.duration > 0.0 && self.position >= self.song.duration && !self.side_over {
                 self.position = 0.0;
             }
             return Some(self);
         }
         // The song is gone: the next one takes over, from the start.
         self.position = 0.0;
+        self.side_over = false;
         if let Some(next) = (!self.user.is_empty()).then(|| self.user.remove(0)) {
             self.song = next;
             self.user_playing = true;

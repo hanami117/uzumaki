@@ -70,6 +70,7 @@ impl State {
         self.pl_sync = PlaylistSync::default();
         self.folders = self.folders.reset();
         self.lib_sync = Default::default();
+        self.forget_whole(true);
         self.forget_favourites();
     }
 

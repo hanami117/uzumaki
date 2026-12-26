@@ -419,6 +419,12 @@ impl TrayCtl {
         }
         it.autoplay.setState(mark(m.autoplay));
         it.autoplay.setEnabled(m.autoplay_enabled(self.loaded));
+        // Vinyl mode: an album goes on to its end.
+        for tag in [PREVIOUS, NEXT] {
+            if let Some(item) = self.menu.as_ref().and_then(|menu| menu.itemWithTag(tag)) {
+                item.setEnabled(!m.vinyl);
+            }
+        }
     }
 
     /// The menu closed: a change it held back applies now.

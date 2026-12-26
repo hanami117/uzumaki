@@ -350,6 +350,10 @@ impl State {
         }
         self.starting = None;
         self.mark_unavailable(&song);
+        if self.side_ends_unheard() {
+            self.toast = Some(format!("“{}” isn't available on Apple Music. Press Play to turn the record over.", song.title));
+            return;
+        }
         self.skipped_in_row += 1;
         let next = if self.skipped_in_row < MAX_SKIPS { self.queue.advance(self.playback.repeat) } else { None };
         match next {

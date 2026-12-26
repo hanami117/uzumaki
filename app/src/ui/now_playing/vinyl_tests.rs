@@ -178,17 +178,27 @@ fn turned_over_by_hand_the_standing_record_shows_its_other_side() {
         d.frame(false);
     }
     assert!(steady_at(&d.turns(30), 0.0), "it stands still while the side is over");
-    assert!(d.rt.presented("np-turn-over").is_some());
+    assert!(d.rt.presented("np-side-over").is_some(), "said where the lyrics were");
     d.tap("np-turn-over");
     assert!(!d.see(|s| s.side_over()));
     assert_eq!(d.see(|s| s.queue.pos), d.see(|s| record(s, s.playback.song.as_ref().unwrap()).sides[0].len()), "the first song of side B");
     d.set(|s| s.playback.set_state(PlayState::Playing));
-    let mut flipped = false;
+    let mut flipped = 0;
     for _ in 0..240 {
         d.frame(false);
-        flipped |= d.rt.presented("np-flip").is_some();
+        // One of the two at a time, and whole: fading, they would show the sleeve through them.
+        let over = d.rt.presented("np-flip").map(|p| p.1);
+        let lying = d.rt.presented("np-lying").map_or(0.0, |p| p.1);
+        match over {
+            Some(o) if o > 0.0 => {
+                flipped += 1;
+                assert_eq!((o, lying), (1.0, 0.0), "frame {flipped} of the turn-over");
+            }
+            _ => assert_eq!(lying, 1.0),
+        }
     }
-    assert!(flipped, "it is seen turning over");
+    assert!(flipped > 20, "it is seen turning over");
+    assert!(d.rt.presented("np-side-over").is_none(), "the lyrics are back");
     assert_eq!(d.see(|s| s.ui.vinyl.on.unwrap().side), 1);
     assert!(steady(&d.turns(30)), "and plays");
     assert!(d.rt.presented("np-turn-over").is_none());
@@ -275,6 +285,22 @@ fn a_record_is_not_skipped_through() {
     let after = d.see(|s| (s.queue.pos, s.playback.heard_now()));
     assert_eq!(before, after);
     assert!(d.see(|s| s.ui.now_playing), "it doesn't close the page either");
+}
+
+/// The volume is on the page at every size, beside the lyrics too; the end of a side is said
+/// with and without them.
+#[test]
+fn a_narrow_page_keeps_its_volume_and_the_button() {
+    for size in [(1360.0, 860.0), (700.0, 900.0), (420.0, 860.0)] {
+        for tracks in [false, true] {
+            let mut d = Deckhand::new("vinyl-mode-side-over", size, |s| s.settings.now_playing_queue = tracks);
+            d.turns(40);
+            assert!(d.rt.presented("np-volume-row").is_some(), "{size:?}");
+            let ([x, y, w, h], _) = d.rt.presented("np-turn-over").unwrap_or_else(|| panic!("{size:?} {tracks}"));
+            assert!(x >= 0.0 && x + w <= size.0 && y + h <= size.1, "{size:?} {tracks}: inside the window");
+            assert_eq!(d.rt.presented("np-side-over").is_some(), !tracks);
+        }
+    }
 }
 
 /// Closed, the deck is empty: the next opening starts with a turning record, not a spin-up.

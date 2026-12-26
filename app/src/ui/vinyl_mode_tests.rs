@@ -64,8 +64,24 @@ fn the_seek_bar_only_shows_where_the_song_is() {
         let was = playing(&mut rt);
         tap(&mut rt, "seek");
         assert_eq!(playing(&mut rt), was, "{scene}");
-        assert!(see(&mut rt, |s| s.playback.seek_preview.is_none() && s.toast.is_none()));
+        assert!(see(&mut rt, |s| s.playback.seek_preview.is_none() && s.toast.is_some()), "and it says why");
     }
+}
+
+#[test]
+fn the_sidebar_and_a_refusal_lead_to_where_it_is_switched_off() {
+    let open = |rt: &mut Runtime<State>| see(rt, |s| s.ui.settings.open);
+    for size in [(1360.0, 860.0), (700.0, 700.0)] {
+        let mut rt = window("vinyl-mode-album", size);
+        tap(&mut rt, "sb-vinyl");
+        assert_eq!(open(&mut rt), Some(super::settings::Tab::Playback), "{size:?}");
+    }
+    let mut rt = window("vinyl-mode-album", (1360.0, 860.0));
+    tap(&mut rt, "seek");
+    tap(&mut rt, "toast-vinyl-settings");
+    assert_eq!(open(&mut rt), Some(super::settings::Tab::Playback));
+    assert!(see(&mut rt, |s| s.toast.is_none()));
+    assert!(window("album", (1360.0, 860.0)).presented("sb-vinyl").is_none(), "only in vinyl mode");
 }
 
 #[test]

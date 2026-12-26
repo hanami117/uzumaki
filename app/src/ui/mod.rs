@@ -440,7 +440,7 @@ fn banners(s: &State) -> El {
     }
     if let Some(t) = &s.toast {
         list.push(
-            banner("toast", PAL.nav_active).child(toast_text(t, msg(t.clone(), PAL.text))).children(restricted_help(t)).child(
+            banner("toast", PAL.nav_active).child(toast_text(t, msg(t.clone(), PAL.text))).children(restricted_help(t)).children(vinyl_help(t)).child(
                 el().key("toast-dismiss").role("button").label("Dismiss").focusable(true).size(28.0, 28.0).radius(14.0).center()
                     .hover(crate::theme::ov(0.1)).cursor(Cursor::Pointer)
                     .on_press(|s: &mut State| s.toast = None)
@@ -462,6 +462,17 @@ fn toast_text(toast: &str, first: El) -> El {
     let line = text(toast.to_string()).font(BODY14).color(PAL.text).min_w(0.0).wrap();
     let hint = text(crate::state::restricted::NOTICE_HINT).font(SMALL13).color(PAL.dim).min_w(0.0).wrap();
     col().grow(1.0).min_w(0.0).gap(2.0).child(line).child(hint)
+}
+
+/// "Settings" beside what vinyl mode refuses: where it is switched off.
+fn vinyl_help(toast: &str) -> Option<El> {
+    use crate::state::vinyl_mode::{NO_SKIPPING, WHOLE_ALBUMS};
+    [NO_SKIPPING, WHOLE_ALBUMS].contains(&toast).then(|| {
+        small_button("toast-vinyl-settings", "Settings").on_press(|s: &mut State| {
+            s.toast = None;
+            settings::open_tab(s, settings::Tab::Playback);
+        })
+    })
 }
 
 /// "Open music.apple.com" beside the explicit-content message: the web player's own settings.

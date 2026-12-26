@@ -575,6 +575,18 @@ pub fn sidebar(s: &State, rail: bool, chrome_top: f32, reduced: bool) -> El {
         )
         .child(top)
         .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
+        .children(s.vinyl_mode().then(vinyl_note))
+}
+
+/// At the bottom in vinyl mode: why so little is listed. Opens the page it is switched off on.
+fn vinyl_note() -> El {
+    row().key("sb-vinyl").role("button").label("Vinyl mode: open its settings").focusable(true).h(ROW_H + 4.0).mx(10.0).my(10.0).px(10.0).gap(10.0)
+        .center_y().radius(8.0).fill(crate::theme::ov(0.05)).hover(crate::theme::ov(0.05)).cursor(Cursor::Pointer)
+        .help("Whole albums only. Switch it off in Settings \u{2192} Playback.")
+        .on_press(|s: &mut State| super::settings::open_tab(s, super::settings::Tab::Playback))
+        .child(icon(&icons::VINYL, ICON).color(PAL.accent))
+        .child(text("Vinyl mode").font(BODY14).color(PAL.text2).grow(1.0))
+        .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(PAL.dim))
 }
 
 /// A rail entry's height; each rail row adds 1 pt of padding above and below.
@@ -738,7 +750,11 @@ fn rail_view(s: &State, chrome_top: f32, reduced: bool) -> El {
         .child(logo_tile(36.0))
         .child(toggle_button(s, "sb-toggle").mt(10.0))
         .child(settings_button(s, "sb-settings").mt(4.0).mb(12.0))
-        .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)));
+        .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
+        .children(s.vinyl_mode().then(|| {
+            rail_item("sb-vinyl".into(), "Vinyl mode: open its settings", false, icon(&icons::VINYL, RAIL_ICON).color(PAL.accent)).my(8.0)
+                .on_press(|s: &mut State| super::settings::open_tab(s, super::settings::Tab::Playback))
+        }));
     titlebar_band(col().key("sidebar").w(RAIL_W).h_full().fill(PAL.sidebar).items_center(), chrome_top)
         .child(super::narrow::bind(s, super::narrow::Target::Rail, inner, reduced))
 }

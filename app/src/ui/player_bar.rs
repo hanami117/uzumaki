@@ -60,9 +60,9 @@ fn on_seek(s: &mut State, f: f32, phase: Phase, cancelled: bool, _tx: &mut rune:
     }
 }
 
-/// A seek bar's hit area, `h` tall. Vinyl mode's only shows where the song is.
+/// A seek bar's hit area, `h` tall. Vinyl mode's only shows where the song is, and says so.
 fn seek_hit(s: &State, key: &'static str, h: f32, frac: f32) -> El {
-    if s.vinyl_mode() { el().key(key).w_full().h(h).items_center() } else { slider_hit(key, h, frac, on_seek) }
+    if s.vinyl_mode() { el().key(key).w_full().h(h).items_center().on_press(|s: &mut State| s.say_fixed()) } else { slider_hit(key, h, frac, on_seek) }
 }
 
 /// A seek bar: 16pt hit area around a 4pt track.

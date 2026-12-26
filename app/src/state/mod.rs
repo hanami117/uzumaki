@@ -1333,6 +1333,11 @@ impl State {
                     self.playback.position = 0.0;
                     self.playback.seek_target = None;
                 }
+                // MusicKit already held the first song of the next side when the record was given
+                // to the user to turn over: it plays on, to the end of that side.
+                if self.queue.hold_at.is_some_and(|end| end < self.queue.pos) {
+                    self.sync_upcoming();
+                }
             }
             Event::PlayState(state) => {
                 if state == PlayState::Playing {

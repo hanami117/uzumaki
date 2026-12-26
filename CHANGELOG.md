@@ -19,9 +19,11 @@ takes each release's notes from its section here.
   keys, media keys, the tray or `uzu` either. Pause works, and the album's page has a Start Over button. The sidebar
   keeps Search, Recently Added, Artists and Albums (and your music folders' and Subsonic server's albums); search finds
   albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album.
-  Full-screen Now Playing is the turntable. Switched off, everything is back as it was, your shuffle and repeat too.
+  Full-screen Now Playing is the turntable. The system's media controls (MPRIS, Control Center, the Windows overlay)
+  and the tray grey out what it doesn't do. "Vinyl mode" at the bottom of the sidebar leads to where it is switched off;
+  then everything is back as it was, your shuffle and repeat too.
 - **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
-  Play, or the record in Now Playing (Settings → Playback).
+  Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
 
 ## [0.5.0] - 2026-12-09
 

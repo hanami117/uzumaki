@@ -424,26 +424,35 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
     let settled = deck.flip.is_none() && side == rec.side && !s.side_over();
     let playing = s.playback.state.is_active();
     let (angle, motion) = deck.spin();
+    // On a record in the cover's colour that colour wouldn't show.
+    let played = if s.settings.vinyl_colour == VinylColour::Cover { rune::Color::WHITE } else { rune_rgb(tint(s, song)) };
     let full = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let mut record = at((MID[0] - R) * k, (MID[1] - R) * k, d, d).key("np-record").role("img")
         .label(if rec.is_album() { format!("Record, side {}", side_name(rec.side)) } else { "Record".into() });
-    if turning_over {
-        record = record.child(el().key("np-flip").size(d, d).pixels(&pixels).live_rect(&deck.rect));
-    } else {
-        record = record
-            // Black under the record while it is drawn, or fades from one to the next.
-            .child(at(1.0, 1.0, d - 2.0, d - 2.0).key("np-platter").radius(d / 2.0 - 1.0).fill(rune::color::hex("#0d0c10").unwrap_or(PAL.np_base))
-                .shadow(16.0 * k, 44.0 * k, crate::theme::shadow(0.55)))
+    // The record lies on its shadow, black under it while it is drawn, or fades from one to the
+    // next. While it is turned over it is only hidden, and changes sides unseen: a fade would
+    // show the sleeve through it, or dim it.
+    let lying = |e: El| e.opacity(if turning_over { 0.0 } else { 1.0 }).opacity_motion(Anim::INSTANT);
+    let disc = at(1.0, 1.0, d - 2.0, d - 2.0).radius(d / 2.0 - 1.0);
+    record = record
+        .child(disc.clone().key("np-shadow").shadow(16.0 * k, 44.0 * k, crate::theme::shadow(0.55)).opacity(if turning_over { 0.35 } else { 1.0 }))
+        .child(lying(full().key("np-lying"))
+            .child(disc.key("np-platter").fill(rune::color::hex("#0d0c10").unwrap_or(PAL.np_base)))
             .child(el().key("np-turn").size(d, d).rotate(angle).rotate_motion(motion).child(
                 full().key(format!("np-disc-{}-{side}", rec.id)).pixels(&pixels).transition(Transition::opacity()),
             ).children(label_motion(s, song, d)))
-            .child(ring("np-played", d, OUTER, rec.needle(), rune_rgb(tint(s, song)).alpha(if settled { 0.13 } else { 0.0 })))
+            .child(ring("np-played", d, OUTER, rec.needle(), played.alpha(if settled { 0.13 } else { 0.0 })))
             .children(rec.is_album().then(|| {
                 let ends = rec.ends(rec.side);
                 let from = if rec.cut == 0 { 0.0 } else { ends[rec.cut - 1] };
-                ring("np-band", d, radius_at(from) - 0.006, radius_at(ends[rec.cut]) + 0.006, rune::Color::WHITE.alpha(if settled { 0.085 } else { 0.0 }))
+                ring("np-band", d, radius_at(from) - 0.006, radius_at(ends[rec.cut]) + 0.006, rune::Color::WHITE.alpha(if settled { 0.12 } else { 0.0 }))
             }))
-            .children(parts.as_ref().map(|p| full().key("np-light").pixels(&p.light)))
+            .children(parts.as_ref().map(|p| full().key("np-light").pixels(&p.light))));
+    if turning_over {
+        let edge = |key: &'static str, px: &rune::Pixels| el().key(key).size(d, d).pixels(px).live_rect(&deck.rect).transition(Transition::none());
+        record = record.child(edge("np-flip", &pixels)).children(parts.as_ref().map(|p| edge("np-flip-light", &p.light)));
+    } else {
+        record = record
             // The song under the pointer. Nothing to press, a record isn't skipped through; but
             // at the end of its side a press turns it over.
             .child(turned(s, full().key("np-grooves").radius(d / 2.0))
@@ -495,16 +504,30 @@ fn turned(s: &State, e: El) -> El {
     if s.side_over() { e.cursor(rune::Cursor::Pointer).on_press(|s: &mut State| s.play()) } else { e }
 }
 
-/// "Turn over to side B", where the side and song are said until it is.
+/// "Turn over to side B".
 fn turn_over(rec: &Record) -> El {
     let label = format!("Turn over to side {}", side_name(rec.side + 1));
-    row().w_full().center_y().child(
-        row().key("np-turn-over").role("button").label(label.clone()).focusable(true).h(36.0).px(16.0).gap(8.0).center().radius(18.0)
-            .fill(PAL.accent).hover(crate::theme::ov(0.08)).press(rune::Color::BLACK.alpha(0.12)).cursor(rune::Cursor::Pointer)
-            .on_press(|s: &mut State| s.play())
-            .child(icon(&icons::TURN_OVER, 15.0).color(PAL.ink))
-            .child(text(label).font(TextStyle::new(14.0, 600.0)).color(PAL.ink).truncate()),
-    )
+    row().key("np-turn-over").role("button").label(label.clone()).focusable(true).h(36.0).px(16.0).gap(8.0).center().radius(18.0)
+        .fill(PAL.accent).hover(crate::theme::ov(0.08)).press(rune::Color::BLACK.alpha(0.12)).cursor(rune::Cursor::Pointer)
+        .on_press(|s: &mut State| s.play())
+        .child(icon(&icons::TURN_OVER, 16.0).color(PAL.ink))
+        .child(text(label).font(TextStyle::new(14.0, 600.0)).color(PAL.ink).truncate())
+}
+
+/// The end of a side, where the lyrics are otherwise: what happened, what comes next, and the
+/// button for it.
+fn side_over(rec: &Record, narrow: bool, w: f32) -> El {
+    let next = rec.sides.get(rec.side + 1).map(|side| {
+        let mins = (side.iter().map(|c| c.secs).sum::<f64>() / 60.0).round().max(1.0);
+        let songs = if side.len() == 1 { "1 song".into() } else { format!("{} songs", side.len()) };
+        let mins = if mins == 1.0 { "1 minute".into() } else { format!("{mins} minutes") };
+        format!("Press the record when you\u{2019}re ready to turn it over. Side {} has {songs}, {mins}.", side_name(rec.side + 1))
+    });
+    let c = col().key("np-side-over").gap(14.0).items_start().justify_center().px(14.0).min_h(0.0).transition(Transition::opacity())
+        .child(text(format!("Side {} is over", side_name(rec.side))).font(H1).color(PAL.text))
+        .children(next.map(|n| text(n).font(TextStyle::new(16.0, 400.0)).color(PAL.muted).wrap()))
+        .child(turn_over(rec).mt(8.0));
+    if narrow { c.w_full().grow(1.0) } else { c.w(w.min(460.0)).h_full() }
 }
 
 /// The record's own colour: the cover's, or that of the tile shown without one.
@@ -577,8 +600,8 @@ pub fn track_list(rec: &Record, at: &str, narrow: bool, w: f32, cx: &Cx<State>) 
     let c = col().key(format!("{at}-tracks")).min_h(0.0);
     let c = if narrow { c.w_full().grow(1.0) } else { c.w(w.min(520.0)).h_full() };
     c.child(col().key(scroller).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0)
-        // Short lists sit in the middle, beside the record.
-        .child(col().w_full().min_h(view_h).justify_center().child(body)))
+        // Beside the record, short lists sit in the middle.
+        .child(if narrow { body } else { col().w_full().min_h(view_h).justify_center().child(body) }))
 }
 
 /// Everything on the page but the background and the close button. `side`: the lyrics or the
@@ -595,15 +618,26 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
         .child(play_pause(s, "np-play-pause", PLAY))
         .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
     let buttons = row().key("np-buttons").gap(6.0).center_y().children(secondary_buttons(s, rec.is_album()));
-    let place = el().grow(1.0).min_w(0.0).child(if s.side_over() { turn_over(&rec) } else { place(&rec, known, !narrow && w < 500.0) });
+    // The panel says that a side is over; without it (or with the songs in it) the button is here.
+    let over = s.side_over();
+    let in_panel = over && side && !queue;
+    let place = el().grow(1.0).min_w(0.0).child(match over {
+        true if in_panel => row().key("np-side").w_full().gap(5.0).center_y()
+            .child(text(format!("Side {}", side_name(rec.side))).font(TextStyle::new(14.0, 600.0)).color(PAL.text2))
+            .child(text("\u{b7} finished").font(TextStyle::new(14.0, 400.0)).color(PAL.muted)),
+        true => row().w_full().center_y().child(turn_over(&rec)),
+        false => place(&rec, known, !narrow && w < 500.0),
+    });
     // What is left for the lyrics or the songs, beside the turntable or under it.
     let room = if narrow {
-        [win[0] - 40.0, win[1] - 112.0 - TABLE[1] * k - PLAY - 40.0]
+        [win[0] - 40.0, win[1] - 142.0 - TABLE[1] * k - PLAY - 40.0]
     } else {
         [(win[0] - 152.0 - w).min(640.0), win[1] - 72.0]
     };
     let panel = |narrow: bool| {
-        if queue && rec.is_album() {
+        if in_panel {
+            side_over(&rec, narrow, room[0])
+        } else if queue && rec.is_album() {
             track_list(&rec, "np", narrow, room[0], cx)
         } else if queue {
             queue_panel(s, narrow, cx)
@@ -615,8 +649,8 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
     if narrow {
         let foot = row().w_full().h(40.0).gap(12.0).center_y().child(place).child(buttons);
         let c = col().w_full().h_full().px(20.0).pt(56.0).pb(20.0).gap(12.0).items_center()
-            .child(table(s, cx, song, &rec, k)).child(head).child(foot);
-        return if side { c.child(panel(true)) } else { c.child(volume_row(s)).children(note) };
+            .child(table(s, cx, song, &rec, k)).child(head).child(foot).child(volume_row(s));
+        return if side { c.child(panel(true)) } else { c.justify_center().children(note) };
     }
     let foot = row().w_full().h(40.0).gap(16.0).center_y().child(place).children(note)
         .child(wheel_volume(row().key("np-volume-row").w((w - 330.0).clamp(84.0, 150.0)).gap(TIME_GAP).center_y()

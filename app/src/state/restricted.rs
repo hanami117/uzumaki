@@ -76,6 +76,9 @@ impl State {
         self.starting = None;
         self.mark_explicit(&song);
         self.block_explicit();
+        if self.side_ends_unheard() {
+            return;
+        }
         self.skipped_in_row += 1;
         let next = if self.skipped_in_row < MAX_SKIPS { self.next_allowed() } else { None };
         match next {
