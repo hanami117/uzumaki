@@ -191,6 +191,19 @@ pub(super) fn place_y(at: f32, h: f32, win_h: f32) -> f32 {
     }
 }
 
+/// The tallest the list of playlists gets; a longer one scrolls.
+const PLAYLISTS_H: f32 = 480.0;
+
+/// Top and height of the "Add to Playlist" list with `n` playlists (`two_kinds`: Apple's and
+/// Uzumaki's, with a line between them) beside its item at `at`: moved up as far as it takes to
+/// stay in a window `win_h` tall, so its end can always be scrolled to.
+fn place_playlists(at: f32, n: usize, two_kinds: bool, win_h: f32) -> (f32, f32) {
+    // New Playlist… and a line, then the playlists (or one line saying there are none).
+    let rows = 12.0 + (1 + n.max(1)) as f32 * ITEM_H + if two_kinds { 18.0 } else { 9.0 };
+    let h = rows.min(PLAYLISTS_H).min(win_h - 16.0);
+    (at.min(win_h - h - 8.0).max(8.0), h)
+}
+
 pub(super) fn sep() -> El {
     el().w_full().h(1.0).fill(PAL.chip_hover).my(4.0)
 }
@@ -460,8 +473,8 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
     if let (true, Some(sub_y)) = (m.sub, sub_y) {
         // Beside the main panel, or on its left near the right edge; top aligned with its item.
         let sx = if x + 2.0 * W + 12.0 > win[0] { x - W - 4.0 } else { x + W + 4.0 };
-        let sy = y + sub_y;
-        let sy = sy.min(win[1] - 120.0).max(8.0);
+        let two_kinds = list_has_apple(s) && lists.iter().any(|c| crate::mixed::is_uzu_id(&c.id));
+        let (sy, h) = place_playlists(y + sub_y, lists.len(), two_kinds, win[1]);
         let mut list = col().w_full().gap(0.0).child(
             item("menu-new-playlist".into(), "New Playlist\u{2026}", false)
                 .on_press(|s: &mut State| act(s, |s, m| super::new_playlist::open(s, m.songs.clone()))),
@@ -493,8 +506,8 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
             }));
         }
         layer = layer.child(
-            panel(sx, sy).max_h(300.0).child(
-                col().key("menu-playlists").w_full().max_h(288.0).scroll(ScrollSpec { stick_bottom: false }).child(list),
+            panel(sx, sy).max_h(h).child(
+                col().key("menu-playlists").w_full().max_h(h - 12.0).scroll(ScrollSpec { stick_bottom: false }).child(list),
             ),
         );
     }
@@ -745,6 +758,36 @@ mod tests {
             rt.key(rune::KeyEvent { key: rune::Key::Delete, mods: Default::default() });
             settle(rt);
         });
+    }
+
+    /// The live bug: opened low in the window, the list of playlists went on below its bottom edge,
+    /// and scrolling didn't reach the last ones.
+    #[test]
+    fn every_playlist_of_add_to_playlist_can_be_reached() {
+        for (size, n) in [((1180.0, 900.0), 40), ((1180.0, 900.0), 3), ((700.0, 420.0), 40)] {
+            let mut s = State::offline();
+            (crate::scenes::SCENES.iter().find(|(n, _)| *n == "playlist").unwrap().1)(&mut s);
+            let one = s.library_playlists.items.iter().find(|c| !c.favorites).unwrap().clone();
+            s.library_playlists.items = (0..n)
+                .map(|i| crate::models::Collection { id: format!("p.x{i}"), title: format!("List {i}"), editable: true, ..one.clone() })
+                .collect();
+            let song = s.playback.song.clone().unwrap();
+            // The player bar's menu: at the very bottom, opening upwards.
+            super::open_song(&mut s, song, super::MenuContext::NowPlaying, [60.0, size.1 - 30.0]);
+            s.ui.menu.as_mut().unwrap().sub = true;
+            let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+            settle(&mut rt);
+            let list = rt.presented("menu-playlists").unwrap().0;
+            assert!(list[1] >= 8.0 && list[1] + list[3] <= size.1 - 8.0, "{n} in {size:?}: {list:?}");
+            assert!(rt.find("menu-new-playlist").is_some());
+            for _ in 0..60 {
+                rt.wheel(list[0] + 40.0, list[1] + list[3] / 2.0, -200.0);
+                rt.frame(1.0 / 60.0);
+            }
+            settle(&mut rt);
+            let last = rt.presented(&format!("menu-pl-p.x{}", n - 1)).expect("the last one").0;
+            assert!(last[1] >= list[1] && last[1] + last[3] <= list[1] + list[3] + 0.5, "{n} in {size:?}: {last:?} in {list:?}");
+        }
     }
 
     #[test]
