@@ -63,6 +63,8 @@ pub enum View {
     Albums,
     Songs,
     Search,
+    /// The albums a search finds in vinyl mode.
+    FoundAlbums,
 }
 
 const SONG_MODES: &[(char, Key)] = &[('t', Key::Title), ('a', Key::Artist), ('l', Key::Album), ('d', Key::Duration)];
@@ -70,11 +72,13 @@ const PLAYLIST_MODES: &[(char, Key)] = &[('n', Key::Name), ('c', Key::Count)];
 const ALBUM_MODES: &[(char, Key)] = &[('n', Key::Name), ('a', Key::Artist), ('y', Key::Year)];
 
 impl View {
+    pub const ALL: [View; 5] = [View::Playlists, View::Albums, View::Songs, View::Search, View::FoundAlbums];
+
     /// The popup's title.
     pub fn title(self) -> &'static str {
         match self {
             View::Playlists => "Sort playlists",
-            View::Albums => "Sort albums",
+            View::Albums | View::FoundAlbums => "Sort albums",
             View::Songs | View::Search => "Sort songs",
         }
     }
@@ -85,7 +89,7 @@ impl View {
             View::Playlists => "playlists",
             View::Albums => "albums",
             View::Songs => "songs",
-            View::Search => "search results",
+            View::Search | View::FoundAlbums => "search results",
         }
     }
 
@@ -93,7 +97,7 @@ impl View {
     pub fn modes(self) -> &'static [(char, Key)] {
         match self {
             View::Playlists => PLAYLIST_MODES,
-            View::Albums => ALBUM_MODES,
+            View::Albums | View::FoundAlbums => ALBUM_MODES,
             View::Songs | View::Search => SONG_MODES,
         }
     }
@@ -147,6 +151,7 @@ pub struct Prefs {
     pub albums: Option<Sort>,
     pub songs: Option<Sort>,
     pub search: Option<Sort>,
+    pub found_albums: Option<Sort>,
 }
 
 impl Prefs {
@@ -156,6 +161,7 @@ impl Prefs {
             View::Albums => self.albums,
             View::Songs => self.songs,
             View::Search => self.search,
+            View::FoundAlbums => self.found_albums,
         }
     }
 
@@ -165,12 +171,13 @@ impl Prefs {
             View::Albums => self.albums = sort,
             View::Songs => self.songs = sort,
             View::Search => self.search = sort,
+            View::FoundAlbums => self.found_albums = sort,
         }
     }
 
     /// Drops choices whose key doesn't belong to the view (a hand-edited file).
     fn checked(mut self) -> Self {
-        for view in [View::Playlists, View::Albums, View::Songs, View::Search] {
+        for view in View::ALL {
             if let Some(s) = self.get(view) {
                 if s.key != Key::Original && !view.modes().iter().any(|(_, k)| *k == s.key) {
                     self.set(view, None);
@@ -429,7 +436,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("nested").join("uzu.json");
         assert_eq!(load(&path), Prefs::default());
-        let prefs = Prefs { playlists: by(Key::Name, true), albums: None, songs: by(Key::Duration, false), search: by(Key::Artist, false) };
+        let prefs = Prefs { playlists: by(Key::Name, true), albums: None, songs: by(Key::Duration, false), search: by(Key::Artist, false), found_albums: by(Key::Year, true) };
         save(&path, &prefs); // creates the directories
         assert_eq!(load(&path), prefs);
         // Other keys in the file survive a save.

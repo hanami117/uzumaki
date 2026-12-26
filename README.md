@@ -285,6 +285,7 @@ uzu playlists            # a numbered list; `uzu play <n|name>` plays one
 uzu playlist add-local <n|name> <file>   # a local file into a playlist (on this computer only)
 uzu albums [filter]      # `uzu play -a <n|name>` plays an album
 uzu search <words>       # then `uzu pick <n>`, `uzu insert <n>` (play next), `uzu add <n>`
+                         # in vinyl mode it finds albums: `uzu play <n>`
 uzu queue                # Up Next; `uzu jump <n>`, `uzu move <from> <to>`, `uzu del <n>`
 uzu stats [week|month|year|all]  # your listening: time, plays, top songs, artists, albums
 uzu sync                 # Sync Library: fetch your library again now (and your Subsonic server's)

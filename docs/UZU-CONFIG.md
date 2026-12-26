@@ -160,9 +160,9 @@ also switches panes, so if you change `history`, the old `h` stops switching pan
 The `lyrics` key is `l`. On the Playlists and Albums screens, `l` also switches panes. If you
 change `lyrics`, the old `l` stops switching panes there too. The arrow keys still work.
 
-In vinyl mode the Queue screen lists the record's songs by side, and the Playlists and Search screens are gone
-(their numbers stay the same: `4` is still Albums). The keys that skip, seek, shuffle or edit the queue do
-nothing there.
+In vinyl mode the Queue screen lists the record's songs by side, Search finds albums, and the Playlists screen
+is gone (the numbers stay the same: `4` is still Albums). The keys that skip, seek, shuffle or edit the queue
+do nothing there.
 
 ## [theme]: change the colours
 

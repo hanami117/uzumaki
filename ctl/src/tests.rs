@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use uzumaki_ctl::{serve, Client, CollectionInfo, Kind, PlayState, Queue, Reply, Request, Server, SongInfo, Status};
+use uzumaki_ctl::{serve, Client, CollectionInfo, Kind, PickAction, PlayState, Queue, Reply, Request, Server, SongInfo, Status};
 
 use crate::cli;
 use crate::run::{self, Env, Fail, Term, Timing};
@@ -754,6 +754,11 @@ pub(crate) fn turntable(t: Arc<Mutex<Turntable>>, log: Arc<Mutex<Vec<Request>>>)
             }
             Request::PlayCollection { .. } => Reply::Status(t.status()),
             Request::Playlists if t.on => Reply::Collections { items: vec![] },
+            Request::Search { albums: false, .. } if t.on => Reply::Error { message: "Vinyl mode plays whole albums only.".into() },
+            Request::Search { query, .. } if t.on && query == "nothing" => Reply::Collections { items: vec![] },
+            Request::Search { .. } if t.on => Reply::Collections {
+                items: [("900", "Homework"), ("901", "Discovery"), ("902", "Alive 2007")].map(|(id, title)| CollectionInfo { count: Some(14), ..collection(Kind::Album, id, title, "Daft Punk", false) }).into(),
+            },
             req => library(req),
         }
     }
@@ -812,6 +817,36 @@ fn the_numbers_of_a_record_are_its_songs() {
     assert_eq!(jump, Some(Request::Jump { index: 3, id: Some("r6".into()) }));
     let (r, _) = drive(&path, "play 1");
     assert!(r.unwrap_err().msg.contains("no longer in the queue"), "played already");
+}
+
+/// In vinyl mode a search finds albums, and their numbers play them.
+#[test]
+fn a_search_in_vinyl_mode_finds_albums() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let t = Arc::new(Mutex::new(Turntable::new()));
+    let path = socket("vinyl-search");
+    let _server = serve(&path, turntable(t.clone(), log.clone())).unwrap();
+    let played = || log.lock().unwrap().iter().rev().find(|r| matches!(r, Request::PlayCollection { .. })).cloned();
+    let album = |id: &str| Some(Request::PlayCollection { kind: Kind::Album, id: id.into(), index: None, order: None, song_id: None });
+    let (r, out) = drive(&path, "search daft punk");
+    r.unwrap();
+    assert_eq!(out, "  1  Homework    Daft Punk  14 songs\n  2  Discovery   Daft Punk  14 songs\n  3  Alive 2007  Daft Punk  14 songs\n");
+    drive(&path, "play 2").0.unwrap();
+    assert_eq!(played(), album("901"));
+    drive(&path, "pick 3").0.unwrap();
+    assert_eq!(played(), album("902"));
+    let said = |cmd: &str| drive(&path, cmd).0.unwrap_err().msg;
+    assert_eq!(said("play 4"), "uzu: the last list has only 3 albums");
+    assert_eq!(said("pick 1 2"), "uzu: the last search found albums, and one plays at a time: uzu play <n>");
+    assert_eq!(said("add 1"), "uzu: the last search found albums, not songs for the queue: uzu play <n> plays one");
+    assert!(!log.lock().unwrap().iter().any(|r| matches!(r, Request::Pick { .. })));
+    assert_eq!(drive(&path, "search nothing").1, "no albums found for 'nothing'\n");
+
+    // The mode off: songs again, picked as ever.
+    t.lock().unwrap().on = false;
+    assert!(drive(&path, "search daft punk").1.contains("Instant Crush"));
+    drive(&path, "add 1").0.unwrap();
+    assert!(matches!(log.lock().unwrap().iter().rev().find(|r| matches!(r, Request::Pick { .. })), Some(Request::Pick { action: PickAction::Add, .. })));
 }
 
 /// An app from before vinyl mode answers "bad request".

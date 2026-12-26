@@ -325,8 +325,8 @@ the cover whenever there is room (about 70 columns), under it in a narrower one;
 'uzu cover-info' shows what the terminal answered and which way was picked.
 In a pipe it prints the status. If Uzumaki isn't running, uzu starts it hidden (to the tray);
 pause, flip and a bare vol don't (nothing plays without it).
-In vinyl mode the queue screen shows the record's songs by side, and the Playlists and Search
-screens are gone; V switches the mode on and off, T turns the record over.
+In vinyl mode the queue screen shows the record's songs by side, Search finds albums, and the
+Playlists screen is gone; V switches the mode on and off, T turns the record over.
 
   status                      what plays now (the default when piped)
   status --line               one line for a status bar, from status_format in uzu.toml
@@ -358,7 +358,8 @@ screens are gone; V switches the mode on and off, T turns the record over.
   albums [<filter>]           album <album>
   history <n>                 replay a History entry (oldest first)
   queue [-a]                  jump <n|title>  move <from> <to>  del <n...>  (n: numbers from queue)
-  search <words>              pick <n...>  insert <n...>  add <n...>
+  search <words>              pick <n...>  insert <n...>  add <n...>  (vinyl mode: finds albums,
+                              and play <n> plays one)
   watch                       the interactive screen in a terminal (same as plain uzu); piped: live status
   show                        show the window
   start                       start Uzumaki in the background (as a systemd user service when it can)

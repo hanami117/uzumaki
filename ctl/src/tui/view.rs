@@ -328,8 +328,10 @@ fn hints(app: &App) -> &'static [&'static str] {
     if app.vinyl() {
         // Nothing is skipped, queued or moved.
         return match app.screen {
-            Screen::Queue => &["Space play/pause", "T turn over", "V vinyl off", "4 albums", "/ filter", "F view", "q quit"],
+            Screen::Queue => &["Space play/pause", "T turn over", "V vinyl off", "3 search", "4 albums", "/ filter", "F view", "q quit"],
             Screen::Lyrics => &["Space play/pause", "T turn over", "w words/lines", "j/k scroll", "g follow", "V vinyl off", "Esc back", "q quit"],
+            Screen::Search if !app.search.shows_albums() => &["Space play/pause", "/ new query", "V vinyl off", "Esc back", "q quit"],
+            Screen::Search => &["Space play/pause", "P play album", "Tab pane", "/ new query", ", sort", "V vinyl off", "Esc back", "q quit"],
             _ => &["Space play/pause", "P play album", "Tab pane", "/ filter", ", sort", "R reload", "V vinyl off", "Esc back", "q quit"],
         };
     }
@@ -484,10 +486,14 @@ const NOT_IN_VINYL: &[&str] = &["n  p", "f  b", "s  r", "A", "Left  Right", "Lef
 /// The help's rows on this screen.
 fn help_rows(app: &App) -> Vec<(&'static str, &'static str)> {
     let vinyl = app.vinyl();
-    let own = help_for(app.screen).iter().filter(|(k, _)| !vinyl || app.screen == Screen::Albums || !NOT_IN_VINYL.contains(k));
+    // Search has the panes of the Albums screen then.
+    let panes = vinyl && matches!(app.screen, Screen::Search | Screen::Albums);
+    let own = help_for(if panes { Screen::Albums } else { app.screen }).iter().filter(|(k, _)| !vinyl || panes || !NOT_IN_VINYL.contains(k));
     let common = HELP_COMMON.iter().filter(|(k, _)| !vinyl || !NOT_IN_VINYL.contains(k));
     let words = |&(k, d): &(&'static str, &'static str)| match (vinyl, k) {
-        (true, "1 2 3 4 5") => ("1 4 5", "queue/albums/lyrics"),
+        (true, "1 2 3 4 5") => ("1 3 4 5", "queue/search/albums/lyrics"),
+        (true, "/") if app.screen == Screen::Search => (k, "type a new query (Enter runs it)"),
+        (true, "R") if app.screen == Screen::Search => (k, "search again"),
         (true, "Enter") => ("Enter", "open the list / play the album"),
         (true, "Home End  g G") => (k, "first / last row"),
         _ => (k, d),
@@ -694,7 +700,7 @@ pub fn draw(f: &mut Frame, app: &App, now: Instant) {
         match app.screen {
             Screen::Queue => draw_queue(f, content, app),
             Screen::Playlists | Screen::Albums => browse::draw(f, content, app.browse(app.screen), playing),
-            Screen::Search => search::draw(f, content, &app.search, playing),
+            Screen::Search => search::draw(f, content, &app.search, playing, app.vinyl()),
             Screen::Lyrics => draw_lyrics(f, content, app, now),
         }
     }

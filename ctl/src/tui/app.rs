@@ -86,9 +86,9 @@ impl Screen {
         }
     }
 
-    /// Vinyl mode has no playlists, and nothing to search songs for.
+    /// Vinyl mode has no playlists (its search finds albums).
     pub fn in_vinyl(self) -> bool {
-        !matches!(self, Screen::Playlists | Screen::Search)
+        self != Screen::Playlists
     }
 
     /// Screen rows above the table's first song row: the frame, the column header (search adds
@@ -251,7 +251,7 @@ impl App {
 
     /// Each view's sort: the remembered pick, else `[defaults] sort_*` of the config.
     fn refresh_sorts(&mut self) {
-        for view in [View::Playlists, View::Albums, View::Songs, View::Search] {
+        for view in View::ALL {
             let sort = self.picked.get(view).or(self.config.sorts.get(view));
             self.sorts.set(view, sort);
             self.apply_sort(view, sort);
@@ -266,8 +266,9 @@ impl App {
         match view {
             View::Playlists => self.browse[0].set_sort(Focus::Left, sort),
             View::Albums => self.browse[1].set_sort(Focus::Left, sort),
-            View::Songs => self.browse.iter_mut().for_each(|b| b.set_sort(Focus::Right, sort)),
+            View::Songs => self.browse.iter_mut().chain([&mut self.search.found]).for_each(|b| b.set_sort(Focus::Right, sort)),
             View::Search => self.search.set_sort(sort),
+            View::FoundAlbums => self.search.found.set_sort(Focus::Left, sort),
         }
     }
 
@@ -284,6 +285,8 @@ impl App {
     fn sort_view(&self) -> Option<View> {
         match self.screen {
             Screen::Queue | Screen::Lyrics => None,
+            Screen::Search if self.search.shows_albums() => Some(if self.search.found.focus == Focus::Left { View::FoundAlbums } else { View::Songs }),
+            Screen::Search if self.vinyl() => Some(View::FoundAlbums),
             Screen::Search => Some(View::Search),
             Screen::Playlists | Screen::Albums => Some(match (self.browse(self.screen).focus, self.screen) {
                 (Focus::Right, _) => View::Songs,
@@ -354,11 +357,14 @@ impl App {
             return;
         }
         self.browse.iter_mut().for_each(Browse::forget);
+        self.search.mode_changed();
         if !self.screens().contains(&self.screen) {
             self.sorting = None;
             self.goto(Screen::Albums, be, now);
         } else if matches!(self.screen, Screen::Playlists | Screen::Albums) {
             self.load_collections(self.screen, be, now);
+        } else if self.screen == Screen::Search {
+            self.search.opened(&mut *self.jobs);
         }
     }
 
@@ -993,6 +999,9 @@ impl App {
             let i = usize::from(self.screen == Screen::Albums);
             self.browse[i].tick(now, &mut *self.jobs);
         }
+        if self.screen == Screen::Search && self.search.albums {
+            self.search.found.tick(now, &mut *self.jobs);
+        }
         talked |= self.lyrics_tick(be, now);
         self.track_solo();
         talked | self.drain(now)
@@ -1045,16 +1054,22 @@ impl App {
         let any = !done.is_empty();
         for d in done {
             match d {
-                Done::Tracks { kind, id, result } => self.browse[usize::from(kind == Kind::Album)].got(id, result),
+                Done::Tracks { kind, id, result } => {
+                    for b in [&mut self.browse[usize::from(kind == Kind::Album)], &mut self.search.found] {
+                        if b.kind == kind && b.waits_for(&id) {
+                            b.got(id.clone(), result.clone());
+                        }
+                    }
+                }
                 Done::Cover { key, kitty_id, result } => self.cover.done(key, kitty_id, result),
                 Done::Search { seq, result } => {
                     let failed = result.as_ref().err().cloned();
-                    if self.search.done(seq, result) {
+                    if self.search.done(seq, result, now) {
                         match failed {
                             Some(e) => self.set_message(format!("Search failed: {e}"), now),
                             None => {
                                 if let Some(path) = &self.last {
-                                    last::save(path, &Last::Search { ids: self.search.results.iter().map(|s| s.id.clone()).collect() });
+                                    last::save(path, &Last::Search { ids: self.search.ids(), albums: self.search.albums });
                                 }
                             }
                         }
@@ -1070,7 +1085,7 @@ impl App {
         self.screen = screen;
         match screen {
             Screen::Queue => self.queue_dirty = true,
-            Screen::Search => self.search.opened(),
+            Screen::Search => self.search.opened(&mut *self.jobs),
             Screen::Lyrics => self.lyrics.reopened(),
             Screen::Playlists | Screen::Albums => {
                 if !self.browse(screen).loaded() {
@@ -1206,7 +1221,11 @@ impl App {
                 } else if comma {
                     self.open_sort(now);
                 } else if !self.common_key(key.code, be, now) {
-                    let out = self.search.key(key.code);
+                    if matches!(key.code, KeyCode::Char('a' | 'N')) && self.refused(WHOLE_ALBUMS, now) {
+                        return;
+                    }
+                    let out = self.search.key(key.code, &mut *self.jobs, now);
+                    let out = self.whole_record(out, now);
                     self.apply(out, be, now);
                 }
             }
@@ -1268,7 +1287,12 @@ impl App {
 
     /// The keys every screen shares. Returns true when the key was one of them.
     fn common_key(&mut self, code: KeyCode, be: &mut dyn Backend, now: Instant) -> bool {
-        let seeks = matches!(code, KeyCode::Left | KeyCode::Right) && matches!(self.screen, Screen::Queue | Screen::Search | Screen::Lyrics);
+        let seeks = matches!(code, KeyCode::Left | KeyCode::Right)
+            && match self.screen {
+                Screen::Queue | Screen::Lyrics => true,
+                Screen::Search => !self.search.shows_albums(),
+                Screen::Playlists | Screen::Albums => false, // between the panes
+            };
         if (seeks || matches!(code, KeyCode::Char('n' | 'p' | 's' | 'r' | 'A' | 'f' | 'b'))) && self.refused(NO_SKIPPING, now) {
             return true;
         }
@@ -1666,7 +1690,7 @@ impl App {
                 _ => return,
             };
             match self.screen {
-                Screen::Search if !self.search.typing => self.search.scroll(delta),
+                Screen::Search if !self.search.typing => self.search.scroll(delta, now),
                 Screen::Lyrics => self.scroll_lyrics(delta, now),
                 Screen::Playlists | Screen::Albums => {
                     let i = usize::from(self.screen == Screen::Albums);

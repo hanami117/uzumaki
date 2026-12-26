@@ -280,7 +280,15 @@ pub enum Request {
     /// Searches Apple Music's catalog for songs. The app remembers the results for `Pick` (those
     /// of its last few searches, whoever asked).
     /// Replies `Songs`.
-    Search { query: String },
+    ///
+    /// `albums`: the client can list albums. In vinyl mode the app then searches for those (no
+    /// singles) and replies `Collections`; they play with `PlayCollection`. Without it (old
+    /// clients) vinyl mode refuses a search. Older apps ignore it.
+    Search {
+        query: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        albums: bool,
+    },
     /// Acts on songs of the last `Search` (0-based, in the order given). Replies `Status`.
     ///
     /// `ids`: the picked songs' ids, as the client's search listed them. The app then takes them
@@ -1405,12 +1413,16 @@ mod tests {
     fn serve_answers_in_order_and_cleans_up() {
         let path = temp_socket("order");
         let server = serve(&path, |req| match req {
-            Request::Search { query } => Reply::Songs { songs: vec![SongInfo { title: query, ..Default::default() }] },
+            Request::Search { query, .. } => Reply::Songs { songs: vec![SongInfo { title: query, ..Default::default() }] },
             _ => Reply::Error { message: "nope".into() },
         })
         .unwrap();
         let mut c = Client::connect_to(&path).unwrap();
-        let r = c.request(&Request::Search { query: "abc".into() }).unwrap();
+        // Without `albums` a search is what older clients send, and theirs reads as one.
+        let old = Request::Search { query: "abc".into(), albums: false };
+        assert_eq!(serde_json::from_str::<Request>(&serde_json::to_string(&old).unwrap()).unwrap(), old);
+        assert!(!serde_json::to_string(&old).unwrap().contains("albums"));
+        let r = c.request(&Request::Search { query: "abc".into(), albums: true }).unwrap();
         assert!(matches!(r, Reply::Songs { ref songs } if songs[0].title == "abc"));
         let r = c.request(&Request::Status).unwrap();
         assert_eq!(r, Reply::Error { message: "nope".into() });

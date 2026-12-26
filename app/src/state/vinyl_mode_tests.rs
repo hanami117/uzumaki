@@ -263,6 +263,9 @@ fn singles_are_not_records() {
     assert!(s.is_record(&album("1", "Four Songs - EP", 4)));
     assert!(!s.is_record(&album("1", "One Song - Single", 1)));
     assert!(!s.is_record(&coll(CollectionKind::Playlist, "p.1", "Mix", Vec::new())));
+    // What `uzu search` lists.
+    let found = s.ctl_found(&[album("1", "One Song - Single", 1), album("2", "A", 10)]);
+    assert_eq!(found.iter().map(|c| (c.id.as_str(), c.title.as_str(), c.count)).collect::<Vec<_>>(), [("2", "A", Some(10))]);
     // Files: by how much there is (180 s each).
     let mut files = vec![track("/m/A/1.flac", "One", "Ann", "Short", "", None, Some(1))];
     files.extend((1..=5).map(|i| track(&format!("/m/B/{i}.flac"), "T", "Ann", "Long", "", None, Some(i))));

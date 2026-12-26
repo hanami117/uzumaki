@@ -363,6 +363,11 @@ impl State {
         self.library_albums.items.iter().filter(|c| listed(c)).map(|c| self.info_with_count(c)).collect()
     }
 
+    /// What `uzu search` lists in vinyl mode: the albums found, as on the Search page (no singles).
+    pub fn ctl_found(&self, albums: &[Collection]) -> Vec<ctl::CollectionInfo> {
+        albums.iter().filter(|c| self.is_record(c)).map(collection_info).collect()
+    }
+
     fn info_with_count(&self, c: &Collection) -> ctl::CollectionInfo {
         let mut info = collection_info(c);
         if info.count.is_none() {
