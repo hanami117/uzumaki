@@ -410,16 +410,36 @@ pub fn open_new_playlist(s: &mut State, at: [f32; 2]) {
     open(s, at, items);
 }
 
+/// The open menu's labels ("" for a separator).
+#[cfg(test)]
+pub fn labels(s: &State) -> Vec<String> {
+    s.ui.ctx.iter().flat_map(|m| m.items.iter().map(|i| i.label.clone())).collect()
+}
+
 /// Right-click on a sidebar entry.
 pub fn open_nav(s: &mut State, id: &'static str, label: &'static str, at: [f32; 2]) {
-    let items = vec![
+    open(s, at, nav_items(id, label));
+}
+
+fn nav_items(id: &'static str, label: &'static str) -> Vec<CtxItem> {
+    vec![
         it(format!("Hide “{label}” from Sidebar"), move |s| {
             s.set_nav_hidden(id, true);
             s.toast = Some(format!("“{label}” is hidden. Settings → General → Sidebar shows it again."));
         }),
         sep(),
         it("Edit Sidebar\u{2026}", |s| super::settings::open_tab(s, super::settings::Tab::General)),
-    ];
+    ]
+}
+
+/// Right-click on vinyl mode's switch (`id`): its settings, and while the mode is off what the
+/// other entries have (it can't be hidden while it is the way out).
+pub fn open_vinyl(s: &mut State, id: &'static str, at: [f32; 2]) {
+    let mut items = vec![it("Vinyl Mode Settings\u{2026}", |s| super::settings::open_tab(s, super::settings::Tab::Playback))];
+    if !s.vinyl_mode() {
+        items.push(sep());
+        items.extend(nav_items(id, "Vinyl mode"));
+    }
     open(s, at, items);
 }
 

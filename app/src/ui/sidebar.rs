@@ -53,7 +53,7 @@ const TOP: [Nav; 4] = [Nav::Search, Nav::Home, Nav::New, Nav::Radio];
 
 /// Every sidebar entry the user can hide (Settings → General → Sidebar), as (id, label), in sidebar
 /// order. Ids are stored in `Settings::hidden_nav`.
-pub const NAV_ITEMS: [(&str, &str); 19] = [
+pub const NAV_ITEMS: [(&str, &str); 20] = [
     ("nav-search", "Search"),
     ("nav-home", "Home"),
     ("nav-new", "New"),
@@ -73,10 +73,15 @@ pub const NAV_ITEMS: [(&str, &str); 19] = [
     ("nav-playlists", "All Playlists"),
     ("favourites", "Favourite Songs"),
     ("playlists", "Your playlists"),
+    (VINYL_SWITCH, "Vinyl mode"),
 ];
 
+/// The switch at the bottom. Hidden, it still shows while vinyl mode is on.
+const VINYL_SWITCH: &str = "nav-vinyl";
+
 /// The entries local only mode keeps; every other one is Apple Music's.
-pub const LOCAL_NAV: [&str; 7] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-subsonic", "nav-stats"];
+pub const LOCAL_NAV: [&str; 8] =
+    ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-subsonic", "nav-stats", VINYL_SWITCH];
 /// The entries only local only mode has.
 const LOCAL_ONLY_NAV: [&str; 3] = ["nav-local-artists", "nav-local-albums", "nav-folders"];
 
@@ -575,18 +580,29 @@ pub fn sidebar(s: &State, rail: bool, chrome_top: f32, reduced: bool) -> El {
         )
         .child(top)
         .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
-        .children(s.vinyl_mode().then(vinyl_note))
+        .children(vinyl_shown(s).then(|| vinyl_switch(s.vinyl_mode())))
 }
 
-/// At the bottom in vinyl mode: why so little is listed. Opens the page it is switched off on.
-fn vinyl_note() -> El {
-    row().key("sb-vinyl").role("button").label("Vinyl mode: open its settings").focusable(true).h(ROW_H + 4.0).mx(10.0).my(10.0).px(10.0).gap(10.0)
-        .center_y().radius(8.0).fill(crate::theme::ov(0.05)).hover(crate::theme::ov(0.05)).cursor(Cursor::Pointer)
-        .help("Whole albums only. Switch it off in Settings \u{2192} Playback.")
-        .on_press(|s: &mut State| super::settings::open_tab(s, super::settings::Tab::Playback))
+fn vinyl_shown(s: &State) -> bool {
+    s.vinyl_mode() || !s.nav_hidden(VINYL_SWITCH)
+}
+
+fn vinyl_help(on: bool) -> &'static str {
+    if on { "Switch vinyl mode off" } else { "Vinyl mode: whole albums only, as on a record player" }
+}
+
+/// At the bottom, in the same place in both modes: vinyl mode's switch.
+fn vinyl_switch(on: bool) -> El {
+    let knob = el().size(14.0, 14.0).radius(7.0).fill(rune::Color::WHITE);
+    let track = row().w(30.0).h(18.0).px(2.0).center_y().radius(9.0).fill(if on { PAL.accent } else { PAL.track });
+    let track = if on { track.justify_end() } else { track }.child(knob);
+    row().key("sb-vinyl").role("switch").label("Vinyl mode").focusable(true).h(ROW_H + 4.0).mx(10.0).my(10.0).px(10.0).gap(12.0)
+        .center_y().radius(8.0).fill(crate::theme::ov(0.05)).hover(crate::theme::ov(0.05)).cursor(Cursor::Pointer).help(vinyl_help(on))
+        .on_press(move |s: &mut State| s.set_vinyl_mode(!on))
+        .on_secondary_press(|s: &mut State, p, _tx: &mut Tx| ctx_menu::open_vinyl(s, VINYL_SWITCH, [p.x, p.y]))
         .child(icon(&icons::VINYL, ICON).color(PAL.accent))
-        .child(text("Vinyl mode").font(BODY14).color(PAL.text2).grow(1.0))
-        .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(PAL.dim))
+        .child(text("Vinyl mode").font(BODY14).color(PAL.nav_text).grow(1.0))
+        .child(track)
 }
 
 /// A rail entry's height; each rail row adds 1 pt of padding above and below.
@@ -751,9 +767,11 @@ fn rail_view(s: &State, chrome_top: f32, reduced: bool) -> El {
         .child(toggle_button(s, "sb-toggle").mt(10.0))
         .child(settings_button(s, "sb-settings").mt(4.0).mb(12.0))
         .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
-        .children(s.vinyl_mode().then(|| {
-            rail_item("sb-vinyl".into(), "Vinyl mode: open its settings", false, icon(&icons::VINYL, RAIL_ICON).color(PAL.accent)).my(8.0)
-                .on_press(|s: &mut State| super::settings::open_tab(s, super::settings::Tab::Playback))
+        .children(vinyl_shown(s).then(|| {
+            let on = s.vinyl_mode();
+            rail_item("sb-vinyl".into(), vinyl_help(on), on, icon(&icons::VINYL, RAIL_ICON).color(PAL.accent)).my(8.0)
+                .on_press(move |s: &mut State| s.set_vinyl_mode(!on))
+                .on_secondary_press(|s: &mut State, p, _tx: &mut Tx| ctx_menu::open_vinyl(s, VINYL_SWITCH, [p.x, p.y]))
         }));
     titlebar_band(col().key("sidebar").w(RAIL_W).h_full().fill(PAL.sidebar).items_center(), chrome_top)
         .child(super::narrow::bind(s, super::narrow::Target::Rail, inner, reduced))
@@ -833,7 +851,7 @@ mod hide_tests {
         // Subsonic is in the list but shows only once a server is set up.
         assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
         assert!(!shown(&s, "nav-subsonic"));
-        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
+        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats", "Vinyl mode"]);
         let top: Vec<_> = TOP.iter().filter(|n| shown(&s, n.info().0)).map(|n| n.info().0).collect();
         assert_eq!(top, ["nav-search"]);
         assert_eq!(s.settings.pins.len(), 1, "pins stay in the settings");
@@ -851,7 +869,7 @@ mod hide_tests {
         assert_eq!(lib, ["nav-recent", "nav-artists", "nav-albums", "nav-songs", "nav-mfy", "nav-local", "nav-stats", "nav-playlists"]);
         assert_eq!(Nav::LocalFiles.info().2, "Local Files");
         let chips: Vec<&str> = nav_choices(false).iter().map(|c| c.0).collect();
-        assert_eq!(chips.len(), 16, "the choices before, Stats and Subsonic");
+        assert_eq!(chips.len(), 17, "the choices before, Stats, Subsonic and vinyl mode's switch");
         assert!(!chips.contains(&"nav-folders") && !chips.contains(&"nav-local-albums"));
     }
 

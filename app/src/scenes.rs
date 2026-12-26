@@ -135,6 +135,7 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("vinyl-mode-albums", |s| vinyl_mode(s, library_albums)),
     ("vinyl-mode-album", |s| vinyl_mode(s, vinyl_album)),
     ("vinyl-mode-album-other", |s| vinyl_mode(s, album)),
+    ("vinyl-mode-album-part", vinyl_album_part),
     ("vinyl-mode-rail", |s| { vinyl_mode(s, vinyl_album); s.settings.sidebar_collapsed = true }),
     ("vinyl-mode-floating", |s| { vinyl_mode(s, vinyl_album); s.settings.player_style = crate::settings::PlayerStyle::Floating }),
     ("vinyl-mode-recently-added", |s| vinyl_mode(s, recently_added)),
@@ -1033,6 +1034,19 @@ fn vinyl_album(s: &mut State) {
     let Some(c) = s.collections.get(id).and_then(Load::ready).cloned() else { return };
     s.queue = PlayQueue::start(&c.tracks, 0, false, &c.title, Default::default());
     vinyl_at(s, 2, 45.0);
+}
+
+/// The page of Apple's whole album in place of the library's, which has only three of its songs.
+fn vinyl_album_part(s: &mut State) {
+    vinyl_mode(s, album);
+    let Route::Collection { id, .. } = s.route.clone() else { return };
+    let Some(c) = s.collections.get(&id).and_then(Load::ready).cloned() else { return };
+    let n = c.tracks.len() as u32;
+    let whole = Collection { id: "1700000077".into(), ..c.clone() };
+    s.collections.insert(whole.id.clone(), Load::Ready(whole));
+    s.collections.insert("l.part".into(), Load::Ready(Collection { id: "l.part".into(), tracks: c.tracks[..3].to_vec(), ..c }));
+    s.route = Route::Collection { kind: CollectionKind::Album, id: "l.part".into() };
+    s.apply_msg(crate::state::Msg::WholeAlbum { id: "l.part".into(), result: Ok(Some(("1700000077".into(), n))) });
 }
 
 /// The needle on song `pos` of the album, `at` seconds in.

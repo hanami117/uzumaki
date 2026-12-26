@@ -69,19 +69,64 @@ fn the_seek_bar_only_shows_where_the_song_is() {
 }
 
 #[test]
-fn the_sidebar_and_a_refusal_lead_to_where_it_is_switched_off() {
-    let open = |rt: &mut Runtime<State>| see(rt, |s| s.ui.settings.open);
+fn the_sidebars_switch_turns_it_on_and_off_in_the_same_place() {
+    // The full sidebar and the rail of a narrow window.
     for size in [(1360.0, 860.0), (700.0, 700.0)] {
-        let mut rt = window("vinyl-mode-album", size);
+        let mut rt = window("album", size);
+        let at = rt.presented("sb-vinyl").expect("the switch").0;
+        let was = playing(&mut rt).0;
         tap(&mut rt, "sb-vinyl");
-        assert_eq!(open(&mut rt), Some(super::settings::Tab::Playback), "{size:?}");
+        assert!(see(&mut rt, |s| s.vinyl_mode()), "{size:?}");
+        assert!(rt.presented("nav-home").is_none() && rt.presented("next").is_none());
+        assert_eq!(rt.presented("sb-vinyl").unwrap().0, at, "a second press is the way back");
+        tap(&mut rt, "sb-vinyl");
+        assert!(!see(&mut rt, |s| s.vinyl_mode()));
+        assert!(rt.presented("nav-home").is_some() && rt.presented("next").is_some());
+        assert_eq!(playing(&mut rt).0, was, "the music goes on");
     }
+}
+
+#[test]
+fn the_switch_can_be_hidden_but_not_while_vinyl_mode_is_on() {
+    let labels = |rt: &mut Runtime<State>| see(rt, super::ctx_menu::labels);
+    let right_click = |rt: &mut Runtime<State>| {
+        let r = rt.presented("sb-vinyl").unwrap().0;
+        rt.secondary_down(r[0] + 20.0, r[1] + 10.0);
+        rt.secondary_up(r[0] + 20.0, r[1] + 10.0);
+        frames(rt, 20);
+    };
+    for size in [(1360.0, 860.0), (700.0, 700.0)] {
+        let mut rt = window("album", size);
+        right_click(&mut rt);
+        assert_eq!(labels(&mut rt), ["Vinyl Mode Settings\u{2026}", "", "Hide “Vinyl mode” from Sidebar", "", "Edit Sidebar\u{2026}"]);
+        tap(&mut rt, "ctx-2");
+        assert!(rt.presented("sb-vinyl").is_none(), "{size:?}");
+        rt.update(|s, _| s.set_vinyl_mode(true));
+        frames(&mut rt, 30);
+        right_click(&mut rt);
+        assert_eq!(labels(&mut rt), ["Vinyl Mode Settings\u{2026}"]);
+        tap(&mut rt, "ctx-0");
+        assert_eq!(see(&mut rt, |s| s.ui.settings.open), Some(super::settings::Tab::Playback));
+    }
+}
+
+#[test]
+fn an_album_the_library_has_a_part_of_says_so() {
+    let mut rt = window("vinyl-mode-album-part", (1360.0, 860.0));
+    assert!(rt.presented("coll-owned").is_some());
+    tap(&mut rt, "sb-vinyl");
+    assert!(rt.presented("coll-owned").is_none(), "only in vinyl mode");
+    assert!(window("vinyl-mode-album-other", (1360.0, 860.0)).presented("coll-owned").is_none());
+}
+
+#[test]
+fn a_refusal_leads_to_where_it_is_switched_off() {
+    let open = |rt: &mut Runtime<State>| see(rt, |s| s.ui.settings.open);
     let mut rt = window("vinyl-mode-album", (1360.0, 860.0));
     tap(&mut rt, "seek");
     tap(&mut rt, "toast-vinyl-settings");
     assert_eq!(open(&mut rt), Some(super::settings::Tab::Playback));
     assert!(see(&mut rt, |s| s.toast.is_none()));
-    assert!(window("album", (1360.0, 860.0)).presented("sb-vinyl").is_none(), "only in vinyl mode");
 }
 
 #[test]

@@ -210,6 +210,22 @@ fn a_library_album_with_songs_missing_plays_and_shows_as_apples_whole_one() {
     s.navigate(Route::Library(LibraryTab::Albums));
     s.navigate(Route::Collection { kind: CollectionKind::Album, id: "l.1".into() });
     assert_eq!(s.route, Route::Collection { kind: CollectionKind::Album, id: "77".into() });
+    // It says how much of it is the library's, and that nothing was added to it.
+    let whole = album("77", "A", 10);
+    assert_eq!(s.songs_owned(&whole), Some(3));
+    assert_eq!(s.songs_owned(&album("78", "B", 10)), None, "another album");
+    assert!(!s.sent.borrow().iter().any(|r| r.starts_with("POST") || r.contains("library?ids")), "only read: {:?}", s.sent.borrow());
+    s.settings.vinyl_mode = false;
+    assert_eq!(s.songs_owned(&whole), None);
+    s.settings.vinyl_mode = true;
+    // Once something is added the count may be wrong: gone until the library's album is read again.
+    s.apply_msg(Msg::AddedToLibrary { what: "“A”".into(), result: Err("offline".into()) });
+    assert_eq!(s.songs_owned(&whole), Some(3));
+    s.apply_msg(Msg::AddedToLibrary { what: "“A”".into(), result: Ok(()) });
+    assert_eq!(s.songs_owned(&whole), None);
+    assert_eq!(s.route, Route::Collection { kind: CollectionKind::Album, id: "77".into() });
+    s.apply_msg(Msg::Collection { id: "l.1".into(), result: Ok((album("l.1", "A", 10), None)) });
+    assert_eq!(s.songs_owned(&whole), None, "all of it now");
     s.back();
     assert_eq!(s.route, Route::Library(LibraryTab::Albums));
 }
@@ -575,4 +591,48 @@ fn the_end_of_a_side_follows_what_the_account_allows() {
     assert!(s.side_over());
     s.play();
     assert_eq!(title(&s), "A-5");
+}
+
+#[test]
+fn switched_off_again_during_the_same_song_up_next_is_back() {
+    let names = |s: &State| s.queue.up_next().map(|x| x.title.clone()).collect::<Vec<_>>();
+    // An album with songs queued by hand.
+    let mut s = State::offline();
+    s.play_collection(&album("1", "A", 6), 1);
+    s.play_next(&songs("q", "Q", 2));
+    let was = names(&s);
+    assert_eq!(was, ["q0", "q1", "A-2", "A-3", "A-4", "A-5"]);
+    s.set_vinyl_mode(true);
+    assert_eq!(names(&s), ["A-2", "A-3", "A-4", "A-5"]);
+    s.set_vinyl_mode(false);
+    assert_eq!((title(&s), names(&s)), ("A-1", was.clone()));
+    // A shuffled playlist, in the order it had, and one of the queued songs playing.
+    let mut s = State::offline();
+    s.set_shuffle(true);
+    s.play_list(&songs("p", "P", 8), 3, "Mix");
+    s.play_next(&songs("q", "Q", 2));
+    let next = s.queue.advance(Repeat::Off).unwrap();
+    s.begin_current(next);
+    let was = names(&s);
+    assert_eq!((title(&s), was.len()), ("q0", 8));
+    s.set_vinyl_mode(true);
+    assert!(names(&s).is_empty());
+    s.set_vinyl_mode(false);
+    assert_eq!((title(&s), names(&s), s.playback.shuffle), ("q0", was, true));
+    // The record went on, or another one is on: what plays now stays as it is.
+    let mut s = State::offline();
+    s.play_collection(&album("1", "A", 6), 1);
+    s.play_next(&songs("q", "Q", 2));
+    s.set_vinyl_mode(true);
+    hear(&mut s, 2..3);
+    s.set_vinyl_mode(false);
+    assert_eq!((title(&s), names(&s)), ("A-2", vec!["A-3".to_string(), "A-4".into(), "A-5".into()]));
+    let mut s = State::offline();
+    s.play_collection(&album("1", "A", 6), 0);
+    s.play_next(&songs("q", "Q", 2));
+    s.set_vinyl_mode(true);
+    s.play_collection(&album("2", "B", 4), 0);
+    s.play_collection(&album("1", "A", 6), 0);
+    s.set_vinyl_mode(false);
+    assert_eq!((title(&s), s.queue.up_next_len()), ("A-0", 5), "put on again since: not the old queue");
 }

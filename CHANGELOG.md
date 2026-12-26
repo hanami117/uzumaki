@@ -19,10 +19,12 @@ takes each release's notes from its section here.
   starts at its first song and plays to its last: no skipping, seeking, shuffle, repeat, queue or AutoPlay, not with the
   keys, media keys, the tray or `uzu` either. Pause works, and the album's page has a Start Over button. The sidebar
   keeps Search, Recently Added, Artists and Albums (and your music folders' and Subsonic server's albums); search finds
-  albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album.
+  albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album, and
+  says how many of them are in your library; nothing is added to it.
   Full-screen Now Playing is the turntable. The system's media controls (MPRIS, Control Center, the Windows overlay)
-  and the tray grey out what it doesn't do. "Vinyl mode" at the bottom of the sidebar leads to where it is switched off;
-  then everything is back as it was, your shuffle and repeat too.
+  and the tray grey out what it doesn't do. A switch at the bottom of the sidebar turns it on and off
+  (right-click hides it); switched off, everything is back as it was: your shuffle and repeat, and Up Next too while
+  the same song plays.
 - **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
   Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
 

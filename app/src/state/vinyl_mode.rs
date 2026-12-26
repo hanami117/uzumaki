@@ -6,6 +6,7 @@
 //!
 //! A library album may hold only the songs the user added. In vinyl mode its catalog album is
 //! asked for once a session, and when that one has more songs its page and Play use it instead.
+//! That only reads: nothing is added to the library, and the page says how much of it is there.
 //!
 //! "Turn the record over yourself": the players are given the songs up to the end of the side
 //! only (`PlayQueue::hold_at`), and the music stops there until Play.
@@ -41,6 +42,8 @@ pub struct VinylMode {
     /// The side is over and the record waits to be turned over.
     pub side_over: bool,
     singles: RefCell<Option<(SinglesKey, Rc<HashSet<String>>)>>,
+    /// The queue as it was when the mode went on (`bring_back_queue`).
+    before: Option<PlayQueue>,
 }
 
 /// The music folders' songs and generation, the Subsonic library's songs and sync time.
@@ -94,9 +97,9 @@ impl State {
         format!("{why} {SWITCH}")
     }
 
-    /// Settings → Playback → Vinyl mode. Shuffle and Repeat go off for as long as it is on (the
-    /// saved ones come back after it), and what plays goes on as a record: an album to its end,
-    /// anything else to the end of the song.
+    /// Settings → Playback → Vinyl mode, and the switch in the sidebar. Shuffle and Repeat go off
+    /// for as long as it is on (the saved ones come back after it), and what plays goes on as a
+    /// record: an album to its end, anything else to the end of the song.
     pub fn set_vinyl_mode(&mut self, on: bool) {
         if self.settings.vinyl_mode == on {
             return;
@@ -107,6 +110,11 @@ impl State {
         self.ui.close_menus();
         self.ui.sel.clear();
         self.playback.seek_preview = None;
+        self.vinyl_state.before = match &self.playback.song {
+            Some(_) if on && self.queue.station.is_none() => Some(self.queue.clone()),
+            _ if on => None,
+            _ => self.vinyl_state.before.take(),
+        };
         let (shuffle, repeat) = if on { (false, Repeat::Off) } else { (self.settings.shuffle, self.settings.repeat) };
         if self.playback.shuffle != shuffle {
             self.playback.shuffle = shuffle;
@@ -120,6 +128,8 @@ impl State {
         }
         if on {
             self.keep_the_record();
+        } else {
+            self.bring_back_queue();
         }
         self.cue_next_side();
         self.leave_hidden_page();
@@ -200,6 +210,19 @@ impl State {
             self.playback.set_state(PlayState::Paused);
             self.resume = Some(super::resume::Pending::default());
         }
+    }
+
+    /// The mode was switched off again during the song it was switched on in: Up Next and the rest
+    /// of the list are back, so a stray press of the switch loses nothing.
+    fn bring_back_queue(&mut self) {
+        let Some(mut q) = self.vinyl_state.before.take() else { return };
+        let song = q.user_playing.as_ref().or(q.current());
+        if q.run != self.queue.run || !song.zip(self.playback.song.as_ref()).is_some_and(|(a, b)| a.same_track(b)) {
+            return;
+        }
+        q.block_explicit = self.queue.block_explicit;
+        q.lap_gen = q.lap_gen.max(self.queue.lap_gen) + 1;
+        self.queue = q;
     }
 
     /// A Play button in vinyl mode: puts `c` on from its first song. Already on, it plays on
@@ -447,6 +470,37 @@ impl State {
             self.vinyl_state.whole.remove(&id);
         }
         true
+    }
+
+    /// How many songs of the catalog album `c` are in the library, when its page took the place of
+    /// the library's album because that one has fewer.
+    pub fn songs_owned(&self, c: &Collection) -> Option<usize> {
+        if !self.vinyl_mode() {
+            return None;
+        }
+        let part = |(id, known): (&String, &Load<Whole>)| match known {
+            Load::Ready(Some((whole, _))) if *whole == c.id => Some(self.collections.get(id)?.ready()?.tracks.len()),
+            _ => None,
+        };
+        self.vinyl_state.whole.iter().filter_map(part).max().filter(|n| (1..c.tracks.len()).contains(n))
+    }
+
+    /// Something was added to the library: the albums it had only a part of may have more now, so
+    /// they are read again when they are next opened, and their count is gone until then.
+    pub(super) fn forget_parts(&mut self) {
+        let shown = |id: &str| matches!(&self.route, Route::Collection { id: page, .. } if page == id);
+        let part = |id: &str, n: u32| self.collections.get(id).and_then(Load::ready).is_some_and(|c| c.tracks.len() < n as usize);
+        let ids: Vec<String> = self.vinyl_state.whole.iter()
+            .filter(|(id, known)| matches!(known, Load::Ready(Some((_, n))) if part(id, *n)) && !shown(id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.collections.remove(&id);
+            self.coll_cache.remove(&id);
+            if let Some(c) = &self.cache {
+                c.forget_collection(&id);
+            }
+        }
     }
 
     /// The bridge was stopped: a question it had won't be answered. `account`: signed in or out,

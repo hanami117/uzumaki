@@ -66,6 +66,7 @@ impl State {
                 self.library_albums.stale = true;
                 self.library_playlists.stale = true;
                 self.recently_added = Paged::default();
+                self.forget_parts();
                 self.load_route_data();
             }
             Err(e) => self.toast = Some(format!("Couldn't add {what} to your library: {e}")),

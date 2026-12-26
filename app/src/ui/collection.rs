@@ -235,7 +235,9 @@ fn header(s: &State, c: &Collection, fit: Fit) -> El {
             &c.artists,
             accent_hover(),
         ))
-        .child(text(meta.join(" \u{b7} ")).font(SMALL13).color(PAL.muted).mt(4.0));
+        .child(text(meta.join(" \u{b7} ")).font(SMALL13).color(PAL.muted).mt(4.0))
+        // Vinyl mode shows Apple's whole album for one the library has only a part of.
+        .children(s.songs_owned(c).map(|n| text(format!("{n} of {count} songs in your library")).key("coll-owned").font(SMALL13).color(PAL.muted).mt(4.0)));
     if let Some(d) = c.description.as_ref().filter(|d| !d.trim().is_empty()) {
         info = info.child(text(d.clone()).font(SMALL13).color(PAL.dim).wrap().max_lines(2).max_w(680.0).mt(10.0));
     }
@@ -539,7 +541,7 @@ pub fn page(s: &State, id: &str, avail: f32) -> El {
                     }
                 },
             )
-            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), (s.mixed.rev, s.vinyl_mode(), on_now(s, c)))),
+            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), (s.mixed.rev, s.vinyl_mode(), on_now(s, c), s.songs_owned(c)))),
     );
     let mut page = col().grow(1.0).min_h(0.0).w_full();
     if let Some(bar) = filter::bar(s, m, lists::songs(s).len()) {
