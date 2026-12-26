@@ -29,6 +29,8 @@ const MAX_SIDES: usize = 26;
 pub const OUTER: f32 = 0.955;
 /// Where the last one is.
 pub const INNER: f32 = 0.43;
+/// Where the needle ends up after the last one, going round beside the label.
+pub const RUN_OUT: f32 = 0.38;
 pub const LABEL: f32 = 0.335;
 /// A needle put down by hand further out than this is beside the record.
 const RIM: f32 = 1.05;

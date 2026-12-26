@@ -159,13 +159,15 @@ pub struct Deck {
     hover: Option<usize>,
     tip: Live<[f32; 2]>,
     grab: Option<Grab>,
+    /// The needle was in the run-out groove at the last step.
+    run_out: bool,
     /// The last view had no room for the turntable.
     away: Cell<bool>,
 }
 
 impl Default for Deck {
     fn default() -> Self {
-        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]), grab: None, away: Cell::new(false) }
+        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]), grab: None, run_out: false, away: Cell::new(false) }
     }
 }
 
@@ -288,6 +290,10 @@ impl Deck {
         self.grab.as_ref().filter(|g| g.lifted)
     }
 
+    pub fn arm_held(&self) -> bool {
+        self.held().is_some()
+    }
+
     /// `u` (0..1) of the way through the turn-over: narrower to the edge, then wide again.
     fn set_rect(&self, u: f32) {
         let d = self.size.get();
@@ -332,13 +338,15 @@ pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
         return false;
     }
     let rec = record(s, song);
-    let playing = s.playback.state.is_active() || s.ui.vinyl.held().is_some_and(|g| g.playing);
+    // The record keeps turning under the needle in its run-out groove, then the arm is lifted.
+    let run_out = s.run_out();
+    let playing = s.playback.state.is_active() || run_out.is_some() || s.ui.vinyl.held().is_some_and(|g| g.playing);
     let want = On { id: rec.id, side: rec.side };
     let (changed, due) = s.ui.vinyl.step(crate::clock::now(), want, playing, s.motion.reduced_motion, landed);
-    if let Some(d) = due {
+    for d in due.into_iter().chain(run_out) {
         tx.wake_after(d);
     }
-    changed
+    std::mem::replace(&mut s.ui.vinyl.run_out, run_out.is_some()) != run_out.is_some() || changed
 }
 
 // ---- the page -------------------------------------------------------------------------------
@@ -419,7 +427,7 @@ fn arm_drag(s: &mut State, d: &Drag, tx: &mut Tx, k: f32, turn: f32) {
             }
             let by = (g.from[1] + d.dy).atan2(g.from[0] + d.dx) - g.from[1].atan2(g.from[0]);
             let by = (by + PI).rem_euclid(TAU) - PI;
-            g.turn = (g.start + by).clamp(REST, arm_angle(vinyl::INNER));
+            g.turn = (g.start + by).clamp(REST, arm_angle(vinyl::RUN_OUT));
             if !std::mem::replace(&mut g.lifted, true) {
                 s.ui.vinyl.hover = None;
                 let playing = s.playback.state.is_active();
@@ -608,8 +616,14 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
     let mut table = el().key("np-table").size(TABLE[0] * k, TABLE[1] * k).child(sleeve).child(record);
     if let Some(p) = &parts {
         // Off the record while it is turned over; just above it while paused or held.
-        let turn = held.map_or_else(|| if settled { arm_angle(rec.needle()) } else { REST }, |g| g.turn);
-        let up = if settled && playing && held.is_none() { 0.0 } else { 1.0 };
+        let run_out = s.run_out().is_some() && deck.flip.is_none() && side == rec.side;
+        let turn = match held {
+            Some(g) => g.turn,
+            None if run_out => arm_angle(vinyl::RUN_OUT),
+            None if settled => arm_angle(rec.needle()),
+            None => REST,
+        };
+        let up = if (settled && playing || run_out) && held.is_none() { 0.0 } else { 1.0 };
         let motion = if held.is_some() { HAND } else { ARM };
         let arm = |key: &'static str, px: &rune::Pixels, x: f32, y: f32| {
             at((PIVOT[0] - ARM_PIVOT[0]) * k, (PIVOT[1] - ARM_PIVOT[1]) * k, ARM_BOX[0] * k, ARM_BOX[1] * k).key(key)

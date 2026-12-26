@@ -46,6 +46,7 @@ mod mixed;
 mod models;
 mod picture;
 mod motion;
+mod needle_sound;
 // On macOS only the single-instance check is used; the D-Bus service is not. Windows has no
 // session bus at all: its media keys are `smtc.rs`.
 #[cfg(unix)]
@@ -461,6 +462,7 @@ fn main() {
     let ui_handle = handle.clone();
     let app = app.init(move || {
         let mut s = State::new(None, Some(local), Some(ui_handle));
+        s.needle_sound.start();
         // MPRIS / Now Playing / SMTC are told what the app state says plays (`State::media_out`).
         s.media_out = Some(Box::new(move |e| {
             if let Some(m) = mpris_slot.get() {

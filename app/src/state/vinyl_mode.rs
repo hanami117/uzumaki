@@ -178,6 +178,7 @@ impl State {
         self.sync_upcoming();
         self.sync_local_next();
         self.media_fixed();
+        self.needle_sync();
         self.load_route_data();
     }
 
@@ -441,6 +442,7 @@ impl State {
         if self.playback.state.is_active() {
             self.pause();
         }
+        self.needle_sync();
     }
 
     /// The arm was put on its rest: the music stays paused where it was.
@@ -483,14 +485,22 @@ impl State {
         if self.side_over() || self.needle_off() {
             return;
         }
+        self.land_needle();
         if self.resume.is_some() || self.playback.state == PlayState::Paused {
             return self.play();
         }
         self.begin_current_at(song, self.playback.position_now()); // its pause isn't confirmed yet
     }
 
+    /// It is on the record now, whenever the music follows.
+    fn land_needle(&mut self) {
+        self.needle_sound.landing = true;
+        self.needle_sync();
+    }
+
     /// The song that is on goes on, `at` seconds in.
     fn go_on_at(&mut self, song: Song, at: f64) {
+        self.land_needle();
         // Over (the song, or its side), or its pause isn't confirmed yet: it is started again
         // there. (Not a station's song: that would end the station.)
         let again = self.side_over() || self.playback.state != PlayState::Paused && self.queue.station.is_none();

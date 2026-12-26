@@ -238,7 +238,7 @@ fn recover_delay(n: u32) -> Duration {
 }
 
 /// Where sinks come from: the real sound card, or (in tests) a device-less queue.
-trait Output {
+pub(crate) trait Output {
     /// A fresh sink, opening the device when it isn't open yet (or isn't the default any more).
     fn sink(&mut self) -> Result<Sink, String>;
     /// Closes the device.
@@ -249,7 +249,7 @@ trait Output {
 
 /// The default output device, opened lazily.
 #[derive(Default)]
-struct DeviceOutput {
+pub(crate) struct DeviceOutput {
     stream: Option<OutputStream>,
     /// The name the default device had when the stream was opened.
     device: Option<String>,
@@ -1193,9 +1193,13 @@ impl<O: Output, E: Fn(u64, Event)> Engine<O, E> {
     }
 }
 
+/// The agents' test switch: nothing may be heard.
+pub(crate) fn muted() -> bool {
+    ["UZUMAKI_MUTE", "CADENCE_MUTE"].iter().any(|k| std::env::var(k).is_ok_and(|v| v == "1"))
+}
+
 /// The player thread.
 fn run(rx: mpsc::Receiver<Cmd>, tx: Sender<Cmd>, on_event: impl Fn(u64, Event), gain: Gain) {
-    let mute = ["UZUMAKI_MUTE", "CADENCE_MUTE"].iter().any(|k| std::env::var(k).is_ok_and(|v| v == "1"));
     // AirPlay: the way to the speaker (None in tests; it carries nothing until one is connected).
     let tap: Option<Arc<dyn CastSink>> = match (crate::airplay::local_feed(), crate::cast::local_feed()) {
         (Some(a), Some(c)) => Some(Arc::new(super::tap::Both(a, c))),
@@ -1203,7 +1207,7 @@ fn run(rx: mpsc::Receiver<Cmd>, tx: Sender<Cmd>, on_event: impl Fn(u64, Event), 
         (None, Some(c)) => Some(Arc::new(c)),
         (None, None) => None,
     };
-    let mut engine = Engine::new(DeviceOutput::default(), on_event, mute).with_tap(tap);
+    let mut engine = Engine::new(DeviceOutput::default(), on_event, muted()).with_tap(tap);
     engine.tap_gain = gain;
     engine.self_tx = Some(tx);
     engine.run(rx);

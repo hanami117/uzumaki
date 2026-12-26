@@ -180,9 +180,7 @@ fn at_the_end_of_a_side_the_record_is_turned_over() {
 #[test]
 fn turned_over_by_hand_the_standing_record_shows_its_other_side() {
     let mut d = Deckhand::new("vinyl-mode-side-over", (1360.0, 860.0), |_| {});
-    for _ in 0..120 {
-        d.frame(false);
-    }
+    d.run(60 * 17); // the needle's turns in the run-out groove, and the record running down
     assert!(steady_at(&d.turns(30), 0.0), "it stands still while the side is over");
     assert!(d.rt.presented("np-side-over").is_some(), "said where the lyrics were");
     d.tap("np-turn-over");
@@ -568,4 +566,57 @@ fn the_arm_on_its_rest_lets_the_record_be_turned_over() {
     d.state(PlayState::Playing);
     d.run(240);
     assert_eq!((playing_now(&mut d).0, d.see(|s| s.ui.vinyl.on.unwrap().side)), (0, 0));
+}
+
+/// At the end of a side the needle goes round beside the label for a few turns, then the arm is
+/// lifted and the record stops. Without the sounds that happens at once.
+#[test]
+fn the_needle_stays_in_the_run_out_groove_for_a_few_turns() {
+    for sounds in [true, false] {
+        let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| {
+            s.settings.needle_sounds = sounds;
+            s.set_vinyl_mode(true);
+        });
+        d.run(60);
+        d.set(|s| s.scene_side_over());
+        d.run(120);
+        let down = (arm_at(&d) - arm_angle(vinyl::RUN_OUT)).abs() < 0.01;
+        assert_eq!(down, sounds);
+        if sounds {
+            assert!(steady(&d.turns(60)), "the record turns on");
+            assert!(d.rt.presented("np-turn-over").is_some(), "and can be turned over already");
+        }
+        d.run(60 * 15);
+        assert!((arm_at(&d) - REST).abs() < 0.01, "then the arm is off");
+        assert!(steady_at(&d.turns(30), 0.0), "and the record stands still");
+        d.tap("np-turn-over");
+        d.state(PlayState::Playing);
+        d.run(240);
+        assert_eq!(d.see(|s| s.ui.vinyl.on.unwrap().side), 1);
+        assert!(steady(&d.turns(30)));
+    }
+}
+
+#[test]
+fn the_arm_lifted_from_the_run_out_groove_stays_off() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.set_vinyl_mode(true));
+    d.run(60);
+    d.set(|s| s.scene_side_over());
+    d.run(60);
+    let [x, y] = needle_in_window(&mut d, vinyl::RUN_OUT);
+    d.rt.pointer_move(x, y);
+    d.rt.pointer_down(x, y);
+    let ([tx, ty, w, _], _) = d.rt.presented("np-table").unwrap();
+    let to = [tx + w - 4.0, ty + w * 0.62];
+    for i in 1..=10 {
+        let u = i as f32 / 10.0;
+        d.rt.pointer_move(x + (to[0] - x) * u, y + (to[1] - y) * u);
+        d.frame(false);
+    }
+    assert!(d.see(|s| s.run_out().is_none()));
+    d.rt.pointer_up(to[0], to[1]);
+    d.run(150);
+    assert!((arm_at(&d) - REST).abs() < 0.01);
+    assert!(d.see(|s| s.side_over() && s.run_out().is_none()));
+    assert!(steady_at(&d.turns(30), 0.0));
 }

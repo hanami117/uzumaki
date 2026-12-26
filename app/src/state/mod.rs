@@ -37,6 +37,7 @@ pub mod lrclib;
 mod lyrics;
 pub mod mixed;
 pub mod motion;
+pub mod needle_sound;
 // The menu bar slider (macOS) and the tray's Volume submenu (Linux, Windows).
 pub mod output_volume;
 mod playlist_edit;
@@ -538,6 +539,8 @@ pub struct State {
     pub vinyl: crate::vinyl::Press,
     /// Vinyl mode (`vinyl_mode.rs`).
     pub vinyl_state: vinyl_mode::VinylMode,
+    /// Vinyl mode's own sounds.
+    pub needle_sound: needle_sound::NeedleSound,
     pub session: Session,
     pub route: Route,
     pub back_stack: Vec<Route>,
@@ -773,6 +776,7 @@ impl State {
             backdrops: crate::backdrop::Backdrops::new(handle.clone()),
             vinyl: crate::vinyl::Press::new(handle.clone()),
             vinyl_state: Default::default(),
+            needle_sound: Default::default(),
             session: Session::default(),
             route,
             back_stack: Vec::new(),

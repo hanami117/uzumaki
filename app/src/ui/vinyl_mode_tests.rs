@@ -241,3 +241,29 @@ fn the_pin_of_an_album_the_library_has_a_part_of_is_lit_on_its_page_and_shows_on
     frames(&mut rt, 30);
     assert!(rt.presented("pin-l.part").is_some() && rt.presented("pin-1700000077").is_some(), "two pages in the normal mode");
 }
+
+#[test]
+fn its_sounds_have_a_switch_a_volume_and_the_crackle() {
+    let mut rt = window("settings-playback", (1360.0, 860.0));
+    let rows = ["settings/row/needle-sounds", "settings/row/needle-volume", "settings/row/needle-crackle"];
+    let shown = |rt: &Runtime<State>| rows.map(|r| rt.presented(r).is_some());
+    assert_eq!(shown(&rt), [false; 3], "only with vinyl mode");
+    tap(&mut rt, "settings/vinyl-mode");
+    assert_eq!(shown(&rt), [true; 3]);
+    assert!(see(&mut rt, |s| s.settings.needle_sounds && !s.settings.needle_crackle), "on, and no crackle under the music");
+    rt.update(|_, tx| tx.scroll_center("settings/row/needle-crackle"));
+    frames(&mut rt, 60);
+    tap(&mut rt, "settings/needle-crackle");
+    assert!(see(&mut rt, |s| s.settings.needle_crackle));
+    let ([x, y, w, h], _) = rt.presented("settings/needle-volume").unwrap();
+    rt.pointer_move(x + w * 0.9, y + h / 2.0);
+    rt.pointer_down(x + w * 0.9, y + h / 2.0);
+    rt.pointer_up(x + w * 0.9, y + h / 2.0);
+    frames(&mut rt, 2);
+    let v = see(&mut rt, |s| s.settings.needle_volume);
+    assert!((0.8..=1.0).contains(&v), "{v}");
+    rt.update(|_, tx| tx.scroll_center("settings/row/needle-sounds"));
+    frames(&mut rt, 60);
+    tap(&mut rt, "settings/needle-sounds");
+    assert_eq!(shown(&rt), [true, false, false]);
+}

@@ -31,6 +31,11 @@ takes each release's notes from its section here.
   press the record then to turn it over, also back to side A. In vinyl mode and with the Vinyl style.
 - **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
   Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
+- **Vinyl mode sounds like a record player.** A soft thump when the needle lands, the faint noise of the groove before the
+  music and between songs, and the tick of the run-out groove at the end of a side: the needle goes round there for a few
+  turns before the arm lifts. The music itself isn't changed, from Apple Music or from files. Settings → Playback →
+  Record player sounds turns them off or sets their volume, and adds crackle under the music if you want it (off by
+  default). They come from this computer only, not from AirPlay speakers or a Chromecast.
 
 ### Fixed
 - **Every playlist can be reached in "Add to Playlist".** Opened low in the window, from the player bar for example,

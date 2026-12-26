@@ -44,6 +44,10 @@ pub enum Row {
     /// Whole albums only (`state/vinyl_mode.rs`), and the stop at the end of a side.
     VinylMode,
     VinylFlip,
+    /// Vinyl mode's own sounds (`needle_sound`).
+    NeedleSounds,
+    NeedleVolume,
+    NeedleCrackle,
     NpBackground,
     NpCoverEffect,
     Sidebar,
@@ -139,6 +143,9 @@ impl Row {
             Row::VinylColour => "vinyl-colour",
             Row::VinylMode => "vinyl-mode",
             Row::VinylFlip => "vinyl-flip",
+            Row::NeedleSounds => "needle-sounds",
+            Row::NeedleVolume => "needle-volume",
+            Row::NeedleCrackle => "needle-crackle",
             Row::NpBackground => "np-background",
             Row::NpCoverEffect => "np-cover-effect",
             Row::AnimatedArtwork => "animated-artwork",
@@ -276,6 +283,9 @@ const SPECS: &[Spec] = &[
     spec(Row::Resume, Tab::Playback, "Resume where you left off", "Uzumaki opens on the last song and its queue, paused.", "restore continue last song position queue startup launch remember session"),
     spec(Row::VinylMode, Tab::Playback, "Vinyl mode", "Whole albums only, from the first song to the last, as on a record player: no skipping, no seeking, no shuffle and no queue. In Now Playing you can move the arm by hand. Search finds albums.", "vinyl arm needle tonearm record turntable lp whole full album albums only no skip shuffle listening focus"),
     spec(Row::VinylFlip, Tab::Playback, "Turn the record over yourself", "At the end of a side the music stops until you press Play, or the record in Now Playing.", "vinyl record flip side a b turn over pause stop turntable lp"),
+    spec(Row::NeedleSounds, Tab::Playback, "Record player sounds", "The needle landing, the groove between songs, and the run-out at the end of a side. The music isn't changed. Heard on this computer only, not on AirPlay speakers or a Chromecast.", "vinyl needle drop thump noise crackle hiss run-out groove sound effect turntable lp"),
+    spec(Row::NeedleVolume, Tab::Playback, "Their volume", "Next to the music's. Let the slider go to hear it.", "record player sounds needle volume loudness level vinyl"),
+    spec(Row::NeedleCrackle, Tab::Playback, "Crackle under the music", "As on a record that has been played a lot.", "vinyl crackle dust pops noise hiss old record sound effect"),
     // ---- Speakers ----
     spec(Row::AirPlay, Tab::Speakers, "Reconnect to the last speaker", "At start, play on the AirPlay speaker you used last, if it is on. Off: always this computer.", "airplay device speaker homepod apple tv output cast wireless reconnect startup launch remember"),
     spec(Row::Chromecast, Tab::Speakers, "Chromecast", "Google TVs and Cast speakers on this network show up in the speaker menu. Apple Music plays a couple of seconds behind; local files play on the TV itself. Off: Uzumaki doesn't look for them.", "chromecast google cast tv android tv google tv nest speaker output wireless stream network device"),

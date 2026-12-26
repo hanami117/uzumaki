@@ -620,6 +620,7 @@ impl State {
         if self.resume.is_some() {
             return; // a resumed song is paused until Play
         }
+        self.needle_sound.landing = false;
         // A song still loading: the Paused that follows is this pause, not the old queue ending.
         self.pause_while_starting = self.starting.is_some();
         self.airplay_flush(); // the speaker goes quiet now, not after what it had queued
@@ -1120,6 +1121,7 @@ impl State {
         if let Some(b) = &self.bridge {
             b.set_volume(self.playback.volume);
         }
+        self.needle_sync();
     }
 
     /// Sign in (the app's banner, Settings → Account): the guided sign-in step on its own

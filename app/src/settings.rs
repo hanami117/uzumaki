@@ -299,6 +299,12 @@ pub struct Settings {
     pub vinyl_mode: bool,
     /// In vinyl mode the music stops at the end of a side until the record is turned over (Play).
     pub vinyl_flip: bool,
+    /// Vinyl mode's own sounds (`needle_sound`): the needle, the groove, the run-out.
+    pub needle_sounds: bool,
+    /// How loud, 0..1 (`needle_sound::loudness`).
+    pub needle_volume: f32,
+    /// Crackle under the music too.
+    pub needle_crackle: bool,
     /// Word-by-word highlight when Apple has word timing (else whole lines light up).
     pub lyrics_words: bool,
     /// Lyrics in other scripts, by language ("ja", "ko", "zh"; `Lyrics::lang_key`): Original,
@@ -428,6 +434,9 @@ impl Default for Settings {
             vinyl_colour: VinylColour::Black,
             vinyl_mode: false,
             vinyl_flip: false,
+            needle_sounds: true,
+            needle_volume: 0.5,
+            needle_crackle: false,
             lyrics_words: true,
             lyrics_show: BTreeMap::new(),
             data_saver: false,
