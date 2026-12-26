@@ -588,17 +588,36 @@ function pageBridge() {
     return ok ? fine : coarse;
   };
 
-  // Whether the account has content restrictions on (MusicKit's `isRestricted`: the authorize
-  // view's `restricted` flag, which MusicKit itself uses to drop explicit songs from its queue).
+  // ---- restrictions:start (tested on its own: restricted.test.js)
+  // Whether the account has content restrictions on: MusicKit's `restrictedEnabled`, which its
+  // queue goes by when it drops explicit songs. Not `isRestricted`: that is the sign-in status,
+  // set from the answer stored by the last session and never taken back when the account's
+  // current setting (read a moment after the page loads) turns out to allow explicit songs.
   // Only a hint: Apple's own Screen Time restriction may not show here, and then the player's
   // CONTENT_RESTRICTED error is what tells (see `state::restricted`).
   const restrictedFlag = (m) => {
     try {
-      return m.isRestricted === true;
+      return m.restrictedEnabled === true;
     } catch {
       return false;
     }
   };
+
+  // Sends the flag now and whenever it changes. MusicKit has no event for that, so it is also
+  // looked at every 2 seconds. Returns the check, for moments that are known to matter.
+  const watchRestricted = (m, send, every) => {
+    let sent = null;
+    const check = () => {
+      const value = restrictedFlag(m);
+      if (value === sent) return;
+      sent = value;
+      send({ event: 'restricted', value });
+    };
+    check();
+    every(check, 2000);
+    return check;
+  };
+  // ---- restrictions:end
 
   const status = () => ({
     authorized: !!mk.isAuthorized,
@@ -991,18 +1010,9 @@ function pageBridge() {
     // The page's storefront (`storefrontId`, its URL's until `setStorefront`). Not the account's:
     // the app asks Apple for that (/v1/me/storefront) and sends `setStorefront`.
     let storefrontSent = inst.storefrontId ?? null;
-    // The restriction flag, sent when it changes (and once after `ready`).
-    let restrictedSent = null;
-    const emitRestricted = () => {
-      const value = restrictedFlag(inst);
-      if (value === restrictedSent) return;
-      restrictedSent = value;
-      emit({ event: 'restricted', value });
-    };
     inst.addEventListener('authorizationStatusDidChange', () => {
       storefrontSent = inst.storefrontId ?? null;
       emit({ event: 'auth', authorized: !!inst.isAuthorized, storefront: storefrontSent });
-      emitRestricted();
     });
     const storefrontChanged = () => {
       const id = inst.storefrontId ?? null;
@@ -1024,7 +1034,9 @@ function pageBridge() {
       storefront: inst.storefrontId ?? null,
       volume: inst.volume ?? null,
     });
-    emitRestricted();
+    // After `ready`; and with every change of playback, so a song that plays (or is refused) is
+    // never judged by an old answer.
+    inst.addEventListener('playbackStateDidChange', watchRestricted(inst, emit, setInterval));
   }
 
   // music.apple.com configures MusicKit itself; wait for its instance.

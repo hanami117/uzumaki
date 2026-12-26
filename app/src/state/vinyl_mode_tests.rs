@@ -538,3 +538,41 @@ fn search_asks_apple_for_albums_only() {
     let sent = s.sent.borrow().join("\n");
     assert!(sent.contains("\"types\":\"albums\""), "{sent}");
 }
+
+#[test]
+fn the_end_of_a_side_follows_what_the_account_allows() {
+    let start = || {
+        let mut s = by_hand(|a| [2, 4].into_iter().for_each(|i| a.tracks[i].explicit = true));
+        bridge(&mut s, Event::Restricted(true));
+        assert_eq!(s.queue.upcoming_ids(), ["A-1", "A-3"], "MusicKit's stored answer: no explicit songs");
+        s
+    };
+    // The account's own answer, a moment later: the side has its last song back.
+    let mut s = start();
+    bridge(&mut s, Event::Restricted(false));
+    assert_eq!(s.queue.upcoming_ids(), ["A-1", "A-2", "A-3", "A-4"]);
+    hear(&mut s, 1..4);
+    play_out(&mut s);
+    assert!(!s.side_over(), "one more song on this side");
+    // Not allowed: the side ends before it, and Play turns the record over.
+    let mut s = start();
+    hear(&mut s, 1..2);
+    hear(&mut s, 3..4);
+    play_out(&mut s);
+    assert!(s.side_over());
+    s.play();
+    assert_eq!(title(&s), "A-5");
+    // Allowed only while the side is over: nothing starts by itself, and Play plays the rest of it first.
+    let mut s = start();
+    hear(&mut s, 1..2);
+    hear(&mut s, 3..4);
+    play_out(&mut s);
+    bridge(&mut s, Event::Restricted(false));
+    assert_eq!((title(&s), s.side_over(), s.playback.state.is_active()), ("A-3", true, false));
+    s.play();
+    assert_eq!((title(&s), s.side_over()), ("A-4", false));
+    play_out(&mut s);
+    assert!(s.side_over());
+    s.play();
+    assert_eq!(title(&s), "A-5");
+}

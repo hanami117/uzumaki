@@ -263,7 +263,7 @@ jobs:
           if [ "$build" = 1 ]; then r=$version; else r=$version-$build; fi
           [ "v$r" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME != v$r"; exit 1; }
           echo "R=$r" >> "$GITHUB_ENV"
-      - run: brew install librsvg
+      # No librsvg here: Homebrew has none ready-made for Intel, so build.sh uses the committed icons.
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
       - name: castLabs Electron (x64)
         run: |
@@ -421,9 +421,10 @@ jobs:
           cd target/windows-release
           [ "$(ls | wc -l)" = 4 ] || { echo "::error::expected exactly 4 files"; ls; exit 1; }
           for f in "Uzumaki-$R-windows-x64-setup.exe" "Uzumaki-$R-windows-x64.zip"; do sha256sum -c "$f.sha256"; done
-          # A file, not a pipe: grep -q would end the pipe early and pipefail would count unzip's SIGPIPE.
-          unzip -l "Uzumaki-$R-windows-x64.zip" > "$RUNNER_TEMP/zip.txt"
-          grep -q ' Uzumaki/bridge/node_modules/electron/dist/electron.exe.sig$' "$RUNNER_TEMP/zip.txt" || { echo "::error::no VMP signature in the zip"; exit 1; }
+          # Python, not unzip: the runner's image has none since December 2026.
+          python -c 'import sys, zipfile; sys.exit(sys.argv[2] not in zipfile.ZipFile(sys.argv[1]).namelist())' \
+            "Uzumaki-$R-windows-x64.zip" Uzumaki/bridge/node_modules/electron/dist/electron.exe.sig ||
+            { echo "::error::no VMP signature in the zip"; exit 1; }
           ls -l >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -65,6 +65,9 @@ Events (stdout):
 catalog storefront, which stays the page URL's (`us`) after a sign-in: the account's comes from
 `GET /v1/me/storefront`, which the app asks once per start or sign-in and then sends `setStorefront`,
 `{"event":"nowPlaying","item":{id,catalogId,title,artist,album,duration,artwork,artworkBg,hasLyrics}}`,
+`{"event":"restricted","value":bool}` (whether MusicKit drops explicit songs for this account, `restrictedEnabled`;
+once after `ready`, then on every change: right after a start it can be the last session's answer, corrected a moment
+later),
 `{"event":"playbackState","state":"playing|paused|loading|waiting|stopped|ended|..."}`,
 `{"event":"time","current":s,"duration":s}` (1/s, or `timeRate`),
 `{"event":"volume","value":0..1}`, `{"event":"window","visible":bool,"reason":"closed|hidden"}` (`reason` on a hide

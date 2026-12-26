@@ -82,7 +82,7 @@ jobs:
         id: node
         continue-on-error: ${{ env.PROBE == 'true' }}
         shell: bash
-        run: node --test bridge/signin.test.js bridge/storefront.test.js
+        run: node --test bridge/signin.test.js bridge/storefront.test.js bridge/restricted.test.js
 
       - name: Release build
         run: cargo build --release --locked -p uzumaki -p uzumaki-ctl
@@ -241,9 +241,10 @@ jobs:
             sha256sum -c "$f.sha256"
             [ "$(wc -l < "$f.sha256")" = 1 ] || { echo "::error::$f.sha256 is not one line"; exit 1; }
           done
-          unzip -l "Uzumaki-$R-windows-x64.zip" > list
+          # Python, not unzip: the runner's image has none since December 2026.
+          python -c 'import sys, zipfile; sys.stdout.reconfigure(newline="\n"); print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep="\n")' "Uzumaki-$R-windows-x64.zip" > list
           for p in Uzumaki/uzumaki.exe Uzumaki/uzu.exe Uzumaki/README-WINDOWS.txt Uzumaki/LICENSE.txt Uzumaki/THIRD_PARTY_NOTICES.txt Uzumaki/bridge/main.js Uzumaki/bridge/node_modules/electron/dist/electron.exe Uzumaki/bridge/node_modules/electron/dist/electron.exe.sig; do
-            grep -q " $p\$" list || { echo "::error::$p missing from the zip"; exit 1; }
+            grep -qxF "$p" list || { echo "::error::$p missing from the zip"; exit 1; }
           done
           rm list
           { echo '### Files (unsigned test build, not a release)'; echo '```'; cat ./*.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

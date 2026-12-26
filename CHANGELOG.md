@@ -26,6 +26,18 @@ takes each release's notes from its section here.
 - **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
   Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
 
+## [0.5.1] - 2026-12-26
+
+A small fix: explicit songs no longer stay dimmed, and are no longer passed over in albums and playlists, after you allow explicit content on music.apple.com (issue #5). Nothing else changed since 0.5.0. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
+
+### Fixed
+- **Explicit songs no longer stay dimmed after you allow them** (issue #5). After explicit content was allowed on
+  music.apple.com and Uzumaki restarted, explicit songs played when you pressed them, but every one of them was still
+  greyed out in lists, and albums and playlists passed them over instead of playing on. Uzumaki was going by an answer
+  Apple's player had kept from before the change; it now takes the account's own answer as soon as Apple's player has
+  it, a moment after the start, and an explicit song that plays settles the matter too. After changing the setting,
+  restart Uzumaki, as before. An account that doesn't allow explicit songs works as before.
+
 ## [0.5.0] - 2026-12-09
 
 A third source: your Subsonic server (Beta), beside Apple Music and your own files, and playlists that mix all three. Sync Library fetches your whole library again whenever you want, and playlists kept in folders, songs beyond the first 10,000 and lists cut short by a hiccup from Apple now show (issue #3). Opus files play as they are, Subsonic songs bring their lyrics, and local files and Subsonic songs sound clean at any speaker rate, on AirPlay and Chromecast too. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.

@@ -683,6 +683,10 @@ pub struct State {
     skipped_in_row: u32,
     /// The account refuses explicit songs (`restricted.rs`), told by MusicKit or learned from a refusal.
     explicit_blocked: bool,
+    /// MusicKit's last word on it (`Event::Restricted`).
+    restricted_flag: bool,
+    /// The song MusicKit is on is one it rates explicit itself (`explicit_played`).
+    on_explicit: bool,
     /// The "your account doesn't allow explicit content" message was shown this session.
     restricted_told: bool,
     /// When the last CONTENT_RESTRICTED was handled (the same refusal arrives twice).
@@ -812,6 +816,8 @@ impl State {
             pause_while_starting: false,
             skipped_in_row: 0,
             explicit_blocked: false,
+            restricted_flag: false,
+            on_explicit: false,
             restricted_told: false,
             restricted_at: None,
             favs: Default::default(),
@@ -1281,6 +1287,7 @@ impl State {
                 return !starting && self.bridge_queue_emptied();
             }
             Event::NowPlaying(Some(song)) => {
+                self.on_explicit = song.explicit;
                 // The station moved on to a song of its own while songs are queued by hand (the
                 // end-of-song hand-over in `station_handover` was missed): the queued song plays
                 // at once, and the station's song, never really heard, stays out of the history.
@@ -1368,7 +1375,7 @@ impl State {
             }
             Event::Time { current, duration } => {
                 self.lyrics_due();
-                let redraw = self.apply_time(current, duration);
+                let redraw = self.apply_time(current, duration) | self.explicit_played(current);
                 return self.station_handover() || redraw;
             }
             Event::Volume(v) => {

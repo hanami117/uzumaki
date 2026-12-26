@@ -10,7 +10,9 @@
 # app to LaunchServices), and the bundle is unregistered from LaunchServices once built.
 #
 # Needs, once:
-#   - Rust, and librsvg for the icon (`brew install librsvg`);
+#   - Rust;
+#   - after changing an icon's SVG: librsvg, to draw it again (`brew install librsvg`; without it the
+#     drawings in assets/icons/macos are used as they are);
 #   - the bridge's castLabs Electron: `cd bridge && npm ci && node node_modules/electron/install.js`;
 #   - its Widevine VMP signature for streaming, from a free castLabs EVS account:
 #     `python3 -m castlabs_evs.vmp sign-pkg bridge/node_modules/electron/dist` (see CONTRIBUTING.md).
@@ -24,7 +26,9 @@ say() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
 die() { printf 'build.sh: %s\n' "$*" >&2; exit 1; }
 
 [[ $(uname -s) == Darwin ]] || die "run this on a Mac"
-command -v rsvg-convert >/dev/null || die "rsvg-convert is missing (brew install librsvg)"
+# Homebrew has no ready-made librsvg for Intel Macs any more (December 2026): it would compile it, Rust included.
+draw=0
+if command -v rsvg-convert >/dev/null; then draw=1; fi
 
 # The one version: [workspace.package] in Cargo.toml (also About, `--version`, the update check).
 version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -51,11 +55,15 @@ vmp_ok() { "$evs" -m castlabs_evs.vmp verify-pkg "$1" 2>&1 | grep -q 'Signature 
 # The running app sets its Dock icon to Settings → Appearance → App icon (app/src/dock_icon.rs). It
 # embeds these three PNGs, so they are redrawn from the SVGs before the build (the bundle icon's
 # proportions, at 512 px).
-say "Drawing the Dock icons"
-for v in dark:uzumaki light:uzumaki-light coral:uzumaki-coral; do
-    rsvg-convert -w 461 -h 461 --page-width 512 --page-height 512 --left 25 --top 25 \
-        "assets/icons/${v#*:}.svg" -o "assets/icons/macos/dock-${v%%:*}.png"
-done
+if ((draw)); then
+    say "Drawing the Dock icons"
+    for v in dark:uzumaki light:uzumaki-light coral:uzumaki-coral; do
+        rsvg-convert -w 461 -h 461 --page-width 512 --page-height 512 --left 25 --top 25 \
+            "assets/icons/${v#*:}.svg" -o "assets/icons/macos/dock-${v%%:*}.png"
+    done
+else
+    say "No rsvg-convert: using the icons already drawn in assets/icons/macos"
+fi
 
 # --- Build --------------------------------------------------------------------------------------
 say "Building Uzumaki $version (build $build, release)"
@@ -106,14 +114,20 @@ ditto "$dist/Electron.app" "$app/Contents/Resources/bridge/node_modules/electron
 # SVG's tile is 458 of its 512 units, so the whole SVG is drawn 921 px wide), then every size.
 # One per App icon choice in Resources/icons; the bundle icon is the dark one. The app copies the
 # chosen one over Uzumaki.icns and re-signs (app/src/bundle_icon.rs), so the Finder shows it too.
+# assets/icons/macos/bundle-*.png are the same drawings, for a Mac without librsvg: after changing an
+# SVG, draw those three again too, with the command below.
 work=$(mktemp -d)
 # The disk image's staging copy is an app too: forget it with the folder.
 trap 'unregister "$work/dmg/Uzumaki.app"; rm -rf "$work"' EXIT
 mkdir "$app/Contents/Resources/icons"
 for v in dark:uzumaki light:uzumaki-light coral:uzumaki-coral; do
     name=${v%%:*}
-    rsvg-convert -w 921 -h 921 --page-width 1024 --page-height 1024 --left 51 --top 51 \
-        "assets/icons/${v#*:}.svg" -o "$work/$name-1024.png"
+    if ((draw)); then
+        rsvg-convert -w 921 -h 921 --page-width 1024 --page-height 1024 --left 51 --top 51 \
+            "assets/icons/${v#*:}.svg" -o "$work/$name-1024.png"
+    else
+        cp "assets/icons/macos/bundle-$name.png" "$work/$name-1024.png"
+    fi
     iconset=$work/$name.iconset
     mkdir "$iconset"
     for px in 16 32 128 256 512; do
