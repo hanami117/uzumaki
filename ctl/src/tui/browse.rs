@@ -1,6 +1,7 @@
 //! Screens 2 (Playlists) and 4 (Albums), one component after ncmpcpp's playlist editor: the
 //! collections on the left, the selected one's songs on the right. The songs load on a worker
-//! once the left selection has rested, and are kept for the session.
+//! once the left selection has rested, and are kept for the session. Search shows the albums it
+//! finds in vinyl mode with one of these too.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -76,6 +77,10 @@ impl Browse {
         self.items.is_some()
     }
 
+    pub fn items(&self) -> &[CollectionInfo] {
+        self.items.as_deref().unwrap_or_default()
+    }
+
     pub fn set_items(&mut self, items: Vec<CollectionInfo>, now: Instant) {
         let first_load = self.items.is_none();
         let keep = self.items.as_ref().and_then(|_| self.selected()).map(|c| c.id.clone());
@@ -99,6 +104,18 @@ impl Browse {
         self.tracks.clear();
         self.errors.clear();
         self.shown = None;
+    }
+
+    /// Forgets the list too: the app has another one now (vinyl mode went on or off).
+    pub fn forget(&mut self) {
+        self.forget_songs();
+        self.items = None;
+        self.failed = false;
+    }
+
+    /// Whether it asked for this collection's songs and has no answer yet.
+    pub fn waits_for(&self, id: &str) -> bool {
+        self.inflight.contains(id)
     }
 
     pub fn got(&mut self, id: String, result: Result<(CollectionInfo, Vec<SongInfo>), String>) {
@@ -342,14 +359,18 @@ impl Browse {
     /// The context line: the list's name and count, with its sort; with the songs pane focused
     /// and sorted, the shown collection and that sort.
     pub fn title(&self) -> String {
+        let name = if self.kind == Kind::Album { "Albums" } else { "Playlists" };
+        self.title_of(match &self.items {
+            Some(items) => format!("{name} ({})", items.len()),
+            None => name.to_string(),
+        })
+    }
+
+    /// The same, with `text` for the list's name and count.
+    pub fn title_of(&self, mut text: String) -> String {
         if let (Focus::Right, Some(s), Some(c)) = (self.focus, self.right_sort, self.selected()) {
             return format!("{} · {}", c.title, s.describe());
         }
-        let name = if self.kind == Kind::Album { "Albums" } else { "Playlists" };
-        let mut text = match &self.items {
-            Some(items) => format!("{name} ({})", items.len()),
-            None => name.to_string(),
-        };
         if let Some(s) = self.left_sort {
             text.push_str(&format!(" · {}", s.describe()));
         }

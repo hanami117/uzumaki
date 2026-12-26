@@ -33,6 +33,10 @@ pub enum Command {
     Repeat(Option<RepeatMode>),
     /// `None` toggles.
     Autoplay(Option<bool>),
+    /// `vinyl [on|off]`; `None` toggles.
+    Vinyl(Option<bool>),
+    /// Turns the record over.
+    Flip,
     Playlists,
     Playlist(String),
     /// `playlist add-local <playlist> <file>`.
@@ -185,7 +189,8 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             [what] if what == "shuffle" => Command::Shuffle(None),
             [what] if what == "repeat" => Command::Repeat(None),
             [what] if what == "autoplay" => Command::Autoplay(None),
-            [what, ..] => return Err(format!("'toggle' is play/pause; it can also take 'shuffle', 'repeat' or 'autoplay' (got '{what}')")),
+            [what] if what == "vinyl" => Command::Vinyl(None),
+            [what, ..] => return Err(format!("'toggle' is play/pause; it can also take 'shuffle', 'repeat', 'autoplay' or 'vinyl' (got '{what}')")),
         },
         "next" => none(name, p).map(|_| Command::Next)?,
         "prev" => none(name, p).map(|_| Command::Prev)?,
@@ -241,6 +246,14 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             [a] if a == "off" => Some(false),
             _ => return Err("'autoplay' takes on, off or toggle".into()),
         }),
+        "vinyl" => Command::Vinyl(match p {
+            [] => None,
+            [a] if a == "toggle" => None,
+            [a] if a == "on" => Some(true),
+            [a] if a == "off" => Some(false),
+            _ => return Err("'vinyl' takes on, off or toggle".into()),
+        }),
+        "flip" => none(name, p).map(|_| Command::Flip)?,
         "playlists" => none(name, p).map(|_| Command::Playlists)?,
         "playlist" => match p {
             [a, rest @ ..] if a == "add-local" => match rest {
@@ -311,7 +324,9 @@ F cycles the queue screen's views: normal, showcase (a big cover beside Up Next)
 the cover whenever there is room (about 70 columns), under it in a narrower one; w words/lines; unsynced ones sit still, j/k scroll). UZUMAKI_VIEW=showcase|solo starts in one.
 'uzu cover-info' shows what the terminal answered and which way was picked.
 In a pipe it prints the status. If Uzumaki isn't running, uzu starts it hidden (to the tray);
-pause and a bare vol don't (nothing plays without it).
+pause, flip and a bare vol don't (nothing plays without it).
+In vinyl mode the queue screen shows the record's songs by side, Search finds albums, and the
+Playlists screen is gone; V switches the mode on and off, T turns the record over.
 
   status                      what plays now (the default when piped)
   status --line               one line for a status bar, from status_format in uzu.toml
@@ -335,12 +350,16 @@ pause and a bare vol don't (nothing plays without it).
   shuffle [on|off]            no argument: turn it on/off (also: toggle shuffle)
   repeat [off|all|one]        no argument: off -> all -> one (also: toggle repeat)
   autoplay [on|off|toggle]    AutoPlay (∞): similar songs after the queue; prints the new state
+  vinyl [on|off]              vinyl mode: whole albums only, as on a record player. No argument: turn
+                              it on/off (also: toggle vinyl); prints the new state
+  flip                        turn the record over, when its side is over or the arm is on its rest
   playlists                   playlist <playlist>
   playlist add-local <playlist> <file>   add a local file (local songs are marked in listings)
   albums [<filter>]           album <album>
   history <n>                 replay a History entry (oldest first)
   queue [-a]                  jump <n|title>  move <from> <to>  del <n...>  (n: numbers from queue)
-  search <words>              pick <n...>  insert <n...>  add <n...>
+  search <words>              pick <n...>  insert <n...>  add <n...>  (vinyl mode: finds albums,
+                              and play <n> plays one)
   watch                       the interactive screen in a terminal (same as plain uzu); piped: live status
   show                        show the window
   start                       start Uzumaki in the background (as a systemd user service when it can)

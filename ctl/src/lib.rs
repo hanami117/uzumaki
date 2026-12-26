@@ -199,6 +199,12 @@ pub enum Request {
     /// only mode, a station playing). An older app doesn't know it ("bad request"). Replies `Queue`,
     /// whose `autoplay_on` is the new state.
     Autoplay { on: Option<bool> },
+    /// Vinyl mode (whole albums only, as on a record player) on or off; `None` toggles. Replies
+    /// `Status`, whose `vinyl` says how it is now. An app older than this answers "bad request".
+    Vinyl { on: Option<bool> },
+    /// Turns the record over, when its side is over or the arm is on its rest; an error says why
+    /// not. Replies `Status`. An app older than this answers "bad request".
+    Flip,
     /// The library's playlists in sidebar order: those pinned in the app first (`CollectionInfo::pinned`,
     /// newer apps), then Favourite Songs, then the rest.
     /// Replies `Collections`.
@@ -274,7 +280,15 @@ pub enum Request {
     /// Searches Apple Music's catalog for songs. The app remembers the results for `Pick` (those
     /// of its last few searches, whoever asked).
     /// Replies `Songs`.
-    Search { query: String },
+    ///
+    /// `albums`: the client can list albums. In vinyl mode the app then searches for those (no
+    /// singles) and replies `Collections`; they play with `PlayCollection`. Without it (old
+    /// clients) vinyl mode refuses a search. Older apps ignore it.
+    Search {
+        query: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        albums: bool,
+    },
     /// Acts on songs of the last `Search` (0-based, in the order given). Replies `Status`.
     ///
     /// `ids`: the picked songs' ids, as the client's search listed them. The app then takes them
@@ -627,6 +641,58 @@ pub struct Status {
     /// `None` from apps older than this field: poll the queue instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_rev: Option<u64>,
+    /// Vinyl mode is on. `None`: it is off (or the app is older than it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vinyl: Option<Vinyl>,
+}
+
+/// Vinyl mode, in `Status`.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct Vinyl {
+    /// The album on the turntable. `None`: nothing is, or a song that is no part of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<RecordAt>,
+}
+
+/// Where the needle is on the album that plays. Sides and songs count from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RecordAt {
+    pub side: usize,
+    /// How many sides the record has.
+    pub sides: usize,
+    /// The song on that side.
+    pub song: usize,
+    /// How many songs that side has.
+    pub songs: usize,
+    /// The side is over: `Play` or `Flip` turns the record over.
+    #[serde(default)]
+    pub over: bool,
+}
+
+/// "A", "B", …
+pub fn side_name(side: usize) -> char {
+    (b'A' + side.min(25) as u8) as char
+}
+
+impl RecordAt {
+    /// "Side A", or "Side A is over". Empty for a record with one side.
+    pub fn side_text(&self) -> String {
+        match (self.sides > 1, self.over) {
+            (false, _) => String::new(),
+            (_, false) => format!("Side {}", side_name(self.side)),
+            _ => format!("Side {} is over", side_name(self.side)),
+        }
+    }
+
+    /// "Side A, song 3 of 5", "song 3 of 9" with one side, or "Side A is over".
+    pub fn text(&self) -> String {
+        let song = format!("song {} of {}", self.song + 1, self.songs);
+        match self.side_text() {
+            side if self.over && !side.is_empty() => side,
+            side if side.is_empty() => song,
+            side => format!("{side}, {song}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -711,6 +777,31 @@ pub struct Queue {
     /// older app: compare `source` and `station` instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<u64>,
+    /// Vinyl mode: the whole record on the turntable, by side (`up_next` has its songs still to
+    /// come). `None` from an older app, outside vinyl mode, and with nothing on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+/// The songs of the record that is on, also those already played.
+#[derive(Clone, Debug, PartialEq, Default, Hash, Serialize, Deserialize)]
+pub struct Record {
+    pub sides: Vec<Vec<SongInfo>>,
+    /// The side playing and the song on it, from 0.
+    pub side: usize,
+    pub song: usize,
+}
+
+impl Record {
+    /// Every song, first side first.
+    pub fn songs(&self) -> impl Iterator<Item = &SongInfo> {
+        self.sides.iter().flatten()
+    }
+
+    /// The playing song's place among them.
+    pub fn at(&self) -> usize {
+        self.sides.iter().take(self.side).map(Vec::len).sum::<usize>() + self.song
+    }
 }
 
 impl std::hash::Hash for SongInfo {
@@ -977,6 +1068,40 @@ mod tests {
         let text = serde_json::to_string(&with).unwrap();
         assert!(text.contains(r#""autoplay":true"#), "{text}");
         assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), with);
+    }
+
+    /// Vinyl mode's commands and fields are additions: nothing of them is sent outside it, and an
+    /// older app's answers read as "off".
+    #[test]
+    fn vinyl_mode_is_an_optional_part_of_the_status_and_the_queue() {
+        for (req, json) in [(Request::Vinyl { on: Some(true) }, r#"{"cmd":"vinyl","on":true}"#), (Request::Flip, r#"{"cmd":"flip"}"#)] {
+            assert_eq!(serde_json::to_string(&req).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Request>(json).unwrap(), req);
+        }
+        let text = serde_json::to_string(&Status::default()).unwrap();
+        assert!(!text.contains("vinyl"));
+        assert_eq!(serde_json::from_str::<Status>(&text).unwrap().vinyl, None);
+        assert!(!serde_json::to_string(&Queue::default()).unwrap().contains("record"));
+
+        let at = RecordAt { side: 1, sides: 2, song: 2, songs: 4, over: false };
+        let st = Status { vinyl: Some(Vinyl { record: Some(at) }), ..Default::default() };
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&st).unwrap()).unwrap(), st);
+        let song = |id: &str| SongInfo { id: id.into(), ..Default::default() };
+        let record = Record { sides: vec![vec![song("a"), song("b")], vec![song("c"), song("d")]], side: 1, song: 1 };
+        assert_eq!((record.at(), record.songs().nth(record.at()).unwrap().id.as_str()), (3, "d"));
+        let q = Queue { record: Some(record), ..Default::default() };
+        assert_eq!(serde_json::from_str::<Queue>(&serde_json::to_string(&q).unwrap()).unwrap(), q);
+        assert_ne!(q.rev(), Queue::default().rev());
+    }
+
+    #[test]
+    fn where_the_needle_is_in_words() {
+        let at = RecordAt { side: 0, sides: 2, song: 2, songs: 5, over: false };
+        assert_eq!((at.side_text().as_str(), at.text().as_str()), ("Side A", "Side A, song 3 of 5"));
+        let over = RecordAt { side: 1, over: true, ..at };
+        assert_eq!((over.side_text().as_str(), over.text().as_str()), ("Side B is over", "Side B is over"));
+        let one = RecordAt { sides: 1, ..at };
+        assert_eq!((one.side_text().as_str(), one.text().as_str()), ("", "song 3 of 5"), "one side needs no name");
     }
 
     #[cfg(windows)]
@@ -1288,12 +1413,16 @@ mod tests {
     fn serve_answers_in_order_and_cleans_up() {
         let path = temp_socket("order");
         let server = serve(&path, |req| match req {
-            Request::Search { query } => Reply::Songs { songs: vec![SongInfo { title: query, ..Default::default() }] },
+            Request::Search { query, .. } => Reply::Songs { songs: vec![SongInfo { title: query, ..Default::default() }] },
             _ => Reply::Error { message: "nope".into() },
         })
         .unwrap();
         let mut c = Client::connect_to(&path).unwrap();
-        let r = c.request(&Request::Search { query: "abc".into() }).unwrap();
+        // Without `albums` a search is what older clients send, and theirs reads as one.
+        let old = Request::Search { query: "abc".into(), albums: false };
+        assert_eq!(serde_json::from_str::<Request>(&serde_json::to_string(&old).unwrap()).unwrap(), old);
+        assert!(!serde_json::to_string(&old).unwrap().contains("albums"));
+        let r = c.request(&Request::Search { query: "abc".into(), albums: true }).unwrap();
         assert!(matches!(r, Reply::Songs { ref songs } if songs[0].title == "abc"));
         let r = c.request(&Request::Status).unwrap();
         assert_eq!(r, Reply::Error { message: "nope".into() });

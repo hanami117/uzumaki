@@ -303,12 +303,19 @@ fn command_of(button: SystemMediaTransportControlsButton) -> Option<Command> {
 fn timeline(smtc: &SystemMediaTransportControls, elapsed: f64, duration: f64) -> windows::core::Result<()> {
     let props = SystemMediaTransportControlsTimelineProperties::new()?;
     let end = duration.max(0.0);
+    let at = if end > 0.0 { elapsed.min(end) } else { elapsed };
+    let (from, to) = seekable(at, end, crate::media::fixed());
     props.SetStartTime(span(0.0))?;
-    props.SetMinSeekTime(span(0.0))?;
+    props.SetMinSeekTime(span(from))?;
     props.SetEndTime(span(end))?;
-    props.SetMaxSeekTime(span(end))?;
-    props.SetPosition(span(if end > 0.0 { elapsed.min(end) } else { elapsed }))?;
+    props.SetMaxSeekTime(span(to))?;
+    props.SetPosition(span(at))?;
     smtc.UpdateTimelineProperties(&props)
+}
+
+/// The part of the song the overlay may seek in: none of it (`fixed`, vinyl mode) is where it is.
+fn seekable(at: f64, end: f64, fixed: bool) -> (f64, f64) {
+    if fixed { (at, at) } else { (0.0, end) }
 }
 
 fn publish(smtc: &SystemMediaTransportControls, info: &Info, shown: &mut Option<String>) -> windows::core::Result<()> {
@@ -329,6 +336,10 @@ fn publish(smtc: &SystemMediaTransportControls, info: &Info, shown: &mut Option<
         Status::Paused => MediaPlaybackStatus::Paused,
         Status::Stopped => MediaPlaybackStatus::Stopped,
     })?;
+    // Greyed in vinyl mode, which has everything told again when it is switched.
+    let skips = !crate::media::fixed();
+    smtc.SetIsNextEnabled(skips)?;
+    smtc.SetIsPreviousEnabled(skips)?;
     timeline(smtc, info.elapsed, info.duration)
 }
 
@@ -411,6 +422,12 @@ mod tests {
             album_id: None,
             artists: Vec::new(),
         }
+    }
+
+    #[test]
+    fn vinyl_mode_leaves_nothing_to_seek_in() {
+        assert_eq!(seekable(42.0, 200.0, false), (0.0, 200.0));
+        assert_eq!(seekable(42.0, 200.0, true), (42.0, 42.0));
     }
 
     #[test]

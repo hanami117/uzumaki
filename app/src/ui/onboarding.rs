@@ -24,6 +24,10 @@
 //! works. The tour has its own keys (`key`): the layer is a Rune modal, and the app's shortcuts
 //! wait while it is up.
 //!
+//! Vinyl mode: a step of its own, with a turntable and the mode's switch (off unless switched on
+//! there). After an update, `Mode::News` shows it to those who have been through an earlier tour,
+//! once (`news_at_launch`), with a second card on the turntable, whose arm can be tried.
+//!
 //! Motion: the swirl is the intro's (`intro::swirl`), twisted in once, then dimmed behind the
 //! words, turning a little further per step. Each step's body is keyed, so Rune slides the old
 //! one out and the new one in (mirrored for Back) with no per-frame view runs; `poll` only steps
@@ -36,6 +40,7 @@ use std::time::Duration;
 use rune::{AnimExt, Cursor, Cx, Easing, El, KeyEvent, LoopSpec, Pixels, Stagger, TextStyle, Transition, Tx, col, el, icon, row, text};
 
 use super::icons;
+use super::now_playing::Demo;
 use super::tour::{self, Tour};
 use super::intro::{self, Phase, tween};
 use crate::settings::MusicSource;
@@ -43,8 +48,9 @@ use crate::state::{Route, State};
 use crate::theme::*;
 
 /// The tour's version, saved in `Settings::onboarded` when it is finished or skipped. Raise it
-/// only if a later tour should be shown to people who saw this one (nothing does that yet).
-pub const TOUR_VERSION: u32 = 1;
+/// when there is something new to show to people who saw this one, and put that in `Mode::News`:
+/// an update with nothing to show leaves both alone. 1: the first tour. 2: vinyl mode.
+pub const TOUR_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -54,6 +60,10 @@ pub enum Step {
     Folders,
     /// Apple Music: the guided sign-in.
     SignIn,
+    /// Vinyl mode, and its switch.
+    Vinyl,
+    /// What its turntable does, to try.
+    Turntable,
     /// The shortcuts tour (`ui/tour.rs`).
     Tour,
     Done,
@@ -86,10 +96,12 @@ pub enum SignInView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// A new install: Welcome → Choice → Sign in or Folders → Tour → Done.
+    /// A new install: Welcome → Choice → Sign in or Folders → Vinyl → Tour → Done.
     FirstRun,
-    /// Settings → Advanced → Show again: Welcome → Tour → Done (no choice, no sign-in).
+    /// Settings → Advanced → Show again: everything but the choice and the sign-in.
     Replay,
+    /// The first start after an update: what is new since the tour the user saw.
+    News,
     /// Settings → Account → Apple Music while not signed in: the Sign in step on its own.
     SignIn,
 }
@@ -98,10 +110,11 @@ impl Mode {
     /// The steps, as far as the choice made (`chosen`) decides them.
     fn steps(self, chosen: Option<MusicSource>) -> &'static [Step] {
         match self {
-            Mode::FirstRun if chosen == Some(MusicSource::LocalOnly) => &[Step::Welcome, Step::Choice, Step::Folders, Step::Tour, Step::Done],
+            Mode::FirstRun if chosen == Some(MusicSource::LocalOnly) => &[Step::Welcome, Step::Choice, Step::Folders, Step::Vinyl, Step::Tour, Step::Done],
             // Not chosen yet: as many steps as either way, so the dots don't change count.
-            Mode::FirstRun => &[Step::Welcome, Step::Choice, Step::SignIn, Step::Tour, Step::Done],
-            Mode::Replay => &[Step::Welcome, Step::Tour, Step::Done],
+            Mode::FirstRun => &[Step::Welcome, Step::Choice, Step::SignIn, Step::Vinyl, Step::Tour, Step::Done],
+            Mode::Replay => &[Step::Welcome, Step::Vinyl, Step::Turntable, Step::Tour, Step::Done],
+            Mode::News => &[Step::Vinyl, Step::Turntable],
             Mode::SignIn => &[Step::SignIn],
         }
     }
@@ -132,6 +145,8 @@ pub struct Onboarding {
     near: Option<[f32; 4]>,
     /// The shortcuts tour's card and its small picture.
     tour: Tour,
+    /// The turntable of the vinyl steps.
+    demo: Demo,
     swirl: Pixels,
 }
 
@@ -162,6 +177,7 @@ impl Onboarding {
             signed_at: None,
             near: None,
             tour: Tour::default(),
+            demo: Demo::default(),
             swirl: intro::swirl_pixels(),
         }
     }
@@ -177,6 +193,9 @@ impl Onboarding {
     fn go(&mut self, step: Step, back: bool) {
         self.step = step;
         self.back = back;
+        if step == Step::Turntable {
+            self.demo.put(Some(0.72)); // playing: there is something to lift
+        }
         if step == Step::Done {
             self.since = None; // Done's pause starts at the next poll
         }
@@ -193,6 +212,21 @@ impl Onboarding {
 /// `--hidden` start still sets it up: it shows when the window first opens.
 pub fn at_launch(onboarded: Option<u32>, fresh_cache: bool, test_instance: bool, forced: bool) -> bool {
     forced || (onboarded.is_none() && fresh_cache && !test_instance)
+}
+
+/// Whether a launch shows what is new: a tour with less in it was finished or skipped. Not over
+/// the first sync's screen (then the next launch does), nor in a second test copy.
+pub fn news_at_launch(onboarded: Option<u32>, needs_sync: bool, test_instance: bool) -> bool {
+    onboarded.is_some_and(|v| v < TOUR_VERSION) && !needs_sync && !test_instance
+}
+
+/// Shows what is new, in the intro's place; the app starts behind it as ever.
+pub fn news(s: &mut State) {
+    let mut o = Onboarding::new(Mode::News);
+    o.step = Step::Vinyl;
+    s.ui.onboarding = Some(o);
+    s.ui.intro = None;
+    ready_demo(s);
 }
 
 /// Starts the onboarding at launch (the window opens on its start pose). No bridge runs yet.
@@ -248,12 +282,13 @@ fn xdg_music_dir(text: &str, home: &std::path::Path) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Settings → Advanced → Show again: Welcome → Tour → Done over the app, which folds away first.
+/// Settings → Advanced → Show again: the tour over the app, which folds away first.
 pub fn replay(s: &mut State) {
     super::settings::close(s);
     if s.ui.onboarding.is_some() {
         return;
     }
+    super::close_now_playing(s); // its turntable and the tour's are drawn by the same press
     let mut o = Onboarding::new(Mode::Replay);
     o.hold = intro::FOLD_HOLD;
     s.ui.onboarding = Some(o);
@@ -277,6 +312,31 @@ pub fn sign_in_only(s: &mut State) {
 /// The onboarding is up (also while it twists out).
 pub fn active(s: &State) -> bool {
     s.ui.onboarding.is_some()
+}
+
+/// A step with a turntable is up: its pictures are kept (`now_playing::vinyl::poll`).
+pub fn shows_record(s: &State) -> bool {
+    s.ui.onboarding.as_ref().is_some_and(|o| matches!(o.step, Step::Vinyl | Step::Turntable))
+}
+
+/// The Vinyl step's turntable plays when the mode is on.
+fn ready_demo(s: &mut State) {
+    let on = s.vinyl_mode();
+    if let Some(o) = s.ui.onboarding.as_mut() {
+        o.demo.put(on.then_some(DEMO_START));
+    }
+}
+
+/// The Vinyl step's switch. The needle lands on the record (heard too), or the arm goes back.
+fn toggle_vinyl(s: &mut State) {
+    if !s.ui.onboarding.as_ref().is_some_and(|o| o.phase == Phase::In && o.step == Step::Vinyl) {
+        return;
+    }
+    s.set_vinyl_mode(!s.vinyl_mode());
+    ready_demo(s);
+    if s.vinyl_mode() && !s.playback.state.is_active() {
+        s.needle_sample();
+    }
 }
 
 /// Records it as seen, so it never shows again by itself.
@@ -310,6 +370,9 @@ pub fn next(s: &mut State) {
     }
     if from == Step::SignIn {
         hide_apple_window(s);
+    }
+    if to == Step::Vinyl {
+        ready_demo(s);
     }
     if to == Step::Done {
         mark_done(s);
@@ -373,20 +436,23 @@ pub fn back(s: &mut State) {
     if from == Step::SignIn {
         hide_apple_window(s);
     }
+    if to == Step::Vinyl {
+        ready_demo(s);
+    }
     if let Some(i) = undo.and_then(|d| s.settings.music_folders.iter().position(|f| *f == d)) {
         s.remove_music_folder(i);
     }
 }
 
-/// Whether Back has somewhere to go: not from Welcome or Done, and not from the tour's first
-/// card into a sign-in that already happened (it would only move on again by itself).
+/// Whether Back has somewhere to go: not from Welcome or Done, and not into a sign-in that
+/// already happened (it would only move on again by itself).
 fn can_go_back(o: &Onboarding, authorized: bool) -> bool {
     let i = o.index();
     if i == 0 || o.step == Step::Done {
         return false;
     }
     let before = o.steps()[i - 1];
-    !(o.step == Step::SignIn && authorized) && !(o.step == Step::Tour && o.tour.card == 0 && before == Step::SignIn && authorized)
+    !(authorized && (o.step == Step::SignIn || before == Step::SignIn))
 }
 
 /// A key while the onboarding is up (it is a Rune modal, so the app's shortcuts wait). On the
@@ -474,6 +540,9 @@ pub fn skip(s: &mut State) {
         o.chosen = None;
     }
     mark_done(s);
+    if mode == Mode::News {
+        return; // the app started as ever
+    }
     // Apple mode (the default) needs its bridge; local only (chosen before Back) starts none.
     s.start_bridge();
 }
@@ -572,7 +641,8 @@ fn use_local(s: &mut State) {
 fn leave(s: &mut State) {
     let Some(o) = s.ui.onboarding.as_ref() else { return };
     if o.chosen == Some(MusicSource::LocalOnly) {
-        s.navigate(Route::LocalFiles);
+        let home = if s.vinyl_mode() { crate::state::vinyl_mode::records_home(&s.settings) } else { Route::LocalFiles };
+        s.navigate(home);
         s.back_stack.clear(); // the start page, not a page to go back from
     }
 }
@@ -586,8 +656,11 @@ pub fn scene(s: &mut State, mode: Mode, step: Step, chosen: Option<MusicSource>)
     o.since = Some(f64::INFINITY);
     s.ui.onboarding = Some(o);
     s.ui.intro = None;
-    if step == Step::Tour {
-        scene_tour(s, 0, &[]);
+    match step {
+        Step::Tour => scene_tour(s, 0, &[]),
+        Step::Vinyl => ready_demo(s),
+        Step::Turntable => s.ui.onboarding.as_mut().unwrap().go(step, false),
+        _ => {}
     }
 }
 
@@ -631,6 +704,14 @@ pub fn scene_suggest(s: &mut State, dir: PathBuf) {
 
 /// `AppSpec::poll`: steps the phases; the motion itself runs in Rune.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    let turned = shows_record(s) && {
+        let still = s.motion.reduced_motion;
+        s.ui.onboarding.as_mut().is_some_and(|o| o.demo.step(still, tx))
+    };
+    poll_phases(s, t, tx) || turned
+}
+
+fn poll_phases(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let Some(o) = s.ui.onboarding.as_mut() else { return false };
     let since = *o.since.get_or_insert(t);
     if since.is_infinite() {
@@ -742,6 +823,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, win: [f32; 2]) -> Option<El> {
         .label(match o.mode {
             Mode::FirstRun => "Welcome to Uzumaki",
             Mode::Replay => "Uzumaki tour",
+            Mode::News => "New in Uzumaki",
             Mode::SignIn => "Sign in to Apple Music",
         })
         // The tour's keys while a button in the layer has focus (Rune offers them here first;
@@ -774,6 +856,7 @@ fn body(s: &State, cx: &Cx<State>, o: &Onboarding, win: [f32; 2]) -> El {
         Step::Choice => choice(o, win),
         Step::Folders => folders(s, o, win),
         Step::SignIn => sign_in(s, o, win),
+        Step::Vinyl | Step::Turntable => record(s, cx, o, win),
         Step::Done => done(s, o),
     };
     let key = match o.step {
@@ -781,6 +864,8 @@ fn body(s: &State, cx: &Cx<State>, o: &Onboarding, win: [f32; 2]) -> El {
         Step::Choice => "onb/step/choice",
         Step::Folders => "onb/step/folders",
         Step::SignIn => "onb/step/signin",
+        Step::Vinyl => "onb/step/vinyl",
+        Step::Turntable => "onb/step/turntable",
         Step::Tour => "onb/step/tour",
         Step::Done => "onb/step/done",
     };
@@ -1079,6 +1164,91 @@ fn failed(e: &str, w: f32) -> El {
     col().items_center().child(card)
 }
 
+/// Where the needle is down on the Vinyl step: near the start of the side.
+const DEMO_START: f32 = 0.9;
+
+/// The turntable of the state, for its arm.
+fn demo_mut(s: &mut State) -> Option<&mut Demo> {
+    s.ui.onboarding.as_mut().filter(|o| o.phase == Phase::In && o.step == Step::Turntable).map(|o| &mut o.demo)
+}
+
+/// The Vinyl and Turntable steps: a turntable, with what there is to say about it beside it (in
+/// a narrow window under it, and shorter where there is no room).
+fn record(s: &State, cx: &Cx<State>, o: &Onboarding, win: [f32; 2]) -> El {
+    use super::now_playing::vinyl::{DEMO, demo_table};
+    // (The library's progress shows above the bottom row while it syncs.)
+    let room = win[1] - if s.syncing { 108.0 } else { 84.0 };
+    let wide = win[0] >= 880.0;
+    let w = if wide { ((win[0] - 64.0) * 0.42).clamp(340.0, 420.0) } else { (win[0] - 64.0).clamp(280.0, 440.0) };
+    let brief = !wide && room < 620.0;
+    let first = o.step == Step::Vinyl;
+
+    let mut parts = Vec::new();
+    if o.mode == Mode::News && first && !brief {
+        parts.push(row().key("onb/vinyl/new").h(26.0).px(12.0).mb(14.0).radius(13.0).center().fill(PAL.accent.alpha(0.16))
+            .child(text("New in Uzumaki").font(TextStyle::new(13.0, 600.0)).color(PAL.accent)));
+    }
+    let (title, sub) = if first {
+        ("Vinyl mode", "Hear albums whole, as on a record player.")
+    } else {
+        ("Try the arm", "Drag it. Lifted, the music stops; put down, it plays from there.")
+    };
+    parts.push(text(title).key("onb/vinyl/title").font(H1).color(PAL.text));
+    parts.push(text(sub).key("onb/vinyl/sub").font(BODY14).color(PAL.text2).wrap().align(if wide { rune::Align::Start } else { rune::Align::Center }).max_w(w).mt(8.0));
+    let points: &[(&'static str, &'static rune::Icon, &'static str)] = if first {
+        &[
+            ("onb/vinyl/p1", &icons::ALBUMS, "An album plays from its first song to its last. No skipping, no shuffle, no queue."),
+            ("onb/vinyl/p2", &icons::VINYL, "Now Playing is a turntable, and you move its arm by hand."),
+        ]
+    } else {
+        &[
+            ("onb/vinyl/p1", &icons::TURN_OVER, "Long albums have sides. The record is turned over for you, or you do it yourself."),
+            ("onb/vinyl/p2", &icons::VOLUME_HIGH, "You hear the needle land, the groove between songs and the run-out at the end of a side."),
+            ("onb/vinyl/p3", &icons::GEAR, "Only want the look? Settings \u{2192} Now Playing \u{2192} Style."),
+        ]
+    };
+    if !brief {
+        parts.push(col().key("onb/vinyl/points").gap(12.0).mt(22.0).children(points.iter().map(|(key, ic, words)| point(key, ic, words, w))));
+    }
+    if first {
+        parts.push(vinyl_row(s.vinyl_mode(), w).mt(if brief { 14.0 } else { 24.0 }));
+        parts.push(text("You find this switch at the bottom of the sidebar too.").key("onb/vinyl/note").font(SMALL13).color(PAL.dim).mt(10.0));
+    }
+    let go = match (o.mode, first) {
+        (Mode::News, false) => primary("onb/vinyl/done", "Done", skip),
+        (Mode::News, true) => primary("onb/vinyl/go", "Next", next),
+        _ => primary("onb/vinyl/go", "Continue", next),
+    };
+    parts.push(el().key("onb/vinyl/button").mt(if brief { 14.0 } else { 26.0 }).child(go));
+
+    let k = if wide {
+        ((win[0] - 64.0 - w - 48.0) / DEMO[0]).min((room - 40.0) / DEMO[1]).min(1.15)
+    } else {
+        ((room - if brief { 262.0 } else { 440.0 }) / DEMO[1]).min(w / DEMO[0])
+    }
+    .max(0.2);
+    let table = demo_table(s, cx, &o.demo, &o.swirl, k, (!first).then_some(demo_mut));
+    let table = if cx.is_reduced_motion() { table.instant_changes() } else { table };
+    if wide {
+        row().gap(48.0).center_y().child(table).child(col().w(w).items_start().children(staggered(parts)))
+    } else {
+        col().items_center().gap(if brief { 10.0 } else { 20.0 }).child(table).child(col().items_center().children(staggered(parts)))
+    }
+}
+
+/// The switch for vinyl mode, as in the sidebar.
+fn vinyl_row(on: bool, w: f32) -> El {
+    let knob = el().size(18.0, 18.0).radius(9.0).fill(rune::Color::WHITE);
+    let track = row().w(40.0).h(24.0).px(3.0).center_y().radius(12.0).fill(if on { PAL.accent } else { PAL.track });
+    let track = if on { track.justify_end() } else { track }.child(knob);
+    row().key("onb/vinyl/switch").role("switch").label("Vinyl mode").focusable(true).w(w).h(52.0).px(16.0).gap(12.0).center_y().radius(14.0)
+        .fill(PAL.player).border(1.0, PAL.field_border).hover(ov(0.04)).press(ov(0.08)).cursor(Cursor::Pointer)
+        .on_press(toggle_vinyl)
+        .child(icon(&icons::VINYL, 20.0).color(PAL.accent))
+        .child(text("Vinyl mode").font(TextStyle::new(15.0, 600.0)).color(PAL.text).grow(1.0))
+        .child(track)
+}
+
 /// The library downloading behind the tour: a line and a thin bar above the bottom row.
 fn sync_line(s: &State, win: [f32; 2]) -> Option<El> {
     if !s.syncing || !s.session.authorized {
@@ -1195,6 +1365,7 @@ mod tests {
         match mode {
             Mode::FirstRun => start(&mut s),
             Mode::Replay => replay(&mut s),
+            Mode::News => news(&mut s),
             Mode::SignIn => unreachable!("see switching_to_apple_opens_the_step_on_its_own"),
         }
         poll_at(&mut s, 0.0);
@@ -1237,10 +1408,16 @@ mod tests {
         assert_eq!(step(&s), Some(Step::Folders), "local files only: the folders next");
         assert_eq!(s.settings.music_source, MusicSource::LocalOnly);
         next(&mut s);
+        assert_eq!(step(&s), Some(Step::Vinyl), "then vinyl mode");
+        back(&mut s);
+        assert_eq!(step(&s), Some(Step::Folders));
+        next(&mut s);
+        next(&mut s);
+        assert!(!s.vinyl_mode(), "off, unless switched on");
         assert_eq!(step(&s), Some(Step::Tour), "then the shortcuts");
         assert_eq!(s.settings.onboarded, None);
         back(&mut s);
-        assert_eq!(step(&s), Some(Step::Folders), "Back from the first card");
+        assert_eq!(step(&s), Some(Step::Vinyl), "Back from the first card");
         next(&mut s);
         through_tour(&mut s);
         assert_eq!(s.settings.onboarded, Some(TOUR_VERSION));
@@ -1266,7 +1443,8 @@ mod tests {
         assert_eq!(s.settings.music_source, MusicSource::Apple);
         assert_eq!(step(&s), Some(Step::SignIn), "Apple Music: the sign-in step next");
         not_now(&mut s);
-        assert_eq!(step(&s), Some(Step::Tour), "Not now goes on without signing in");
+        assert_eq!(step(&s), Some(Step::Vinyl), "Not now goes on without signing in");
+        next(&mut s);
         through_tour(&mut s);
         poll_at(&mut s, 1.0);
         poll_at(&mut s, 2.5);
@@ -1304,9 +1482,12 @@ mod tests {
         poll_at(&mut s, 0.0);
         assert!(!poll_at(&mut s, 0.1));
         assert!(poll_at(&mut s, 0.1 + intro::FOLD_HOLD));
-        assert_eq!(s.ui.onboarding.as_ref().unwrap().steps(), [Step::Welcome, Step::Tour, Step::Done]);
+        assert_eq!(s.ui.onboarding.as_ref().unwrap().steps(), [Step::Welcome, Step::Vinyl, Step::Turntable, Step::Tour, Step::Done]);
         next(&mut s);
-        assert_eq!(step(&s), Some(Step::Tour), "no choice on a replay: the shortcuts");
+        assert_eq!(step(&s), Some(Step::Vinyl), "no choice on a replay");
+        next(&mut s);
+        next(&mut s);
+        assert_eq!(step(&s), Some(Step::Tour), "the shortcuts");
         // Local only mode: the tour's local cards (Up Next, no lyrics).
         assert_eq!(tour::cards(&s).len(), 8);
         assert!(!tour::Card::Panels.takes(crate::ui::keys::Action::ShowLyrics, s.local_only()));
@@ -1371,7 +1552,9 @@ mod tests {
             click(&mut rt, "onb/choice/local");
             assert_eq!(now(&mut rt).0, Some(Step::Folders));
             key(&mut rt, rune::Key::Enter);
-            assert_eq!(now(&mut rt).0, Some(Step::Tour), "Enter pressed Continue (reduced: {reduced})");
+            assert_eq!(now(&mut rt).0, Some(Step::Vinyl), "Enter pressed Continue (reduced: {reduced})");
+            key(&mut rt, rune::Key::Enter);
+            assert_eq!(now(&mut rt).0, Some(Step::Tour), "and again (reduced: {reduced})");
             // Return presses Next on every card.
             for _ in 0..8 {
                 key(&mut rt, rune::Key::Enter);
@@ -1465,7 +1648,7 @@ mod tests {
         // Continue works with no folders too.
         s.settings.music_folders.clear();
         next(&mut s);
-        assert_eq!(step(&s), Some(Step::Tour));
+        assert_eq!(step(&s), Some(Step::Vinyl));
     }
 
     #[test]
@@ -1578,10 +1761,10 @@ mod tests {
         poll_at(&mut s, 10.0 + SIGNED_HOLD - 0.1);
         assert_eq!(step(&s), Some(Step::SignIn));
         assert!(poll_at(&mut s, 10.01 + SIGNED_HOLD));
-        assert_eq!(step(&s), Some(Step::Tour));
-        // No Back from the first card into a sign-in that already happened.
+        assert_eq!(step(&s), Some(Step::Vinyl));
+        // No Back into a sign-in that already happened.
         back(&mut s);
-        assert_eq!(step(&s), Some(Step::Tour));
+        assert_eq!(step(&s), Some(Step::Vinyl));
     }
 
     /// Already signed in on the way in (Back and forth after signing in): Done at once.
@@ -1701,7 +1884,7 @@ mod tests {
         assert!(rt.presented("onb/signin/cancel").is_some());
         click(&mut rt, "onb/signin/cancel");
         click(&mut rt, "onb/signin/not-now");
-        assert_eq!(now(&mut rt).0, Some(Step::Tour));
+        assert_eq!(now(&mut rt).0, Some(Step::Vinyl));
         let mut opened = 0;
         rt.update(|s, _| opened = sign_ins(s));
         assert_eq!(opened, 2);
@@ -1725,6 +1908,7 @@ mod tests {
         } else {
             choose(&mut s, MusicSource::Apple);
         }
+        next(&mut s);
         next(&mut s);
         assert_eq!(step(&s), Some(Step::Tour));
         s
@@ -1855,6 +2039,8 @@ mod tests {
         assert!(s.ui.onboarding.as_ref().unwrap().back, "slides the other way");
         back(&mut s);
         back(&mut s);
+        assert_eq!(step(&s), Some(Step::Vinyl));
+        back(&mut s);
         assert_eq!(step(&s), Some(Step::Folders));
     }
 
@@ -1880,6 +2066,7 @@ mod tests {
         let mut rt = window(reduced);
         click(&mut rt, "onb/start");
         click(&mut rt, "onb/choice/local");
+        key(&mut rt, rune::Key::Enter);
         key(&mut rt, rune::Key::Enter);
         assert_eq!(now(&mut rt).0, Some(Step::Tour));
         rt
@@ -1988,6 +2175,7 @@ mod tests {
         click(&mut rt, "onb/start");
         click(&mut rt, "onb/choice/local");
         key(&mut rt, Key::Enter);
+        key(&mut rt, Key::Enter);
         let caps = |rt: &rune::Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label);
         let alt = if cfg!(target_os = "macos") { "Option S" } else { "Alt S" };
         assert_eq!(caps(&rt, "onb/tour/caps/toggle_sidebar").as_deref(), Some(alt), "the first card is the sidebar's, on Alt+S");
@@ -2022,11 +2210,154 @@ mod tests {
         click(&mut rt, "settings/tour");
         run(&mut rt, 1.5);
         assert_eq!(now(&mut rt).0, Some(Step::Welcome));
-        key(&mut rt, rune::Key::Enter);
-        assert_eq!(now(&mut rt).0, Some(Step::Tour));
+        for step in [Step::Vinyl, Step::Turntable, Step::Tour] {
+            key(&mut rt, rune::Key::Enter);
+            assert_eq!(now(&mut rt).0, Some(step));
+        }
         assert!(rt.presented("onb/tour/mini").is_some());
         let dots = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("onb/dots")).and_then(|e| e.label);
-        assert_eq!(dots.as_deref(), Some("Step 2 of 3"));
+        assert_eq!(dots.as_deref(), Some("Step 4 of 5"));
+    }
+
+    // ------------------------------------------------------------ vinyl mode, and what is new
+
+    #[test]
+    fn who_sees_what_is_new() {
+        // An earlier tour, or settings from before there was one.
+        assert!(news_at_launch(Some(1), false, false) && news_at_launch(Some(0), false, false));
+        assert!(!news_at_launch(Some(TOUR_VERSION), false, false), "once");
+        assert!(!news_at_launch(None, false, false), "a new install has the whole tour");
+        assert!(!news_at_launch(Some(1), true, false), "not over the first sync");
+        assert!(!news_at_launch(Some(1), false, true));
+    }
+
+    /// The first start after an update, in a window.
+    fn news_window(size: (f32, f32)) -> rune::Runtime<State> {
+        let mut s = State::offline();
+        (crate::scenes::SCENES.iter().find(|(n, _)| *n == "home").unwrap().1)(&mut s);
+        s.settings.onboarded = Some(1);
+        s.playback.state = crate::bridge::PlayState::Paused;
+        news(&mut s);
+        let mut rt = rune::Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        rt.on_key = Some(crate::ui::on_key);
+        rt.poll = Some(crate::ui::poll);
+        run(&mut rt, 1.5);
+        rt
+    }
+
+    fn needle(rt: &mut rune::Runtime<State>) -> Option<f32> {
+        let mut r = None;
+        rt.update(|s, _| r = s.ui.onboarding.as_ref().unwrap().demo.needle());
+        r
+    }
+
+    /// How far the record turns in a second (radians, from frame to frame).
+    fn turns(rt: &mut rune::Runtime<State>) -> f32 {
+        let angle = |rt: &rune::Runtime<State>| rt.presented_pose("demo-turn").expect("the record").rotation();
+        let mut last = angle(rt);
+        let mut sum = 0.0;
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+            crate::clock::advance(Duration::from_secs_f32(1.0 / 60.0));
+            let now = angle(rt);
+            let by = (now - last).rem_euclid(std::f32::consts::TAU);
+            sum += if by > 6.0 { 0.0 } else { by };
+            last = now;
+        }
+        sum
+    }
+
+    #[test]
+    fn what_is_new_is_shown_once_with_a_turntable_to_try() {
+        crate::clock::freeze();
+        let mut rt = news_window((1360.0, 860.0));
+        assert_eq!(now(&mut rt).0, Some(Step::Vinyl));
+        assert!(rt.presented("onb/vinyl/new").is_some());
+        assert!(turns(&mut rt) < 0.01 && needle(&mut rt).is_none(), "off: the record stands still");
+        click(&mut rt, "onb/vinyl/switch");
+        rt.update(|s, _| assert!(s.vinyl_mode() && s.settings.onboarded == Some(1)));
+        turns(&mut rt);
+        assert!((turns(&mut rt) - std::f32::consts::TAU / 1.8).abs() < 0.1, "on: it plays, at 33\u{2153}");
+        assert_eq!(needle(&mut rt), Some(DEMO_START));
+
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(now(&mut rt).0, Some(Step::Turntable));
+        // The arm, by its grip: off the record, and back on.
+        let ([x, y, w, h], _) = rt.presented("np-arm-grip").expect("the arm can be taken");
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        let drag = |rt: &mut rune::Runtime<State>, from: [f32; 2], to: [f32; 2]| {
+            rt.pointer_move(from[0], from[1]);
+            rt.pointer_down(from[0], from[1]);
+            for i in 1..=10 {
+                let u = i as f32 / 10.0;
+                rt.pointer_move(from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u);
+                rt.frame(1.0 / 60.0);
+            }
+            rt.pointer_up(to[0], to[1]);
+            run(rt, 0.6);
+        };
+        drag(&mut rt, [x, y], [x + 260.0, y]);
+        assert_eq!(needle(&mut rt), None, "on its rest");
+        turns(&mut rt);
+        turns(&mut rt);
+        assert!(turns(&mut rt) < 0.01, "and the record stops");
+        let ([x, y, w, h], _) = rt.presented("np-arm-grip").unwrap();
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        drag(&mut rt, [x, y], [x - 90.0, y]);
+        assert!(needle(&mut rt).is_some_and(|r| r < 1.0));
+        assert!(turns(&mut rt) > 1.0);
+
+        click(&mut rt, "onb/vinyl/done");
+        run(&mut rt, 1.5);
+        assert_eq!(now(&mut rt).0, None);
+        rt.update(|s, _| {
+            assert_eq!(s.settings.onboarded, Some(TOUR_VERSION), "not shown again");
+            assert!(s.vinyl_mode());
+            assert_eq!(s.route, Route::Library(crate::state::LibraryTab::Albums));
+        });
+        assert!(rt.presented("sb-vinyl").is_some());
+    }
+
+    #[test]
+    fn what_is_new_can_be_skipped_and_starts_no_second_bridge() {
+        let mut rt = news_window((640.0, 500.0));
+        for k in ["onb/vinyl/switch", "onb/vinyl/go", "onb/skip"] {
+            let ([_, y, _, h], _) = rt.presented(k).unwrap_or_else(|| panic!("{k} in the smallest window"));
+            assert!(y >= 0.0 && y + h <= 500.0, "{k}");
+        }
+        key(&mut rt, rune::Key::Escape);
+        run(&mut rt, 1.5);
+        assert_eq!(now(&mut rt).0, None);
+        rt.update(|s, _| assert!(s.settings.onboarded == Some(TOUR_VERSION) && !s.vinyl_mode() && s.route == Route::Home));
+
+        let (engine, starts) = crate::bridge::engine_tests::fake::<crate::state::Msg>(|_| {});
+        let mut s = State::offline();
+        s.engine = Some(engine.clone());
+        launch(&mut s, false, false, false, false);
+        news(&mut s);
+        poll_at(&mut s, 0.0);
+        poll_at(&mut s, 0.5);
+        skip(&mut s);
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn a_first_run_that_picks_vinyl_mode_opens_on_the_albums() {
+        for (source, home) in [(MusicSource::LocalOnly, Route::LocalAlbums), (MusicSource::Apple, Route::Library(crate::state::LibraryTab::Albums))] {
+            let mut s = started(Mode::FirstRun);
+            next(&mut s);
+            choose(&mut s, source);
+            next(&mut s);
+            toggle_vinyl(&mut s);
+            assert!(s.vinyl_mode());
+            next(&mut s);
+            assert!(!tour::cards(&s).contains(&tour::Card::Skip), "there is no skipping to learn");
+            through_tour(&mut s);
+            poll_at(&mut s, 1.0);
+            poll_at(&mut s, 1.5 + DONE_HOLD);
+            assert_eq!((phase(&s), s.route.clone()), (Some(Phase::Out), home));
+        }
     }
 
     /// The app's banner and Settings → Account → Sign in open the guided step on its own (not
@@ -2098,7 +2429,9 @@ mod tests {
             for e in rt.elements().into_iter().filter(|e| ours(&e.path)) {
                 // A leaving element holds where it was (its goal is gone); one staying sits on it.
                 // (The frame that took the input may re-lay it out once: a jump, not a motion.)
-                let goal = match e.exiting {
+                // The record player's arm is drawn beside its place, by how far it is raised: it
+                // stays where it is put.
+                let goal = match e.exiting || e.path.contains("/np-arm") {
                     true if i == 0 => e.rect,
                     true => rects.get(&e.path).copied().unwrap_or(e.rect),
                     false => e.target,
@@ -2121,6 +2454,7 @@ mod tests {
     fn scene_window(name: &str) -> rune::Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("scene {name}")).1)(&mut s);
+        s.motion.reduced_motion = true; // what the view reports, through a handle there isn't here
         let mut rt = rune::Runtime::new(s, crate::ui::view, (800.0, 600.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.set_system_reduced_motion(true);
         rt.on_key = Some(crate::ui::on_key);
@@ -2145,7 +2479,13 @@ mod tests {
         still(&mut rt, 0.6, "Back to Choice");
         click(&mut rt, "onb/choice/local");
         key(&mut rt, Key::Enter);
-        still(&mut rt, 0.6, "Folders to the tour");
+        still(&mut rt, 0.6, "Folders to vinyl mode");
+        for _ in 0..2 {
+            click(&mut rt, "onb/vinyl/switch");
+            still(&mut rt, 0.6, "vinyl mode on and off");
+        }
+        key(&mut rt, Key::Enter);
+        still(&mut rt, 0.6, "vinyl mode to the tour");
         assert_eq!(now(&mut rt).0, Some(Step::Tour));
         let presses = [
             KeyEvent { key: Key::Text(" ".into()), mods: Default::default() },
@@ -2176,7 +2516,7 @@ mod tests {
 
         for name in ["onboarding-signin-starting", "onboarding-signin-lead", "onboarding-signin-waiting",
             "onboarding-signin-closed", "onboarding-signin-done", "onboarding-signin-error", "onboarding-signin-only",
-            "onboarding-folders-scanning", "onboarding-choice-picked", "onboarding-replay"]
+            "onboarding-folders-scanning", "onboarding-choice-picked", "onboarding-replay", "onboarding-news", "onboarding-news-turntable"]
         {
             let mut rt = scene_window(name);
             still(&mut rt, 1.0, name);
@@ -2216,6 +2556,9 @@ mod tests {
             ("onboarding-signin-waiting", ["onb/signin/again", "onb/signin/cancel", "onb/back", "onb/skip"].map(String::from).to_vec()),
             ("onboarding-signin-closed", ["onb/signin/retry", "onb/signin/not-now", "onb/back", "onb/skip"].map(String::from).to_vec()),
             ("onboarding-signin-error", ["onb/signin/restart", "onb/signin/local", "onb/back", "onb/skip"].map(String::from).to_vec()),
+            ("onboarding-vinyl", ["onb/vinyl/switch", "onb/vinyl/go", "onb/skip"].map(String::from).to_vec()),
+            ("onboarding-news", ["onb/vinyl/switch", "onb/vinyl/go", "onb/skip"].map(String::from).to_vec()),
+            ("onboarding-news-turntable", ["onb/vinyl/done", "onb/back", "onb/skip"].map(String::from).to_vec()),
             ("onboarding-tour-sidebar", ["onb/tour/next", "onb/back", "onb/skip"].map(String::from).to_vec()),
             ("onboarding-tour-more", ["onb/tour/next", "onb/back", "onb/skip"].map(String::from).to_vec()),
         ];
@@ -2225,7 +2568,7 @@ mod tests {
             let tree = rt.accessibility_json();
             let layer = node(&tree, "onboarding").expect("the layer");
             assert_eq!(layer["role"], "dialog", "{scene}: the layer is a dialog");
-            assert_eq!(layer["name"], "Welcome to Uzumaki", "{scene}");
+            assert_eq!(layer["name"], if scene.contains("news") { "New in Uzumaki" } else { "Welcome to Uzumaki" }, "{scene}");
             assert!(node(&tree, "onb/spin").is_none(), "{scene}: the swirl is decorative");
             let mut seen = vec![];
             for _ in 0..want.len() {

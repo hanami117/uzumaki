@@ -98,10 +98,11 @@ fn chord(s: &State, action: Action) -> Option<String> {
 /// Whether the item for `action` can run now: during the onboarding only the tour card's own
 /// shortcut (it plays in the picture); otherwise what the keys allow (modals).
 fn enabled(s: &State, action: Action) -> bool {
+    let skips = matches!(action, Action::Next | Action::Previous | Action::Shuffle | Action::Repeat);
     if onboarding::active(s) {
         onboarding::menu_takes(s, action)
     } else {
-        keys::allowed_now(s, action)
+        keys::allowed_now(s, action) && !(skips && s.vinyl_mode())
     }
 }
 

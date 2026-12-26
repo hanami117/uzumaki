@@ -19,9 +19,16 @@ pub enum Job {
     Cover { key: Key, kitty_id: u32 },
 }
 
+/// What a search found: songs, or in vinyl mode albums.
+#[derive(Debug)]
+pub enum Hits {
+    Songs(Vec<SongInfo>),
+    Albums(Vec<CollectionInfo>),
+}
+
 pub enum Done {
     Tracks { kind: Kind, id: String, result: Result<(CollectionInfo, Vec<SongInfo>), String> },
-    Search { seq: u64, result: Result<Vec<SongInfo>, String> },
+    Search { seq: u64, result: Result<Hits, String> },
     Cover { key: Key, kitty_id: u32, result: Result<Protocol, String> },
 }
 
@@ -46,8 +53,9 @@ fn run_job(be: &mut dyn Backend, job: Job) -> Done {
             Done::Tracks { kind, id, result }
         }
         Job::Search { seq, query } => {
-            let result = ask(be, Request::Search { query: query.clone() }).and_then(|r| match r {
-                Reply::Songs { songs } => Ok(songs),
+            let result = ask(be, Request::Search { query, albums: true }).and_then(|r| match r {
+                Reply::Songs { songs } => Ok(Hits::Songs(songs)),
+                Reply::Collections { items } => Ok(Hits::Albums(items)),
                 _ => Err("unexpected reply".to_string()),
             });
             Done::Search { seq, result }

@@ -49,6 +49,19 @@ pub struct Now<'a> {
     pub tick: bool,
 }
 
+/// Vinyl mode: Next, Previous and seeking do nothing, so the system's controls (`mpris.rs`,
+/// `nowplaying.rs`, `smtc.rs`) don't offer them. Set by `State::media_fixed`, which then has
+/// everything told again; read on the controls' own threads.
+static FIXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fixed(on: bool) {
+    FIXED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn fixed() -> bool {
+    FIXED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Turns the app's playback into the events the media controls understand (`observe(&Event)` in
 /// `mpris.rs`, `nowplaying.rs`, `smtc.rs`), sending only what changed since the last call. The
 /// controls then show what the window shows, not what the bridge or the local player said

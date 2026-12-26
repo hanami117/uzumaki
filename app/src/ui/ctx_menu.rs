@@ -28,6 +28,8 @@ pub struct CtxItem {
     check: Option<bool>,
     /// Greyed out, does nothing (a column that can't be hidden).
     disabled: bool,
+    /// Plays or queues something other than a whole album: vinyl mode leaves it out (`open`).
+    picks: bool,
 }
 
 impl CtxItem {
@@ -40,7 +42,7 @@ impl CtxItem {
     pub fn check(label: impl Into<String>, on: bool, act: Option<Act>) -> CtxItem {
         let disabled = act.is_none();
         let act: Act = act.unwrap_or_else(|| Rc::new(|_| {}));
-        CtxItem { label: label.into(), act: Some(act), confirm: None, sub: None, picker: false, check: Some(on), disabled }
+        CtxItem { label: label.into(), act: Some(act), confirm: None, sub: None, picker: false, check: Some(on), disabled, picks: false }
     }
 }
 
@@ -54,16 +56,21 @@ pub struct CtxMenu {
 }
 
 fn it(label: impl Into<String>, f: impl Fn(&mut State) + 'static) -> CtxItem {
-    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: None, sub: None, picker: false, check: None, disabled: false }
+    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: None, sub: None, picker: false, check: None, disabled: false, picks: false }
+}
+
+/// `it` for playing or queueing songs in a way vinyl mode doesn't have.
+fn pick(label: impl Into<String>, f: impl Fn(&mut State) + 'static) -> CtxItem {
+    CtxItem { picks: true, ..it(label, f) }
 }
 
 /// An item that asks first: "Delete Playlist" → "Click again to delete".
 fn danger(label: impl Into<String>, confirm: impl Into<String>, f: impl Fn(&mut State) + 'static) -> CtxItem {
-    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: Some(confirm.into()), sub: None, picker: false, check: None, disabled: false }
+    CtxItem { label: label.into(), act: Some(Rc::new(f)), confirm: Some(confirm.into()), sub: None, picker: false, check: None, disabled: false, picks: false }
 }
 
 fn sep() -> CtxItem {
-    CtxItem { label: String::new(), act: None, confirm: None, sub: None, picker: false, check: None, disabled: false }
+    CtxItem { label: String::new(), act: None, confirm: None, sub: None, picker: false, check: None, disabled: false, picks: false }
 }
 
 /// Scenes: shows the submenu of the open menu's Share item.
@@ -83,7 +90,7 @@ pub fn share_item(link: crate::share::Link) -> Vec<CtxItem> {
         return vec![it("Copy Link", move |s| s.copy_link(&link))];
     }
     crate::share::prepare();
-    let share = |link, picker| CtxItem { label: "Share".into(), act: Some(Rc::new(|_| {})), confirm: None, sub: Some(link), picker, check: None, disabled: false };
+    let share = |link, picker| CtxItem { label: "Share".into(), act: Some(Rc::new(|_| {})), confirm: None, sub: Some(link), picker, check: None, disabled: false, picks: false };
     if crate::share::fallback() {
         // No services to list (or the API stopped working): our Copy Link, and the system's picker.
         let copy = link.clone();
@@ -92,7 +99,25 @@ pub fn share_item(link: crate::share::Link) -> Vec<CtxItem> {
     vec![share(link, false)]
 }
 
+/// Without the items vinyl mode has no use for, and the separators that leaves behind.
+fn whole_albums(items: Vec<CtxItem>) -> Vec<CtxItem> {
+    let mut v: Vec<CtxItem> = Vec::new();
+    for i in items.into_iter().filter(|i| !i.picks) {
+        if i.act.is_some() || v.last().is_some_and(|l| l.act.is_some()) {
+            v.push(i);
+        }
+    }
+    if v.last().is_some_and(|l| l.act.is_none()) {
+        v.pop();
+    }
+    v
+}
+
 pub fn open(s: &mut State, at: [f32; 2], items: Vec<CtxItem>) {
+    let items = if s.vinyl_mode() { whole_albums(items) } else { items };
+    if items.is_empty() {
+        return;
+    }
     s.ui.menu = None;
     crate::share::prepare();
     s.ui.ctx = Some(CtxMenu { at, items, armed: None, open_sub: None });
@@ -116,10 +141,17 @@ pub fn local_items(what: LocalWhat, source: String) -> Vec<CtxItem> {
     let play = {
         let (w, src) = (what.clone(), source.clone());
         move |s: &mut State| {
+            if let (LocalWhat::Album(id), true) = (&*w, s.vinyl_mode()) {
+                if let Some(c) = s.local_album(id) {
+                    s.play_collection(&c, 0);
+                }
+                return;
+            }
             let songs = s.local_songs(&w);
             s.play_list(&songs, 0, &src);
         }
     };
+    let album = matches!(&*what, LocalWhat::Album(_));
     let shuffle = {
         let (w, src) = (what.clone(), source.clone());
         move |s: &mut State| {
@@ -129,13 +161,13 @@ pub fn local_items(what: LocalWhat, source: String) -> Vec<CtxItem> {
     };
     let (w3, w4) = (what.clone(), what.clone());
     let mut v = vec![
-        it("Play", play),
-        it("Shuffle", shuffle),
-        it("Play Next", move |s| {
+        if album { it("Play", play) } else { pick("Play", play) },
+        pick("Shuffle", shuffle),
+        pick("Play Next", move |s| {
             let songs = s.local_songs(&w3);
             s.play_next(&songs);
         }),
-        it("Add to Queue", move |s| {
+        pick("Add to Queue", move |s| {
             let songs = s.local_songs(&w4);
             s.add_to_queue(&songs);
         }),
@@ -167,11 +199,11 @@ fn subsonic_items(s: &State, c: &Collection) -> Vec<CtxItem> {
         c.tracks.clone()
     };
     let (c1, c2) = (c.clone(), c.clone());
-    let mut v = vec![it("Play", move |s| s.play_collection(&c1, 0)), it("Shuffle", move |s| s.shuffle_collection(&c2))];
+    let mut v = vec![it("Play", move |s| s.play_collection(&c1, 0)), pick("Shuffle", move |s| s.shuffle_collection(&c2))];
     if !tracks.is_empty() {
         let t2 = tracks.clone();
-        v.push(it("Play Next", move |s| s.play_next(&tracks)));
-        v.push(it("Add to Queue", move |s| s.add_to_queue(&t2)));
+        v.push(pick("Play Next", move |s| s.play_next(&tracks)));
+        v.push(pick("Add to Queue", move |s| s.add_to_queue(&t2)));
     }
     if let Some(a) = c.artists.first().cloned() {
         v.push(sep());
@@ -210,12 +242,12 @@ fn items_of_collection(s: &State, c: &Collection, pin: bool) -> Vec<CtxItem> {
     let c2 = c.clone();
     let mut v = vec![
         it("Play", move |s| s.play_collection(&c1, 0)),
-        it("Shuffle", move |s| s.shuffle_collection(&c2)),
+        pick("Shuffle", move |s| s.shuffle_collection(&c2)),
     ];
     if !tracks.is_empty() {
         let t2 = tracks.clone();
-        v.push(it("Play Next", move |s| s.play_next(&tracks)));
-        v.push(it("Add to Queue", move |s| s.add_to_queue(&t2)));
+        v.push(pick("Play Next", move |s| s.play_next(&tracks)));
+        v.push(pick("Add to Queue", move |s| s.add_to_queue(&t2)));
     }
     v.push(sep());
     if State::can_set_picture(c) {
@@ -258,11 +290,11 @@ fn items_of_collection(s: &State, c: &Collection, pin: bool) -> Vec<CtxItem> {
 fn uzu_items(s: &State, c: &Collection, pin: bool) -> Vec<CtxItem> {
     let tracks = s.uzu_collection(&c.id).map(|x| x.tracks).unwrap_or_default();
     let (c1, c2) = (c.clone(), c.clone());
-    let mut v = vec![it("Play", move |s| s.play_collection(&c1, 0)), it("Shuffle", move |s| s.shuffle_collection(&c2))];
+    let mut v = vec![it("Play", move |s| s.play_collection(&c1, 0)), pick("Shuffle", move |s| s.shuffle_collection(&c2))];
     if !tracks.is_empty() {
         let t2 = tracks.clone();
-        v.push(it("Play Next", move |s| s.play_next(&tracks)));
-        v.push(it("Add to Queue", move |s| s.add_to_queue(&t2)));
+        v.push(pick("Play Next", move |s| s.play_next(&tracks)));
+        v.push(pick("Add to Queue", move |s| s.add_to_queue(&t2)));
     }
     v.push(sep());
     let c3 = c.clone();
@@ -290,9 +322,9 @@ fn local_favourites_items(s: &State) -> Vec<CtxItem> {
     let c = crate::local::favourites::card();
     vec![
         it("Play", move |s| s.play_collection(c, 0)),
-        it("Shuffle", move |s| s.shuffle_collection(c)),
-        it("Play Next", move |s| s.play_next(&t1)),
-        it("Add to Queue", move |s| s.add_to_queue(&t2)),
+        pick("Shuffle", move |s| s.shuffle_collection(c)),
+        pick("Play Next", move |s| s.play_next(&t1)),
+        pick("Add to Queue", move |s| s.add_to_queue(&t2)),
         sep(),
         it("Export as .m3u8\u{2026}", move |s| s.ui.file_ask = Some(super::playlist_file::FileAsk::Export(Box::new(c.clone())))),
     ]
@@ -316,10 +348,10 @@ pub fn artist_items(s: &State, a: &Artist) -> Vec<CtxItem> {
         let (s1, s2, s3, name) = (songs.clone(), songs.clone(), songs.clone(), a.name.clone());
         let n2 = name.clone();
         return vec![
-            it("Play", move |s| s.play_list(&s1, 0, &name)),
-            it("Shuffle", move |s| s.shuffle_play(&s2, &n2)),
-            it("Play Next", move |s| s.play_next(&s3)),
-            it("Add to Queue", move |s| s.add_to_queue(&songs)),
+            pick("Play", move |s| s.play_list(&s1, 0, &name)),
+            pick("Shuffle", move |s| s.shuffle_play(&s2, &n2)),
+            pick("Play Next", move |s| s.play_next(&s3)),
+            pick("Add to Queue", move |s| s.add_to_queue(&songs)),
         ];
     }
     let a2 = a.clone();
@@ -332,7 +364,7 @@ pub fn artist_items(s: &State, a: &Artist) -> Vec<CtxItem> {
     };
     if let Some(id) = catalog.filter(|_| !s.local_only()) {
         let name = a.name.clone();
-        v.push(it("Create Station", move |s| s.create_artist_station(&id, &name)));
+        v.push(pick("Create Station", move |s| s.create_artist_station(&id, &name)));
     }
     v.push(pin_item(s, &a.id, move |s| s.pin_artist(&a2)));
     v.extend(share_item(crate::share::artist_link(a, s.session.storefront.as_deref())));
@@ -364,7 +396,7 @@ pub fn open_folder(s: &mut State, path: &std::path::Path, at: [f32; 2]) {
 
 pub fn open_station(s: &mut State, st: &Station, at: [f32; 2]) {
     let (s1, s2) = (st.clone(), st.clone());
-    let mut items = vec![it("Play", move |s| s.play_station(&s1)), sep(), pin_item(s, &st.id, move |s| s.pin_station(&s2))];
+    let mut items = vec![pick("Play", move |s| s.play_station(&s1)), sep(), pin_item(s, &st.id, move |s| s.pin_station(&s2))];
     items.extend(share_item(crate::share::station_link(st, s.session.storefront.as_deref())));
     open(s, at, items);
 }
@@ -378,16 +410,36 @@ pub fn open_new_playlist(s: &mut State, at: [f32; 2]) {
     open(s, at, items);
 }
 
+/// The open menu's labels ("" for a separator).
+#[cfg(test)]
+pub fn labels(s: &State) -> Vec<String> {
+    s.ui.ctx.iter().flat_map(|m| m.items.iter().map(|i| i.label.clone())).collect()
+}
+
 /// Right-click on a sidebar entry.
 pub fn open_nav(s: &mut State, id: &'static str, label: &'static str, at: [f32; 2]) {
-    let items = vec![
+    open(s, at, nav_items(id, label));
+}
+
+fn nav_items(id: &'static str, label: &'static str) -> Vec<CtxItem> {
+    vec![
         it(format!("Hide “{label}” from Sidebar"), move |s| {
             s.set_nav_hidden(id, true);
             s.toast = Some(format!("“{label}” is hidden. Settings → General → Sidebar shows it again."));
         }),
         sep(),
         it("Edit Sidebar\u{2026}", |s| super::settings::open_tab(s, super::settings::Tab::General)),
-    ];
+    ]
+}
+
+/// Right-click on vinyl mode's switch (`id`): its settings, and while the mode is off what the
+/// other entries have (it can't be hidden while it is the way out).
+pub fn open_vinyl(s: &mut State, id: &'static str, at: [f32; 2]) {
+    let mut items = vec![it("Vinyl Mode Settings\u{2026}", |s| super::settings::open_tab(s, super::settings::Tab::Playback))];
+    if !s.vinyl_mode() {
+        items.push(sep());
+        items.extend(nav_items(id, "Vinyl mode"));
+    }
     open(s, at, items);
 }
 
@@ -429,7 +481,7 @@ pub fn pin_items(s: &State, id: &str) -> Vec<CtxItem> {
         PinKind::Album | PinKind::Playlist => items_of_collection(s, &pin_collection(s, pin), false),
         PinKind::Station => {
             let st = Station { id: pin.id.clone(), name: pin.title.clone(), artwork: pin.artwork.clone(), live: false };
-            let mut v = vec![it("Play", move |s| s.play_station(&st))];
+            let mut v = vec![pick("Play", move |s| s.play_station(&st))];
             v.extend(share_item(crate::share::link_of_station(&pin.id, &pin.title, s.session.storefront.as_deref())));
             v
         }
@@ -569,6 +621,31 @@ mod local_tests {
 
     fn labels(items: &[CtxItem]) -> Vec<&str> {
         items.iter().map(|i| i.label.as_str()).collect()
+    }
+
+    #[test]
+    fn vinyl_mode_leaves_out_what_isnt_a_whole_album() {
+        crate::share::set_submenu(Some(true));
+        crate::share::set_services(Some(crate::share::sample_services()));
+        let mut s = State::offline();
+        s.settings.music_folders = vec!["/m".into()];
+        let (songs, v) = view::from_index(&[track("/m/A/1.flac", "One", "Ann", "Debut", "", None, Some(1))], &s.settings.music_folders);
+        s.set_local_index(songs, v);
+        s.settings.vinyl_mode = true;
+        let shown = |s: &mut State| s.ui.ctx.take().map(|m| m.items.into_iter().map(|i| i.label).collect::<Vec<_>>()).unwrap_or_default();
+        let album = s.local_lib.view.albums[0].clone();
+        open_collection(&mut s, &album, [0.0; 2]);
+        assert_eq!(shown(&mut s), ["Play", "", "Go to Artist"]);
+        let artist = s.local_lib.view.artists[0].clone();
+        open_artist(&mut s, &artist, [0.0; 2]);
+        assert!(shown(&mut s).is_empty(), "no menu at all");
+        let mut apple = album.clone();
+        apple.id = "l.1".into();
+        open_collection(&mut s, &apple, [0.0; 2]);
+        assert_eq!(shown(&mut s)[..3], ["Play", "", "Pin to Sidebar"]);
+        let artist = Artist { id: "42".into(), name: "Ann".into() };
+        open_artist(&mut s, &artist, [0.0; 2]);
+        assert_eq!(shown(&mut s), ["Pin to Sidebar", "Share"], "no station");
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub fn plan(cmd: &Command, has_cache: bool) -> Plan {
         // Quit and Restart are handled by main and never auto-start; this keeps them from starting
         // the app by accident.
         Command::Quit | Command::Restart => Plan::Never,
-        Command::Pause | Command::Vol(None) => Plan::Idle,
+        Command::Pause | Command::Vol(None) | Command::Flip => Plan::Idle,
         Command::Playlists | Command::Playlist(_) | Command::Albums(_) | Command::Album(_) if has_cache => Plan::Cache,
         Command::Play
         | Command::PlayNumber(_)

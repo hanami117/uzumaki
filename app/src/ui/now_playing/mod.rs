@@ -6,6 +6,9 @@
 
 mod lines;
 mod follow;
+pub mod vinyl;
+
+pub use vinyl::{Deck, Demo};
 
 use rune::{Cx, Edge, El, Spring, SpringPair, TextStyle, Transition, Tx, col, el, icon, row, text};
 
@@ -149,11 +152,18 @@ fn mix_base(rgb: [u8; 3], k: f32) -> rune::Color {
 /// gives; the small, already-loaded cover shows scaled up underneath until it is ready.
 /// A song with no artwork gets the tinted tile with initials the rest of the app draws.
 fn cover(s: &State, song: &Song, size: f32) -> El {
-    let radius = (size * 0.03).clamp(8.0, 16.0);
+    let framed = frame(size, (size * 0.03).clamp(8.0, 16.0)).child(cover_stack(s, song, size));
+    match motion_layer(s, song, size).filter(|_| song.artwork.is_some()) {
+        Some(layer) => framed.child(layer),
+        None => framed,
+    }
+}
+
+/// The still cover, filling the box it is put in (`size` points): see `cover`.
+fn cover_stack(s: &State, song: &Song, size: f32) -> El {
     let key = format!("cover-{}", song.id);
     let Some(a) = &song.artwork else {
-        let tile = art(s, None, song.tile_name(), Size::Fill, 0.0, (size * 0.18).max(14.0)).key(key);
-        return frame(size, radius).child(tile);
+        return art(s, None, song.tile_name(), Size::Fill, 0.0, (size * 0.18).max(14.0)).key(key);
     };
     let mut stack = el().key(key).w_full().h_full().fill(PAL.card_hover);
     let fill = |key: &'static str, img: rune::Image| {
@@ -165,11 +175,7 @@ fn cover(s: &State, song: &Song, size: f32) -> El {
     if let Some(img) = s.art.get(a, NOW_PLAYING_PX) {
         stack = stack.child(fill("big", img));
     }
-    let framed = frame(size, radius).child(stack);
-    match motion_layer(s, song, size) {
-        Some(layer) => framed.child(layer),
-        None => framed,
-    }
+    stack
 }
 
 /// Animated artwork over the still (`state::motion`): fades in once its first frame is drawn,
@@ -231,11 +237,13 @@ fn meta(s: &State, song: &Song) -> El {
     r
 }
 
-fn seek_row(s: &State) -> El {
+/// The seek bar between its times. The times stand next to it, or (`apart`) at the row's ends,
+/// in line with what is above.
+fn seek_row(s: &State, apart: bool) -> El {
     let (frac, elapsed, dur) = progress(s);
     let time = |t: String, end: bool| {
         let r = row().w(44.0);
-        let r = if end { r } else { r.justify_end() };
+        let r = if end != apart { r } else { r.justify_end() };
         r.child(text(t).font(SMALL12).color(PAL.muted))
     };
     row().w_full().gap(10.0).center_y()
@@ -313,8 +321,9 @@ fn volume_row(s: &State) -> El {
 
 /// The small buttons, in order: lyrics (with Words right after it while it applies), AirPlay
 /// (only where it exists), Up Next. Each lit while it has the column beside the cover (lyrics and
-/// Up Next take turns).
-fn secondary_buttons(s: &State) -> Vec<El> {
+/// Up Next take turns). `tracks`: the Up Next button shows the record's track list instead.
+fn secondary_buttons(s: &State, tracks: bool) -> Vec<El> {
+    let tracks = tracks || s.vinyl_mode();
     let lyrics = lyrics_on(s);
     let queue = s.settings.now_playing_queue;
     let mut v = vec![
@@ -325,7 +334,12 @@ fn secondary_buttons(s: &State) -> Vec<El> {
     v.extend(word_mode_button(s));
     v.extend(super::airplay::button(s, "np-airplay", PAL.text2));
     v.push(
-        icon_button("np-queue-toggle", if queue { "Hide Up Next" } else { "Show Up Next" }, &icons::QUEUE, 18.0,
+        icon_button("np-queue-toggle", match (tracks, queue) {
+            (false, false) => "Show Up Next",
+            (false, true) => "Hide Up Next",
+            (true, false) => "Show track list",
+            (true, true) => "Hide track list",
+        }, if tracks { &icons::TRACKS } else { &icons::QUEUE }, 18.0,
             if queue { PAL.accent } else { PAL.text2 })
             .on_press(toggle_queue),
     );
@@ -337,7 +351,7 @@ fn secondary_buttons(s: &State) -> Vec<El> {
 /// lined up with the scrubber's left end, then the buttons at an even spacing.
 fn bottom_rows(s: &State, stacked: bool) -> El {
     if stacked {
-        let cells = secondary_buttons(s).into_iter().map(|b| row().w(BUTTON_CELL_W).justify_center().child(b));
+        let cells = secondary_buttons(s, false).into_iter().map(|b| row().w(BUTTON_CELL_W).justify_center().child(b));
         return col().w_full().gap(14.0)
             .child(volume_row(s))
             .child(row().w_full().justify_center().child(row().key("np-buttons").center_y().children(cells)));
@@ -348,7 +362,7 @@ fn bottom_rows(s: &State, stacked: bool) -> El {
                 .child(row().w(TIME_W).justify_end().child(icon(icons::volume(s.playback.volume), 18.0).color(PAL.muted)))
                 .child(volume(s)),
         ))
-        .child(row().key("np-buttons").ml(20.0).gap(6.0).center_y().children(secondary_buttons(s)))
+        .child(row().key("np-buttons").ml(20.0).gap(6.0).center_y().children(secondary_buttons(s, false)))
 }
 
 /// Word-by-word / line-by-line highlight, a round button like its neighbours (lit for word by
@@ -432,13 +446,20 @@ pub fn overlay(s: &State, cx: &mut Cx<State>) -> Option<El> {
         .size(44.0, 44.0).radius(22.0).pin(None, Some(16.0), Some(16.0), None).on_press(close);
 
     let side_panel = |s: &State, cx: &Cx<State>, narrow: bool| {
-        if show_queue { queue_panel(s, narrow, cx) } else { lines::panel(s, song, cx, narrow) }
+        if show_queue { queue_panel(s, narrow, cx) } else { lines::panel(s, song, cx, narrow, [480.0, 560.0]) }
     };
-    let body = if side && narrow {
+    // Lyrics are on but there are none: said under the buttons.
+    let no_lyrics = (!side && lyrics_on(s) && !pending).then(|| {
+        text(if matches!(load, Some(Load::Failed(_))) { "Couldn\u{2019}t load lyrics" } else { "No lyrics for this song" })
+            .font(SMALL13).color(PAL.dim).key("np-nolyrics")
+    });
+    let body = if vinyl::on(s) {
+        vinyl::body(s, cx, song, win, narrow, side, no_lyrics)
+    } else if side && narrow {
         let head = row().key("np-head").w_full().gap(14.0).center_y()
             .child(cover(s, song, 64.0))
             .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
-        let lower = col().key("np-low").w_full().gap(10.0).child(seek_row(s)).child(transport(s)).child(bottom_rows(s, true));
+        let lower = col().key("np-low").w_full().gap(10.0).child(seek_row(s, false)).child(transport(s)).child(bottom_rows(s, true));
         col().w_full().h_full().px(20.0).pt(72.0).pb(20.0).gap(12.0)
             .child(head)
             .child(side_panel(s, cx, true))
@@ -452,16 +473,11 @@ pub fn overlay(s: &State, cx: &mut Cx<State>) -> Option<El> {
         let mut left = col().key("np-left").w(size).gap(14.0)
             .child(cover(s, song, size))
             .child(meta(s, song).mt(6.0))
-            .child(seek_row(s))
+            .child(seek_row(s, false))
             .child(transport(s))
             .child(bottom_rows(s, narrow));
-        if !side && lyrics_on(s) && !pending {
-            left = left.child(
-                row().w_full().justify_center().child(
-                    text(if matches!(load, Some(Load::Failed(_))) { "Couldn\u{2019}t load lyrics" } else { "No lyrics for this song" })
-                        .font(SMALL13).color(PAL.dim).key("np-nolyrics"),
-                ),
-            );
+        if let Some(note) = no_lyrics {
+            left = left.child(row().w_full().justify_center().child(note));
         }
         let mut r = row().w_full().h_full().px(48.0).py(36.0).gap(56.0).center().child(left);
         if side {
@@ -493,7 +509,8 @@ pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
     if let (true, Some(d)) = (s.ui.now_playing, s.motion.next_retry()) {
         tx.wake_after(d);
     }
-    lyrics_poll(s, landed, tx) || motion
+    let deck = vinyl::poll(s, landed, tx);
+    lyrics_poll(s, landed, tx) || motion || deck
 }
 
 fn lyrics_poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {

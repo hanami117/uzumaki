@@ -412,13 +412,19 @@ impl TrayCtl {
         let it = &self.modes;
         let mark = |on: bool| if on { NSControlStateValueOn } else { NSControlStateValueOff };
         it.shuffle.setState(mark(m.shuffle));
-        it.shuffle.setEnabled(self.loaded);
-        it.repeat.setEnabled(self.loaded);
+        it.shuffle.setEnabled(self.loaded && !m.vinyl);
+        it.repeat.setEnabled(self.loaded && !m.vinyl);
         for (item, (_, mode)) in it.repeats.iter().zip(REPEATS) {
             item.setState(mark(m.repeat == mode));
         }
         it.autoplay.setState(mark(m.autoplay));
         it.autoplay.setEnabled(m.autoplay_enabled(self.loaded));
+        // Vinyl mode: an album goes on to its end.
+        for tag in [PREVIOUS, NEXT] {
+            if let Some(item) = self.menu.as_ref().and_then(|menu| menu.itemWithTag(tag)) {
+                item.setEnabled(!m.vinyl);
+            }
+        }
     }
 
     /// The menu closed: a change it held back applies now.

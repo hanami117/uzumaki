@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="-48 -48 96 96">
+  <!-- The round base the tonearm turns on. -->
+  <defs>
+    <radialGradient id="body" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#4b4a57"/><stop offset="1" stop-color="#1c1b22"/></radialGradient>
+    <filter id="soft" x="-48" y="-48" width="96" height="96" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="4"/></filter>
+  </defs>
+  <circle cy="4" r="34" opacity=".4" filter="url(#soft)"/>
+  <circle r="33" fill="url(#body)"/>
+  <circle r="32.5" fill="none" stroke="#fff" stroke-opacity=".12"/>
+  <circle r="21" fill="#15141a" stroke="#fff" stroke-opacity=".08"/>
+</svg>

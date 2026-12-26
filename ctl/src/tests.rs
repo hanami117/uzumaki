@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use uzumaki_ctl::{serve, Client, CollectionInfo, Kind, PlayState, Queue, Reply, Request, Server, SongInfo, Status};
+use uzumaki_ctl::{serve, Client, CollectionInfo, Kind, PickAction, PlayState, Queue, Reply, Request, Server, SongInfo, Status};
 
 use crate::cli;
 use crate::run::{self, Env, Fail, Term, Timing};
@@ -668,4 +668,192 @@ mod review {
         assert!(r.is_ok());
         assert_eq!(played.lock().unwrap().as_deref(), Some(song(2).id.as_str()), "printed #2 is {}", song(2).id);
     }
+}
+
+// ------------------------------------------------------------------------------- vinyl mode
+
+/// A record of nine songs on two sides (5 and 4), as the app sends it in vinyl mode. It starts on
+/// the third song.
+pub(crate) struct Turntable {
+    pub on: bool,
+    pub at: usize,
+    pub over: bool,
+}
+
+impl Turntable {
+    pub(crate) fn new() -> Self {
+        Turntable { on: true, at: 2, over: false }
+    }
+
+    fn song(i: usize) -> SongInfo {
+        SongInfo { id: format!("r{i}"), title: format!("Track {}", i + 1), artist: "Daft Punk".into(), album: "Discovery".into(), duration: 240.0, playable: true, ..Default::default() }
+    }
+
+    fn place(&self) -> (usize, usize) {
+        if self.at < 5 { (0, self.at) } else { (1, self.at - 5) }
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        let (side, song) = self.place();
+        let at = uzumaki_ctl::RecordAt { side, sides: 2, song, songs: [5, 4][side], over: self.over };
+        Status {
+            state: if self.over { PlayState::Paused } else { PlayState::Playing },
+            song: Some(Self::song(self.at)),
+            position: if self.over { 240.0 } else { 60.0 },
+            duration: 240.0,
+            volume: 0.8,
+            source: "Discovery".into(),
+            index: Some(self.at),
+            count: 9,
+            connected: true,
+            signed_in: true,
+            vinyl: self.on.then_some(uzumaki_ctl::Vinyl { record: Some(at) }),
+            queue_rev: Some(self.queue().rev()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn queue(&self) -> Queue {
+        let (side, song) = self.place();
+        let sides = vec![(0..5).map(Self::song).collect(), (5..9).map(Self::song).collect()];
+        Queue {
+            current: Some(Self::song(self.at)),
+            up_next: (self.at + 1..9).map(Self::song).collect(),
+            history: vec![song_named("Before")],
+            source: "Discovery".into(),
+            run: Some(1),
+            record: self.on.then_some(uzumaki_ctl::Record { sides, side, song }),
+            ..Default::default()
+        }
+    }
+}
+
+fn song_named(title: &str) -> SongInfo {
+    SongInfo { id: title.into(), title: title.into(), duration: 200.0, playable: true, ..Default::default() }
+}
+
+/// The app in vinyl mode; `log` gets the requests.
+pub(crate) fn turntable(t: Arc<Mutex<Turntable>>, log: Arc<Mutex<Vec<Request>>>) -> impl Fn(Request) -> Reply + Send + Sync + 'static {
+    let library = fake_handler();
+    move |req| {
+        log.lock().unwrap().push(req.clone());
+        let mut t = t.lock().unwrap();
+        match req {
+            Request::Status | Request::Pause => Reply::Status(t.status()),
+            Request::Queue => Reply::Queue(t.queue()),
+            Request::Vinyl { on } => {
+                t.on = on.unwrap_or(!t.on);
+                Reply::Status(t.status())
+            }
+            Request::Flip if !t.over => Reply::Error { message: "Side A isn't over yet.".into() },
+            Request::Flip | Request::Play | Request::Toggle => {
+                if std::mem::take(&mut t.over) {
+                    t.at = 5;
+                }
+                Reply::Status(t.status())
+            }
+            Request::PlayCollection { .. } => Reply::Status(t.status()),
+            Request::Playlists if t.on => Reply::Collections { items: vec![] },
+            Request::Search { albums: false, .. } if t.on => Reply::Error { message: "Vinyl mode plays whole albums only.".into() },
+            Request::Search { query, .. } if t.on && query == "nothing" => Reply::Collections { items: vec![] },
+            Request::Search { .. } if t.on => Reply::Collections {
+                items: [("900", "Homework"), ("901", "Discovery"), ("902", "Alive 2007")].map(|(id, title)| CollectionInfo { count: Some(14), ..collection(Kind::Album, id, title, "Daft Punk", false) }).into(),
+            },
+            req => library(req),
+        }
+    }
+}
+
+#[test]
+fn vinyl_mode_from_the_command_line() {
+    let p = |s: &str| cli::parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>()).map(|i| i.cmd);
+    assert_eq!(p("vinyl"), Ok(cli::Command::Vinyl(None)));
+    assert_eq!(p("toggle vinyl"), Ok(cli::Command::Vinyl(None)));
+    assert_eq!(p("vinyl on"), Ok(cli::Command::Vinyl(Some(true))));
+    assert_eq!(p("vinyl off"), Ok(cli::Command::Vinyl(Some(false))));
+    assert_eq!(p("flip"), Ok(cli::Command::Flip));
+    assert!(p("vinyl loud").is_err() && p("flip a").is_err());
+
+    let t = Arc::new(Mutex::new(Turntable::new()));
+    let path = socket("vinyl");
+    let _server = serve(&path, turntable(t.clone(), Arc::default())).unwrap();
+    let line = |cmd: &str| drive(&path, cmd).1;
+
+    let out = line("status");
+    assert!(out.ends_with("volume: 80%   from: Discovery\nvinyl mode: Side A, song 3 of 5\n"), "no repeat or shuffle: {out}");
+    assert_eq!(line("status --format={title}|{side}"), "Track 3|Side A\n");
+    let out = line("queue");
+    assert!(out.starts_with("Discovery — 9 songs, 36:00\n\nSide A — 5 songs, 20:00\n  1  Track 1"), "{out}");
+    assert!(out.contains("\n▶ 3  Track 3") && out.contains("\n\nSide B — 4 songs, 16:00\n  6  Track 6"), "{out}");
+    assert!(!out.contains("Before") && !out.contains("Up next"), "{out}");
+
+    let (r, _) = drive(&path, "flip");
+    assert_eq!(r.unwrap_err().msg, "uzu: Side A isn't over yet.");
+    (t.lock().unwrap().at, t.lock().unwrap().over) = (4, true);
+    assert!(line("status").ends_with("vinyl mode: Side A is over (uzu play turns the record over)\n"));
+    assert_eq!(line("status -f {side}"), "Side A is over\n");
+    assert!(line("queue").ends_with("\n\nSide A is over (uzu play turns the record over)\n"));
+    assert!(line("flip").ends_with("vinyl mode: Side B, song 1 of 4\n"));
+
+    assert_eq!(line("vinyl off"), "vinyl mode: off\n");
+    assert_eq!(line("-q vinyl"), "");
+    assert_eq!(line("vinyl"), "vinyl mode: off\n");
+    assert!(line("status").contains("repeat: off") && !line("status").contains("vinyl"));
+    assert_eq!(line("status -f {title}{side}"), "Track 6\n");
+}
+
+/// The numbers of a record are its songs': `play 7` after `uzu queue` is track 7, whatever has
+/// been played of it since.
+#[test]
+fn the_numbers_of_a_record_are_its_songs() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let t = Arc::new(Mutex::new(Turntable::new()));
+    let path = socket("vinyl-numbers");
+    let _server = serve(&path, turntable(t.clone(), log.clone())).unwrap();
+    drive(&path, "queue").0.unwrap();
+    t.lock().unwrap().on = false;
+    drive(&path, "play 7").0.unwrap();
+    let jump = log.lock().unwrap().iter().find(|r| matches!(r, Request::Jump { .. })).cloned();
+    assert_eq!(jump, Some(Request::Jump { index: 3, id: Some("r6".into()) }));
+    let (r, _) = drive(&path, "play 1");
+    assert!(r.unwrap_err().msg.contains("no longer in the queue"), "played already");
+}
+
+/// In vinyl mode a search finds albums, and their numbers play them.
+#[test]
+fn a_search_in_vinyl_mode_finds_albums() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let t = Arc::new(Mutex::new(Turntable::new()));
+    let path = socket("vinyl-search");
+    let _server = serve(&path, turntable(t.clone(), log.clone())).unwrap();
+    let played = || log.lock().unwrap().iter().rev().find(|r| matches!(r, Request::PlayCollection { .. })).cloned();
+    let album = |id: &str| Some(Request::PlayCollection { kind: Kind::Album, id: id.into(), index: None, order: None, song_id: None });
+    let (r, out) = drive(&path, "search daft punk");
+    r.unwrap();
+    assert_eq!(out, "  1  Homework    Daft Punk  14 songs\n  2  Discovery   Daft Punk  14 songs\n  3  Alive 2007  Daft Punk  14 songs\n");
+    drive(&path, "play 2").0.unwrap();
+    assert_eq!(played(), album("901"));
+    drive(&path, "pick 3").0.unwrap();
+    assert_eq!(played(), album("902"));
+    let said = |cmd: &str| drive(&path, cmd).0.unwrap_err().msg;
+    assert_eq!(said("play 4"), "uzu: the last list has only 3 albums");
+    assert_eq!(said("pick 1 2"), "uzu: the last search found albums, and one plays at a time: uzu play <n>");
+    assert_eq!(said("add 1"), "uzu: the last search found albums, not songs for the queue: uzu play <n> plays one");
+    assert!(!log.lock().unwrap().iter().any(|r| matches!(r, Request::Pick { .. })));
+    assert_eq!(drive(&path, "search nothing").1, "no albums found for 'nothing'\n");
+
+    // The mode off: songs again, picked as ever.
+    t.lock().unwrap().on = false;
+    assert!(drive(&path, "search daft punk").1.contains("Instant Crush"));
+    drive(&path, "add 1").0.unwrap();
+    assert!(matches!(log.lock().unwrap().iter().rev().find(|r| matches!(r, Request::Pick { .. })), Some(Request::Pick { action: PickAction::Add, .. })));
+}
+
+/// An app from before vinyl mode answers "bad request".
+#[test]
+fn an_older_app_has_no_vinyl_mode() {
+    let path = socket("vinyl-old");
+    let _server = serve(&path, |_| Reply::Error { message: "bad request: unknown variant".into() }).unwrap();
+    let (r, _) = drive(&path, "vinyl on");
+    assert_eq!(r.unwrap_err().msg, "uzu: this Uzumaki is too old for vinyl mode (update it)");
 }

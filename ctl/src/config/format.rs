@@ -27,7 +27,7 @@ use super::{did_you_mean, list_of};
 /// Used by `uzu status --line` when the file has no `status_format`.
 pub const DEFAULT: &str = "{artist} — {title}";
 
-pub const FIELDS: &[&str] = &["artist", "title", "album", "elapsed", "duration", "remaining", "percent", "state", "icon", "volume", "shuffle", "repeat", "source", "index", "count", "queued", "autoplay"];
+pub const FIELDS: &[&str] = &["artist", "title", "album", "elapsed", "duration", "remaining", "percent", "state", "icon", "volume", "shuffle", "repeat", "source", "index", "count", "queued", "autoplay", "side"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Part {
@@ -164,6 +164,7 @@ fn value(name: &str, st: &Status) -> String {
         "index" => st.index.map(|i| (i + 1).to_string()).unwrap_or_default(),
         "count" => if st.count > 0 { st.count.to_string() } else { String::new() },
         "queued" => st.queued.to_string(),
+        "side" => st.vinyl.as_ref().and_then(|v| v.record).map(|r| r.side_text()).unwrap_or_default(),
         "autoplay" => st.autoplay.map(|on| if on { "on" } else { "off" }).unwrap_or_default().into(),
         _ => String::new(),
     }

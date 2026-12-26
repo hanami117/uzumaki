@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="392" viewBox="-36 -72 72 392">
+  <!-- The tonearm of the vinyl Now Playing page (app/src/vinyl.rs), hanging straight down: the pivot is at 0,0 and the needle at 0,305. -->
+  <defs>
+    <linearGradient id="metal"><stop offset="0" stop-color="#8d8d98"/><stop offset=".35" stop-color="#f4f4f8"/><stop offset=".6" stop-color="#c3c3cc"/><stop offset="1" stop-color="#70707b"/></linearGradient>
+  </defs>
+  <g fill="none">
+    <path d="M0-30V190C0 232 16.3 240 16.3 270" stroke="#4f4f5a" stroke-width="8.5"/>
+    <path d="M0-30V190C0 232 16.3 240 16.3 270" stroke="#b9b9c4" stroke-width="6.5"/>
+    <path d="M-1.2-30V190C-1.2 232 15.1 240 15.1 270" stroke="#f6f6fa" stroke-width="2"/>
+  </g>
+  <rect x="-13" y="-58" width="26" height="34" rx="4" fill="url(#metal)"/>
+  <path d="M-13-50h26M-13-32h26" stroke="#55555f" stroke-width="1"/>
+  <circle r="14" fill="url(#metal)"/>
+  <circle r="6" fill="#33323c"/>
+  <g transform="translate(16.3 268) rotate(24)">
+    <path d="M9 6l12 7" stroke="#c3c3cc" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M-8-5H8l1 32-3 12H-6l-3-12z" fill="#25242d" stroke="#fff" stroke-opacity=".22"/>
+    <rect x="-5" y="26" width="10" height="13" rx="1.5" fill="#ff7a8a"/>
+  </g>
+</svg>

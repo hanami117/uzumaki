@@ -66,6 +66,7 @@ impl State {
                 self.library_albums.stale = true;
                 self.library_playlists.stale = true;
                 self.recently_added = Paged::default();
+                self.forget_parts();
                 self.load_route_data();
             }
             Err(e) => self.toast = Some(format!("Couldn't add {what} to your library: {e}")),
@@ -308,6 +309,7 @@ impl State {
             "albums" => {
                 self.library_albums.items.retain(|c| c.id != id);
                 self.save(cache::ALBUMS, self.library_albums.items.clone());
+                self.forget_record(&id);
             }
             _ => {
                 self.library_playlists.items.retain(|c| c.id != id);

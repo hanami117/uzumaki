@@ -5,6 +5,48 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Vinyl, a second look for full-screen Now Playing.** An album played in its order is a record on a turntable,
+  half out of its sleeve, with the lyrics beside it: it turns at 33⅓ rpm, slows down when you pause, and the needle
+  moves inwards as the album plays. Each song is a band on the record as wide as the song is long (rest the pointer on
+  one for its name), and albums longer than 25 minutes have sides: at the end of side A the arm lifts and the record is
+  turned over, while the music plays on. The track list shows the sides as on the back of a sleeve. Playlists, shuffled
+  lists and stations put each song on as a single. It fills the window, however large; with Reduce Motion the record
+  stands still. Animated covers play on the sleeve and on the turning label. Only the look is different: the seek bar,
+  Previous and Next, shuffle, repeat and AutoPlay are there as ever. Settings → Now Playing → Style → Vinyl; the record
+  is black, or pressed in the cover's colour.
+- **Vinyl mode: whole albums only, as on a record player.** Settings → Playback → Vinyl mode (off by default). An album
+  starts at its first song and plays to its last: no skipping, seeking, shuffle, repeat, queue or AutoPlay, not with the
+  keys, media keys, the tray or `uzu` either. Pause works, and the album's page has a Start Over button. The sidebar
+  keeps Search, Recently Added, Artists and Albums (and your music folders' and Subsonic server's albums); search finds
+  albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album, and
+  says how many of them are in your library; nothing is added to it, and it is one album to the sidebar's pins.
+  Full-screen Now Playing is the turntable, and its arm is the one way to start elsewhere (below). The system's media controls (MPRIS, Control Center, the Windows overlay)
+  and the tray grey out what it doesn't do. A switch at the bottom of the sidebar turns it on and off
+  (right-click hides it); switched off, everything is back as it was: your shuffle and repeat, and Up Next too while
+  the same song plays.
+- **Move the arm by hand.** On the turntable in Now Playing, drag the arm as on a real one: lifted, the music stops while
+  the record keeps turning; put down, it goes on from there. On the edge of the record the side starts over, and in the gap
+  before a song that song starts; what is under the needle shows as you move. Put the arm on its rest and the record stops:
+  press the record then to turn it over, also back to side A. In vinyl mode and with the Vinyl style.
+- **Turn the record over yourself.** In vinyl mode, if you like: the music stops at the end of a side until you press
+  Play, or the record in Now Playing, which says how much is on the other side (Settings → Playback).
+- **Vinyl mode sounds like a record player.** A soft thump when the needle lands, the faint noise of the groove before the
+  music and between songs, and the tick of the run-out groove at the end of a side: the needle goes round there for a few
+  turns before the arm lifts. The music itself isn't changed, from Apple Music or from files. Settings → Playback →
+  Record player sounds turns them off or sets their volume, and adds crackle under the music if you want it (off by
+  default). They come from this computer only, not from AirPlay speakers or a Chromecast.
+- **`uzu` knows vinyl mode.** `uzu vinyl [on|off]` switches it, `uzu flip` turns the record over at the end of its side,
+  and `uzu status` and `uzu queue` say which side is on and list the album by side. `uzu search` finds albums then, and
+  `uzu play <n>` plays one. The terminal player does all of this too: in vinyl mode it has the record, a search for
+  albums, your albums and the lyrics, `V` switches the mode and `T` turns the record over. Status bars can show the side
+  with `{side}`.
+- **Vinyl mode in the welcome tour.** A first start now offers it, with a switch that is off until you turn it on, and
+  a turntable that plays when you do.
+- **What is new, after an update.** The first start of a version with something big to show opens two short cards about
+  it, once: this time vinyl mode, and a turntable whose arm you can try. Skip or Esc closes them. Settings → Advanced →
+  Welcome tour shows them again.
+
 ### Fixed
 - **Every playlist can be reached in "Add to Playlist".** Opened low in the window, from the player bar for example,
   the list of playlists went on below the window's bottom edge, and scrolling didn't reach the last ones. It now stays

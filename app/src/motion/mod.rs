@@ -268,7 +268,8 @@ impl Playback {
         }
     }
 
-    /// The element that draws the clip, filling its parent.
+    /// The element that draws the clip, filling its parent. It may be on the page more than once
+    /// (the vinyl page has it on the sleeve and the label): all show the same frame.
     pub fn layer(&self) -> rune::El {
         let e = rune::el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         match &self.backend {

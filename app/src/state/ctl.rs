@@ -192,7 +192,58 @@ impl State {
             // The whole answer to `Queue`, so every change of it shows (a client's polls cost a
             // fingerprint, not the list).
             queue_rev: Some(self.ctl_queue().rev()),
+            vinyl: self.vinyl_mode().then(|| ctl::Vinyl {
+                record: self.on_turntable().filter(|r| r.is_album()).map(|r| ctl::RecordAt {
+                    side: r.side,
+                    sides: r.sides.len(),
+                    song: r.cut,
+                    songs: r.sides[r.side].len(),
+                    over: self.side_over(),
+                }),
+            }),
         }
+    }
+
+    /// What is on, as a record.
+    fn on_turntable(&self) -> Option<crate::vinyl::Record> {
+        self.playback.song.as_ref().map(|song| crate::vinyl::Record::of(&self.queue, song, 0.0, 0.0))
+    }
+
+    /// In vinyl mode, its songs by side.
+    fn ctl_record(&self) -> Option<ctl::Record> {
+        let (rec, song) = (self.on_turntable().filter(|_| self.vinyl_mode())?, self.playback.song.as_ref()?);
+        let info = |side: usize, cut: usize| {
+            // A song that is no part of an album is a record of its own.
+            let on = self.queue.context.get(rec.index(side, cut)).filter(|_| rec.is_album());
+            song_info(on.unwrap_or(song))
+        };
+        let sides = rec.sides.iter().enumerate().map(|(i, cuts)| (0..cuts.len()).map(|j| info(i, j)).collect()).collect();
+        Some(ctl::Record { sides, side: rec.side, song: rec.cut })
+    }
+
+    /// `uzu flip`: turns the record over where Now Playing would, or says why not.
+    pub fn ctl_flip(&mut self) -> Result<(), String> {
+        let Some(rec) = self.on_turntable() else {
+            return Err("There is no record on. Put one on with: uzu play album <name>".into());
+        };
+        if self.can_turn(&rec) {
+            self.turn_record();
+            return Ok(());
+        }
+        let side = crate::vinyl::side_name(rec.side);
+        Err(if !self.vinyl_mode() {
+            "Records are turned over in vinyl mode. Switch it on with: uzu vinyl on".into()
+        } else if rec.sides.len() == 1 {
+            "This record has only one side.".into()
+        } else if self.record_over() {
+            "The record is over. Start it again with: uzu play".into()
+        } else if rec.side + 1 == rec.sides.len() {
+            format!("Side {side} isn't over yet, and it is the last one.")
+        } else if self.by_hand() {
+            format!("Side {side} isn't over yet.")
+        } else {
+            format!("Side {side} isn't over yet. Uzumaki turns the record over by itself then (Settings \u{2192} Playback).")
+        })
     }
 
     fn ctl_airplay_now(&self) -> Option<ctl::AirPlayNow> {
@@ -230,6 +281,7 @@ impl State {
             autoplay: self.queue.autoplay.iter().map(song_info).collect(),
             autoplay_on: self.autoplay_offered().then_some(self.settings.autoplay),
             run: Some(self.queue.run),
+            record: self.ctl_record(),
         }
     }
 
@@ -255,6 +307,9 @@ impl State {
     /// `modified` date (the socket thread fills counts the app doesn't hold from the disk cache,
     /// `ctl::fill_counts`). Pinned albums, artists and stations don't count.
     pub fn ctl_playlist_entries(&self) -> Vec<(ctl::CollectionInfo, Option<String>)> {
+        if self.vinyl_mode() {
+            return Vec::new(); // albums only
+        }
         let items = &self.library_playlists.items;
         let favs = items.iter().filter(|c| c.favorites);
         let pin_ids = self.settings.pins.iter().filter(|p| p.kind == PinKind::Playlist).map(|p| p.id.as_str());
@@ -300,11 +355,17 @@ impl State {
     }
 
     pub fn ctl_albums(&self) -> Vec<ctl::CollectionInfo> {
+        let listed = |c: &Collection| !self.vinyl_mode() || self.is_record(c);
         if self.local_only() {
             // The music folders' albums (their counts are in the view).
-            return self.local_lib.view.albums.iter().map(collection_info).collect();
+            return self.local_lib.view.albums.iter().filter(|c| listed(c)).map(collection_info).collect();
         }
-        self.library_albums.items.iter().map(|c| self.info_with_count(c)).collect()
+        self.library_albums.items.iter().filter(|c| listed(c)).map(|c| self.info_with_count(c)).collect()
+    }
+
+    /// What `uzu search` lists in vinyl mode: the albums found, as on the Search page (no singles).
+    pub fn ctl_found(&self, albums: &[Collection]) -> Vec<ctl::CollectionInfo> {
+        albums.iter().filter(|c| self.is_record(c)).map(collection_info).collect()
     }
 
     fn info_with_count(&self, c: &Collection) -> ctl::CollectionInfo {
@@ -369,6 +430,14 @@ impl State {
     /// `song_id`: the song the client showed at `index`. When the list changed since, that song
     /// plays from where it is now; gone (or a sorted list that changed) is an error.
     pub fn ctl_play_collection(&mut self, c: &Collection, index: Option<usize>, order: Option<&[usize]>, song_id: Option<&str>) -> Result<(), String> {
+        if self.vinyl_mode() {
+            // An album, from its first song.
+            if !self.is_record(c) || index.is_some_and(|i| i > 0) || order.is_some_and(|o| !o.is_empty()) {
+                return Err(Self::vinyl_answer(super::vinyl_mode::WHOLE_ALBUMS));
+            }
+            self.play_collection(c, 0);
+            return Ok(());
+        }
         // With the local songs of its overlay: `Tracks` listed them so (`mixed.rs`).
         let all = self.playlist_songs(c);
         let reordered: Vec<Song>;

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use uzumaki_ctl::{Client, CollectionInfo, Kind, PickAction, PlayState, Queue, Reply, Request, SongInfo, Status};
+use uzumaki_ctl::{Client, CollectionInfo, Kind, PickAction, PlayState, Queue, Record, Reply, Request, SongInfo, Status};
 
 use crate::args::{self, Found};
 use crate::cache;
@@ -397,8 +397,44 @@ fn now_playing_line(song: &SongInfo, st: Option<&Status>, term: Term) -> String 
     render(&spans, term.list_width(), term.color)
 }
 
+/// `uzu queue` in vinyl mode: the record's songs by side, numbered through.
+fn record_lines(q: &Queue, rec: &Record, st: Option<&Status>, term: Term) -> Vec<String> {
+    let (width, color) = (term.list_width(), term.color);
+    let songs: Vec<SongInfo> = rec.songs().cloned().collect();
+    let mut rows = list::song_rows(&songs, None);
+    if let Some(row) = rows.get_mut(rec.at()) {
+        row.playing = true;
+    }
+    let mut rows = list::rows(&rows, width, color).into_iter();
+    let heading = |name: String, songs: &[SongInfo]| {
+        let secs: f64 = songs.iter().map(|s| s.duration).sum();
+        let mut tail = format!(" — {}", fmt::plural(songs.len(), "song"));
+        if secs > 0.0 {
+            tail.push_str(&format!(", {}", fmt::fmt_time(secs)));
+        }
+        render(&[bold(name), dim(tail)], width, color)
+    };
+    let name = if q.source.is_empty() { "Now playing".to_string() } else { q.source.clone() };
+    let mut lines = vec![heading(name, &songs)];
+    for (i, side) in rec.sides.iter().enumerate() {
+        if rec.sides.len() > 1 {
+            lines.push(String::new());
+            lines.push(heading(format!("Side {}", uzumaki_ctl::side_name(i)), side));
+        }
+        lines.extend(rows.by_ref().take(side.len()));
+    }
+    if let Some(r) = st.and_then(|st| st.vinyl.as_ref()).and_then(|v| v.record).filter(|r| r.over) {
+        lines.push(String::new());
+        lines.push(render(&[dim(format!("{} (uzu play turns the record over)", r.text()))], width, color));
+    }
+    lines
+}
+
 /// Section heading lines and numbered rows for `uzu queue`.
 pub(crate) fn queue_lines(q: &Queue, st: Option<&Status>, all: bool, term: Term) -> Vec<String> {
+    if let Some(rec) = &q.record {
+        return record_lines(q, rec, st, term);
+    }
     let (width, color) = (term.list_width(), term.color);
     let mut lines = Vec::new();
     if !q.history.is_empty() {
@@ -455,7 +491,12 @@ fn show_queue(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, all: bool) -
 /// Prints the queue as `uzu queue` does and records the numbers shown.
 fn print_queue(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, q: &Queue, all: bool) -> Result<(), Fail> {
     let shown = if all { q.up_next.len() } else { q.up_next.len().min(QUEUE_SHOWN) };
-    env.record(Last::Queue { ids: q.up_next[..shown].iter().map(|s| s.id.clone()).collect() });
+    // The songs as numbered: a record is listed whole, also what has been played of it.
+    let ids = match &q.record {
+        Some(rec) => rec.songs().map(|s| s.id.clone()).collect(),
+        None => q.up_next[..shown].iter().map(|s| s.id.clone()).collect(),
+    };
+    env.record(Last::Queue { ids });
     let st = status(be).ok();
     put_all(out, &queue_lines(q, st.as_ref(), all, env.term))
 }
@@ -473,6 +514,20 @@ fn autoplay(be: &mut dyn Backend, out: &mut dyn Write, on: Option<bool>, quiet: 
         Some(_) if quiet => Ok(()),
         Some(state) => put(out, &format!("autoplay: {}", if state { "on" } else { "off" })),
         None => Err(Fail::err("AutoPlay isn't offered here (local files only, or a station is playing)")),
+    }
+}
+
+/// An app from before vinyl mode doesn't know its commands.
+fn before_vinyl(f: Fail) -> Fail {
+    if f.msg.contains("bad request") { Fail::err("this Uzumaki is too old for vinyl mode (update it)") } else { f }
+}
+
+/// `vinyl [on|off|toggle]`: the answer is the new state, `vinyl mode: on` (or `off`).
+fn vinyl(be: &mut dyn Backend, out: &mut dyn Write, on: Option<bool>, quiet: bool) -> Result<(), Fail> {
+    match call(be, Request::Vinyl { on }).map_err(before_vinyl)? {
+        Reply::Status(_) if quiet => Ok(()),
+        Reply::Status(st) => put(out, &format!("vinyl mode: {}", if st.vinyl.is_some() { "on" } else { "off" })),
+        _ => Err(unexpected()),
     }
 }
 
@@ -553,10 +608,18 @@ fn remove(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, numbers: &[usize
 }
 
 /// `pick`/`insert`/`add <n>…`: after `uzu search`, the songs it printed, by id (another client's
-/// search in between changes nothing); else the app's last search.
+/// search in between changes nothing); else the app's last search. Of the albums vinyl mode
+/// finds, `pick <n>` plays one.
 fn pick(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, indices: &[usize], action: PickAction, quiet: bool) -> Result<(), Fail> {
     let ids = match env.last.as_deref().and_then(last::load) {
-        Some(Last::Search { ids }) if !ids.is_empty() => indices
+        Some(Last::Search { albums: true, .. }) => {
+            return match (action, indices) {
+                (PickAction::Play, [i]) => play_number(be, env, out, *i, quiet),
+                (PickAction::Play, _) => Err(Fail::err("the last search found albums, and one plays at a time: uzu play <n>")),
+                _ => Err(Fail::err("the last search found albums, not songs for the queue: uzu play <n> plays one")),
+            };
+        }
+        Some(Last::Search { ids, .. }) if !ids.is_empty() => indices
             .iter()
             .map(|&i| ids.get(i).cloned().ok_or_else(|| Fail::err(format!("the last search has only {} songs", ids.len()))))
             .collect::<Result<Vec<_>, _>>()?,
@@ -578,6 +641,10 @@ fn play_number(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, i: usize, q
         Some(Last::Collections { kind, ids }) => match ids.get(i) {
             Some(id) => act(be, env, out, whole(kind, id.clone()), true, quiet),
             None => Err(too_far(ids.len(), &format!("{}s", noun(kind)))),
+        },
+        Some(Last::Search { ids, albums: true }) => match ids.get(i) {
+            Some(id) => act(be, env, out, whole(Kind::Album, id.clone()), true, quiet),
+            None => Err(too_far(ids.len(), "albums")),
         },
         // A record from an older uzu: the song at that place now.
         Some(Last::Songs { kind, id, songs }) if songs.is_empty() => act(be, env, out, Request::PlayCollection { kind, id, index: Some(i), order: None, song_id: None }, true, quiet),
@@ -606,20 +673,27 @@ fn play_number(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, i: usize, q
 }
 
 fn search(be: &mut dyn Backend, env: &Env, out: &mut dyn Write, query: &str) -> Result<(), Fail> {
-    let songs = match call(be, Request::Search { query: query.to_string() })? {
-        Reply::Songs { songs } => songs,
+    // Songs, or albums in vinyl mode.
+    let (ids, albums, rows) = match call(be, Request::Search { query: query.to_string(), albums: true })? {
+        Reply::Songs { songs } => (songs.iter().map(|s| s.id.clone()).collect(), false, list::song_rows(&songs, None)),
+        Reply::Collections { items } => {
+            let numbered: Vec<_> = items.iter().enumerate().map(|(i, c)| (i + 1, c)).collect();
+            (items.iter().map(|c| c.id.clone()).collect(), true, list::collection_rows(&numbered))
+        }
         _ => return Err(unexpected()),
     };
-    env.record(Last::Search { ids: songs.iter().map(|s| s.id.clone()).collect() });
+    env.record(Last::Search { ids, albums });
     let (width, color) = (env.term.list_width(), env.term.color);
-    if songs.is_empty() {
-        return put(out, &render(&[dim(format!("no songs found for '{query}'"))], width, color));
+    if rows.is_empty() {
+        let what = if albums { "albums" } else { "songs" };
+        return put(out, &render(&[dim(format!("no {what} found for '{query}'"))], width, color));
     }
-    put_all(out, &list::rows(&list::song_rows(&songs, None), width, color))?;
+    put_all(out, &list::rows(&rows, width, color))?;
     if !env.term.tty {
         return Ok(()); // the hint isn't a result: keep it out of a pipe
     }
-    put(out, &render(&[dim("uzu pick <n>  ·  uzu insert <n>  ·  uzu add <n>")], width, color))
+    let hint = if albums { "uzu play <n>" } else { "uzu pick <n>  ·  uzu insert <n>  ·  uzu add <n>" };
+    put(out, &render(&[dim(hint)], width, color))
 }
 
 // ------------------------------------------------------------------------------------------ watch
@@ -701,6 +775,8 @@ pub fn run(inv: &Invocation, be: &mut dyn Backend, env: &Env, out: &mut dyn Writ
         Command::Shuffle(on) => act(be, env, out, Request::Shuffle { on: *on }, false, q),
         Command::Repeat(mode) => act(be, env, out, Request::Repeat { mode: *mode }, false, q),
         Command::Autoplay(on) => autoplay(be, out, *on, q),
+        Command::Vinyl(on) => vinyl(be, out, *on, q),
+        Command::Flip => act(be, env, out, Request::Flip, true, q).map_err(before_vinyl),
         Command::Playlists => list_collections(be, env, out, Kind::Playlist, ""),
         Command::Albums(filter) => list_collections(be, env, out, Kind::Album, filter),
         Command::Playlist(query) => show_tracks(be, env, out, Kind::Playlist, query),

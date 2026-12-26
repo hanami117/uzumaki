@@ -53,6 +53,10 @@ const GUESS_HOLD: Duration = Duration::from_millis(1500);
 const SEEK_SECONDS: f64 = 10.0;
 const VOLUME_STEP: f64 = 0.05;
 
+/// Why vinyl mode refuses a key.
+const NO_SKIPPING: &str = "Vinyl mode plays an album from its first song to its last";
+const WHOLE_ALBUMS: &str = "Vinyl mode plays whole albums only";
+
 /// Stands in for the "↻ Repeat" divider in [`App::rows`] (never shown as a song).
 static REPEAT_ROW: uzumaki_ctl::SongInfo = uzumaki_ctl::SongInfo { id: String::new(), title: String::new(), artist: String::new(), album: String::new(), duration: 0.0, explicit: false, local: false, playable: true };
 
@@ -80,6 +84,11 @@ impl Screen {
             Screen::Albums => "Albums",
             Screen::Lyrics => "Lyrics",
         }
+    }
+
+    /// Vinyl mode has no playlists (its search finds albums).
+    pub fn in_vinyl(self) -> bool {
+        self != Screen::Playlists
     }
 
     /// Screen rows above the table's first song row: the frame, the column header (search adds
@@ -140,6 +149,10 @@ pub struct App {
     pub history_open: bool,
     /// The text of the "▸ Up Next · n songs" divider between the history and Up Next.
     upnext_head: uzumaki_ctl::SongInfo,
+    /// The "Side A · 5 songs · 22 min" dividers of the record, in vinyl mode.
+    side_heads: Vec<uzumaki_ctl::SongInfo>,
+    /// Vinyl mode went on or off: the lists and the screens follow at the next step.
+    mode_changed: bool,
     /// Index into the full row list (playing song first).
     pub cursor: usize,
     /// The song under the cursor (id, which occurrence of that id), so it survives queue changes.
@@ -201,6 +214,8 @@ impl App {
             history_head: Default::default(),
             history_open: false,
             upnext_head: Default::default(),
+            side_heads: Vec::new(),
+            mode_changed: false,
             cursor: 0,
             key: None,
             offset: 0,
@@ -236,7 +251,7 @@ impl App {
 
     /// Each view's sort: the remembered pick, else `[defaults] sort_*` of the config.
     fn refresh_sorts(&mut self) {
-        for view in [View::Playlists, View::Albums, View::Songs, View::Search] {
+        for view in View::ALL {
             let sort = self.picked.get(view).or(self.config.sorts.get(view));
             self.sorts.set(view, sort);
             self.apply_sort(view, sort);
@@ -251,8 +266,9 @@ impl App {
         match view {
             View::Playlists => self.browse[0].set_sort(Focus::Left, sort),
             View::Albums => self.browse[1].set_sort(Focus::Left, sort),
-            View::Songs => self.browse.iter_mut().for_each(|b| b.set_sort(Focus::Right, sort)),
+            View::Songs => self.browse.iter_mut().chain([&mut self.search.found]).for_each(|b| b.set_sort(Focus::Right, sort)),
             View::Search => self.search.set_sort(sort),
+            View::FoundAlbums => self.search.found.set_sort(Focus::Left, sort),
         }
     }
 
@@ -269,6 +285,8 @@ impl App {
     fn sort_view(&self) -> Option<View> {
         match self.screen {
             Screen::Queue | Screen::Lyrics => None,
+            Screen::Search if self.search.shows_albums() => Some(if self.search.found.focus == Focus::Left { View::FoundAlbums } else { View::Songs }),
+            Screen::Search if self.vinyl() => Some(View::FoundAlbums),
             Screen::Search => Some(View::Search),
             Screen::Playlists | Screen::Albums => Some(match (self.browse(self.screen).focus, self.screen) {
                 (Focus::Right, _) => View::Songs,
@@ -297,11 +315,103 @@ impl App {
         }
     }
 
+    // ----------------------------------------------------------------------------- vinyl mode
+
+    /// The app is in vinyl mode: whole albums only, no skipping.
+    pub fn vinyl(&self) -> bool {
+        self.status.as_ref().is_some_and(|st| st.vinyl.is_some()) || self.queue.record.is_some()
+    }
+
+    /// Where the needle is, with an album on.
+    pub fn record_at(&self) -> Option<uzumaki_ctl::RecordAt> {
+        self.status.as_ref()?.vinyl.as_ref()?.record
+    }
+
+    /// "Side A is over", while the record waits to be turned over.
+    pub fn side_over(&self) -> Option<String> {
+        self.record_at().filter(|r| r.over).map(|r| r.side_text())
+    }
+
+    /// The screens there are now.
+    pub fn screens(&self) -> Vec<Screen> {
+        Screen::ALL.into_iter().filter(|s| !self.vinyl() || s.in_vinyl()).collect()
+    }
+
+    /// Says no to a key vinyl mode has no use for, and how to switch the mode off. Returns
+    /// whether it did.
+    fn refused(&mut self, why: &str, now: Instant) -> bool {
+        if self.vinyl() {
+            let text = match self.config.keys.relabel("V").as_str() {
+                "\u{2013}" => why.to_string(), // no key for it
+                key => format!("{why} ({key} switches it off)"),
+            };
+            self.message = Some((text, now, MESSAGE_FOR, Level::Warning));
+        }
+        self.vinyl()
+    }
+
+    /// Vinyl mode went on or off (here, in the app or by another `uzu`): the lists are other ones,
+    /// and a screen it doesn't have gives way to the albums.
+    fn follow_mode(&mut self, be: &mut dyn Backend, now: Instant) {
+        if !std::mem::take(&mut self.mode_changed) {
+            return;
+        }
+        self.browse.iter_mut().for_each(Browse::forget);
+        self.search.mode_changed();
+        if !self.screens().contains(&self.screen) {
+            self.sorting = None;
+            self.goto(Screen::Albums, be, now);
+        } else if matches!(self.screen, Screen::Playlists | Screen::Albums) {
+            self.load_collections(self.screen, be, now);
+        } else if self.screen == Screen::Search {
+            self.search.opened(&mut *self.jobs);
+        }
+    }
+
+    /// `V`: vinyl mode on or off.
+    fn toggle_vinyl(&mut self, be: &mut dyn Backend, now: Instant) {
+        if let Some(Reply::Status(st)) = self.send(be, Request::Vinyl { on: None }, now) {
+            self.set_message(format!("Vinyl mode: {}", if st.vinyl.is_some() { "on" } else { "off" }), now);
+            self.poll_soon(now);
+        }
+    }
+
+    /// `T`: turns the record over (the app says why, when it can't be).
+    fn flip(&mut self, be: &mut dyn Backend, now: Instant) {
+        if let Some(Reply::Status(st)) = self.send(be, Request::Flip, now) {
+            if let Some(side) = st.vinyl.and_then(|v| v.record).map(|r| r.side_text()).filter(|s| !s.is_empty()) {
+                self.set_message(side, now);
+            }
+            self.poll_soon(now);
+        }
+    }
+
+    /// The rows of a record: every side's songs, numbered through, under the side's name when
+    /// there are several.
+    fn record_rows<'a>(&'a self, rec: &'a uzumaki_ctl::Record) -> Vec<Row<'a>> {
+        let mut rows = Vec::with_capacity(rec.songs().count() + rec.sides.len());
+        let mut n = 0;
+        for (i, side) in rec.sides.iter().enumerate() {
+            if let Some(head) = self.side_heads.get(i) {
+                rows.push(Row { number: None, song: head, playing: false, kind: RowKind::Side });
+            }
+            for (j, song) in side.iter().enumerate() {
+                n += 1;
+                let playing = (i, j) == (rec.side, rec.song);
+                rows.push(Row { number: (!playing).then_some(n), song, playing, kind: RowKind::Song });
+            }
+        }
+        rows
+    }
+
     // ----------------------------------------------------------------------------------- rows
 
     /// Every row: the playing song, then Up Next, then (repeat all) the "↻ Repeat" divider and
     /// the next lap, numbered on from Up Next (only Enter takes those: `Jump` knows them).
     pub fn rows(&self) -> Vec<Row<'_>> {
+        if let Some(rec) = &self.queue.record {
+            return self.record_rows(rec);
+        }
         let (n, lap) = (self.queue.up_next.len(), &self.queue.next_lap);
         let mut rows = Vec::with_capacity(n + lap.len() + self.queue.autoplay.len() + 3);
         let past = self.queue.history.len();
@@ -351,6 +461,9 @@ impl App {
     pub fn num_width(&self) -> usize {
         let q = &self.queue;
         let digits = |n: usize| n.to_string().len();
+        if let Some(rec) = &q.record {
+            return digits(rec.songs().count());
+        }
         let top = self.entries_before_history() + q.history.len();
         let past = if q.history.is_empty() { 0 } else { 1 + digits(q.history.len()) };
         digits(top).max(past).max(1)
@@ -396,8 +509,8 @@ impl App {
     pub fn visible(&self) -> Vec<usize> {
         let f = self.filter.to_lowercase();
         let hit = |s: &SongInfo| f.is_empty() || s.title.to_lowercase().contains(&f) || s.artist.to_lowercase().contains(&f);
-        // The showcase lists only Up Next: the playing song is on the left.
-        let up_next_only = self.showcase().is_some();
+        // The showcase lists only Up Next: the playing song is on the left. (A record is listed whole.)
+        let up_next_only = self.showcase().is_some() && self.queue.record.is_none();
         let divider = f.is_empty(); // a filter hides it
         self.rows().iter().enumerate().filter(|(_, r)| if r.kind.is_divider() { divider } else { hit(r.song) && !(up_next_only && r.playing) }).map(|(i, _)| i).collect()
     }
@@ -571,7 +684,12 @@ impl App {
     /// Moves the cursor back onto its song after the queue changed (else keeps the place).
     fn resolve_cursor(&mut self) {
         let found = self.key.as_ref().and_then(|(id, nth)| self.rows().iter().enumerate().filter(|(_, r)| &r.song.id == id).nth(*nth).map(|(i, _)| i));
-        self.set_cursor(found.unwrap_or(self.cursor));
+        let mut to = found.unwrap_or(self.cursor);
+        // The place it had may be a side's name now.
+        if self.rows().get(to).is_some_and(|r| r.kind == RowKind::Side) {
+            to += 1;
+        }
+        self.set_cursor(to);
     }
 
     fn move_cursor(&mut self, delta: isize) {
@@ -660,6 +778,10 @@ impl App {
             self.offset = 0;
         }
         self.show_history_top(&vis, pos);
+        // A side's name shows with its first song.
+        if self.offset > 0 && self.offset == pos && self.body > 1 && self.rows()[vis[pos - 1]].kind == RowKind::Side {
+            self.offset -= 1;
+        }
     }
 
     /// In the showcase, with the cursor on the first Up Next song and a history above it: the
@@ -696,12 +818,27 @@ impl App {
                     || old.queue_rev != st.queue_rev
             }
         };
-        self.queue_dirty |= changed;
+        let vinyl = |st: Option<&Status>| st.is_some_and(|st| st.vinyl.is_some());
+        let mode = vinyl(self.status.as_ref()) != vinyl(Some(&st));
+        self.mode_changed |= mode;
+        self.queue_dirty |= changed || mode;
         self.status = Some(st);
         self.status_at = now;
     }
 
-    pub fn set_queue(&mut self, q: Queue, now: Instant) {
+    pub fn set_queue(&mut self, mut q: Queue, now: Instant) {
+        // A record lists what was played of it itself; what played before it can't be replayed.
+        self.side_heads.clear();
+        if let Some(rec) = &q.record {
+            q.history.clear();
+            if rec.sides.len() > 1 {
+                let head = |(i, side): (usize, &Vec<SongInfo>)| {
+                    let length = super::view::short_length(side.iter().map(|s| s.duration).sum());
+                    SongInfo { title: format!("Side {} \u{b7} {} \u{b7} {length}", uzumaki_ctl::side_name(i), crate::fmt::plural(side.len(), "song")), ..Default::default() }
+                };
+                self.side_heads = rec.sides.iter().enumerate().map(head).collect();
+            }
+        }
         let first = !self.have_queue;
         let old_pos = self.visible().iter().position(|&i| i == self.cursor).unwrap_or(0);
         let screen_row = old_pos.saturating_sub(self.offset);
@@ -725,13 +862,14 @@ impl App {
         self.history_head.title = format!("\u{27f2} History \u{b7} {}", crate::fmt::plural(q.history.len(), "song"));
         self.autoplay_head.title = "\u{221e} AutoPlay \u{b7} similar music will keep playing".to_string();
         self.station_head.title = q.station.as_ref().map(|n| format!("{n} \u{2014} songs are picked as you listen")).unwrap_or_default();
+        let record = q.record.is_some();
         self.queue = q;
         self.have_queue = true;
         self.queue_dirty = false;
         self.last_queue = Some(now);
         if first {
             let current = self.rows().iter().position(|r| r.playing).unwrap_or(0);
-            self.offset = current;
+            self.offset = if record { 0 } else { current };
             self.set_cursor(current);
         } else if !(followed && self.queue.current.as_ref().map(|s| &s.id) != was.as_ref() && self.follow_playing(screen_row))
             && !(self.queue.current.as_ref().map(|s| &s.id) != was.as_ref() && self.key_missing(lost_key.as_ref()) && self.follow_playing(0))
@@ -739,6 +877,11 @@ impl App {
             self.resolve_cursor();
             let pos = self.visible().iter().position(|&i| i == self.cursor).unwrap_or(0);
             self.offset = pos.saturating_sub(screen_row);
+            self.fit();
+        }
+        if record && new_source {
+            // Another record: from its first side.
+            self.offset = 0;
             self.fit();
         }
         self.keep_cursor_shown();
@@ -754,7 +897,9 @@ impl App {
     fn follow_playing(&mut self, screen_row: usize) -> bool {
         let Some(current) = self.rows().iter().position(|r| r.playing) else { return false };
         let Some(pos) = self.visible().iter().position(|&i| i == current) else { return false };
-        self.offset = pos.saturating_sub(screen_row);
+        if self.queue.record.is_none() {
+            self.offset = pos.saturating_sub(screen_row); // (a record's list stays, the mark moves)
+        }
         self.set_cursor(current);
         true
     }
@@ -762,6 +907,9 @@ impl App {
     /// Unfolds or folds the history (Enter on its header, or the `history` key). The cursor stays
     /// on its song, at the same place on the screen; one that was among the history goes to the header.
     fn toggle_history(&mut self, now: Instant) {
+        if self.queue.record.is_some() {
+            return self.set_message("The record lists its own songs (no history in vinyl mode)", now);
+        }
         if self.queue.history.is_empty() {
             self.set_message("No songs played yet", now);
             return;
@@ -800,7 +948,8 @@ impl App {
     fn send(&mut self, be: &mut dyn Backend, req: Request, now: Instant) -> Option<Reply> {
         match be.request(&req) {
             Ok(Reply::Error { message }) => {
-                self.set_error(message, now);
+                let old = message.starts_with("bad request") && matches!(req, Request::Vinyl { .. } | Request::Flip);
+                self.set_error(if old { "Update Uzumaki for vinyl mode".to_string() } else { message }, now);
                 None
             }
             Ok(reply) => {
@@ -836,6 +985,7 @@ impl App {
             self.send(be, Request::Status, now);
             talked = true;
         }
+        self.follow_mode(be, now);
         // An app that sends `queue_rev` says when the queue changed (the status above marks it
         // dirty); only an older one is polled every few seconds.
         let polled = self.status.as_ref().is_none_or(|st| st.queue_rev.is_none());
@@ -848,6 +998,9 @@ impl App {
         if matches!(self.screen, Screen::Playlists | Screen::Albums) {
             let i = usize::from(self.screen == Screen::Albums);
             self.browse[i].tick(now, &mut *self.jobs);
+        }
+        if self.screen == Screen::Search && self.search.albums {
+            self.search.found.tick(now, &mut *self.jobs);
         }
         talked |= self.lyrics_tick(be, now);
         self.track_solo();
@@ -901,16 +1054,22 @@ impl App {
         let any = !done.is_empty();
         for d in done {
             match d {
-                Done::Tracks { kind, id, result } => self.browse[usize::from(kind == Kind::Album)].got(id, result),
+                Done::Tracks { kind, id, result } => {
+                    for b in [&mut self.browse[usize::from(kind == Kind::Album)], &mut self.search.found] {
+                        if b.kind == kind && b.waits_for(&id) {
+                            b.got(id.clone(), result.clone());
+                        }
+                    }
+                }
                 Done::Cover { key, kitty_id, result } => self.cover.done(key, kitty_id, result),
                 Done::Search { seq, result } => {
                     let failed = result.as_ref().err().cloned();
-                    if self.search.done(seq, result) {
+                    if self.search.done(seq, result, now) {
                         match failed {
                             Some(e) => self.set_message(format!("Search failed: {e}"), now),
                             None => {
                                 if let Some(path) = &self.last {
-                                    last::save(path, &Last::Search { ids: self.search.results.iter().map(|s| s.id.clone()).collect() });
+                                    last::save(path, &Last::Search { ids: self.search.ids(), albums: self.search.albums });
                                 }
                             }
                         }
@@ -926,7 +1085,7 @@ impl App {
         self.screen = screen;
         match screen {
             Screen::Queue => self.queue_dirty = true,
-            Screen::Search => self.search.opened(),
+            Screen::Search => self.search.opened(&mut *self.jobs),
             Screen::Lyrics => self.lyrics.reopened(),
             Screen::Playlists | Screen::Albums => {
                 if !self.browse(screen).loaded() {
@@ -1003,6 +1162,13 @@ impl App {
                 None => return,
             }
         };
+        self.screen_key(key, be, now);
+        self.follow_mode(be, now);
+        self.drain(now);
+    }
+
+    /// A key for the screen that shows.
+    fn screen_key(&mut self, key: KeyEvent, be: &mut dyn Backend, now: Instant) {
         let comma = key.code == KeyCode::Char(',');
         match self.screen {
             Screen::Queue => {
@@ -1045,6 +1211,7 @@ impl App {
                     self.open_sort(now);
                 } else if !self.common_key(key.code, be, now) {
                     let out = self.browse[i].key(key.code, now);
+                    let out = self.whole_record(out, now);
                     self.apply(out, be, now);
                 }
             }
@@ -1054,7 +1221,11 @@ impl App {
                 } else if comma {
                     self.open_sort(now);
                 } else if !self.common_key(key.code, be, now) {
-                    let out = self.search.key(key.code);
+                    if matches!(key.code, KeyCode::Char('a' | 'N')) && self.refused(WHOLE_ALBUMS, now) {
+                        return;
+                    }
+                    let out = self.search.key(key.code, &mut *self.jobs, now);
+                    let out = self.whole_record(out, now);
                     self.apply(out, be, now);
                 }
             }
@@ -1066,7 +1237,6 @@ impl App {
                 }
             }
         }
-        self.drain(now);
     }
 
     /// A filter or the search box is taking text.
@@ -1076,6 +1246,22 @@ impl App {
             Screen::Playlists | Screen::Albums => self.browse[usize::from(self.screen == Screen::Albums)].filtering,
             Screen::Search => self.search.typing,
             Screen::Lyrics => false,
+        }
+    }
+
+    /// In vinyl mode an album plays from its first song, in its own order however the pane is
+    /// sorted. Enter on another song is refused.
+    fn whole_record(&mut self, out: Out, now: Instant) -> Out {
+        match out {
+            Out::Request(Request::PlayCollection { kind, id, index, order, .. }, message) if self.vinyl() => {
+                let song = index.map(|i| order.as_ref().map_or(Some(i), |o| o.get(i).copied()));
+                if song.is_some_and(|s| s != Some(0)) {
+                    self.refused(NO_SKIPPING, now);
+                    return Out::None;
+                }
+                Out::Request(Request::PlayCollection { kind, id, index: None, order: None, song_id: None }, message)
+            }
+            out => out,
         }
     }
 
@@ -1101,7 +1287,18 @@ impl App {
 
     /// The keys every screen shares. Returns true when the key was one of them.
     fn common_key(&mut self, code: KeyCode, be: &mut dyn Backend, now: Instant) -> bool {
+        let seeks = matches!(code, KeyCode::Left | KeyCode::Right)
+            && match self.screen {
+                Screen::Queue | Screen::Lyrics => true,
+                Screen::Search => !self.search.shows_albums(),
+                Screen::Playlists | Screen::Albums => false, // between the panes
+            };
+        if (seeks || matches!(code, KeyCode::Char('n' | 'p' | 's' | 'r' | 'A' | 'f' | 'b'))) && self.refused(NO_SKIPPING, now) {
+            return true;
+        }
         match code {
+            KeyCode::Char('V') => self.toggle_vinyl(be, now),
+            KeyCode::Char('T') => self.flip(be, now),
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('i') => {
@@ -1133,13 +1330,18 @@ impl App {
             KeyCode::Char('A') => self.toggle_autoplay(be, now),
             KeyCode::Char('f') => self.act(be, Request::Seek { to: SeekTo::Relative(SEEK_SECONDS) }, now),
             KeyCode::Char('b') => self.act(be, Request::Seek { to: SeekTo::Relative(-SEEK_SECONDS) }, now),
-            KeyCode::Left if matches!(self.screen, Screen::Queue | Screen::Search | Screen::Lyrics) => self.act(be, Request::Seek { to: SeekTo::Relative(-SEEK_SECONDS) }, now),
-            KeyCode::Right if matches!(self.screen, Screen::Queue | Screen::Search | Screen::Lyrics) => self.act(be, Request::Seek { to: SeekTo::Relative(SEEK_SECONDS) }, now),
+            KeyCode::Left if seeks => self.act(be, Request::Seek { to: SeekTo::Relative(-SEEK_SECONDS) }, now),
+            KeyCode::Right if seeks => self.act(be, Request::Seek { to: SeekTo::Relative(SEEK_SECONDS) }, now),
             KeyCode::Char('+' | '=') => self.act(be, Request::Volume { to: VolumeTo::Change(VOLUME_STEP) }, now),
             KeyCode::Char('-') => self.act(be, Request::Volume { to: VolumeTo::Change(-VOLUME_STEP) }, now),
             KeyCode::Char(c @ '1'..='5') => {
+                let screen = Screen::ALL[c as usize - '1' as usize];
+                if !self.screens().contains(&screen) {
+                    self.refused(WHOLE_ALBUMS, now);
+                    return true;
+                }
                 self.set_layout(Layout::Normal, be, now);
-                self.goto(Screen::ALL[c as usize - '1' as usize], be, now);
+                self.goto(screen, be, now);
             }
             _ => return false,
         }
@@ -1172,6 +1374,9 @@ impl App {
 
     fn command_key(&mut self, code: KeyCode, be: &mut dyn Backend, now: Instant) {
         let page = self.body.saturating_sub(1).max(1) as isize;
+        if matches!(code, KeyCode::Char('d' | 'J' | 'K') | KeyCode::Delete) && self.refused(NO_SKIPPING, now) {
+            return;
+        }
         match code {
             KeyCode::Esc if self.filter.is_empty() && self.layout != Layout::Normal => self.set_layout(Layout::Normal, be, now),
             KeyCode::Esc if self.filter.is_empty() => self.quit = true,
@@ -1208,7 +1413,7 @@ impl App {
         if self.queue.current.is_none() {
             return;
         }
-        if self.showcase().is_some() {
+        if self.showcase().is_some() && self.queue.record.is_none() {
             // The playing song is on the left; the list starts with the history, so what plays
             // next is the first Up Next song, not the list's top.
             if let Some(i) = self.first_up_next() {
@@ -1236,6 +1441,9 @@ impl App {
     fn activate(&mut self, be: &mut dyn Backend, now: Instant) {
         if self.rows().get(self.cursor).is_some_and(|r| r.kind == RowKind::History) {
             self.toggle_history(now);
+            return;
+        }
+        if self.refused(NO_SKIPPING, now) {
             return;
         }
         match self.selected_number() {
@@ -1482,7 +1690,7 @@ impl App {
                 _ => return,
             };
             match self.screen {
-                Screen::Search if !self.search.typing => self.search.scroll(delta),
+                Screen::Search if !self.search.typing => self.search.scroll(delta, now),
                 Screen::Lyrics => self.scroll_lyrics(delta, now),
                 Screen::Playlists | Screen::Albums => {
                     let i = usize::from(self.screen == Screen::Albums);

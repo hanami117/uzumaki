@@ -718,7 +718,7 @@ fn search_input_runs_the_query_and_results_number_from_one() {
     assert!(text[10].starts_with("│ > daft▏"), "{}", text[10]);
     assert!(text[8].starts_with("│ Search: daft▏"), "{}", text[8]);
     rig.press(&[key(KeyCode::Enter)]);
-    assert!(rig.requests().contains(&Request::Search { query: "daft".into() }));
+    assert!(rig.requests().contains(&Request::Search { query: "daft".into(), albums: true }));
     assert!(!rig.app.search.typing);
     let text = rig.frame(120, 18);
     assert!(text[8].starts_with("│ Search: daft (6 results)"), "{}", text[8]);
@@ -767,9 +767,9 @@ fn a_search_is_recorded_for_uzu_play_and_stale_answers_are_dropped() {
     rig.app.tick(&mut rig.client, rig.now);
     let ids = rig.app.search.results.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     assert!(!ids.is_empty());
-    assert_eq!(crate::last::load(&path), Some(crate::last::Last::Search { ids }), "with the ids shown, for uzu pick <n>");
+    assert_eq!(crate::last::load(&path), Some(crate::last::Last::Search { ids, albums: false }), "with the ids shown, for uzu pick <n>");
     // An answer for an older search changes nothing.
-    assert!(!rig.app.search.done(0, Ok(vec![])));
+    assert!(!rig.app.search.done(0, Ok(crate::tui::jobs::Hits::Songs(vec![])), rig.now));
     assert_eq!(rig.app.search.results.len(), 6);
 }
 
@@ -4428,7 +4428,7 @@ mod review {
                 log.lock().unwrap().push(req.clone());
                 let mut st = st.lock().unwrap();
                 match req {
-                    Request::Search { query } => {
+                    Request::Search { query, .. } => {
                         st.last = (0..3).map(|i| song(&format!("{query}{i}"))).collect();
                         let last = st.last.clone();
                         st.all.extend(last.clone());
@@ -4451,7 +4451,7 @@ mod review {
         assert_eq!(rig.app.search.results[0].id, "abba0");
         // Another client searches meanwhile (another terminal, a script, a second uzu).
         let mut other = Client::connect_to(&crate::tests::socket("tui-r2-search")).unwrap();
-        other.request(&Request::Search { query: "metallica".into() }).unwrap();
+        other.request(&Request::Search { query: "metallica".into(), albums: true }).unwrap();
         // The screen still shows "Title abba0" under the cursor; Enter plays it.
         rig.press(&[key(KeyCode::Enter)]);
         assert_eq!(st.lock().unwrap().played.as_deref(), Some("abba0"), "Enter played another client's result");
@@ -4569,4 +4569,266 @@ fn the_same_queue_changing_keeps_the_filter() {
     }
     rig.advance(3100);
     assert_eq!(rig.app.filter, "numb");
+}
+
+// ------------------------------------------------------------------------------- vinyl mode
+
+use crate::tests::{Turntable, turntable};
+
+fn vinyl_rig(name: &str) -> (Rig, Arc<Mutex<Turntable>>) {
+    let (t, log) = (Arc::new(Mutex::new(Turntable::new())), Arc::default());
+    let rig = Rig::serving(&format!("vinyl-{name}"), Arc::clone(&log), turntable(t.clone(), log));
+    (rig, t)
+}
+
+/// The songs and side names of the table, without its columns.
+fn listed(frame: &[String]) -> Vec<String> {
+    let name = |l: &String| l.split_once("Track ").map(|(a, b)| format!("{}{}", if a.contains('▶') || a.contains('‖') { ">" } else { "" }, b.split(' ').next().unwrap()));
+    let side = |l: &String| l.split_once("Side ").filter(|(_, b)| b.contains("songs")).map(|(_, b)| b[..1].to_string());
+    frame.iter().skip(11).filter_map(|l| name(l).or_else(|| side(l))).collect()
+}
+
+#[test]
+fn the_queue_screen_shows_the_record_by_side() {
+    let (mut rig, t) = vinyl_rig("record");
+    let text = rig.frame(120, 26);
+    assert_eq!(listed(&text), ["A", "1", "2", ">3", "4", "5", "B", "6", "7", "8", "9"]);
+    assert!(text[11].contains("Side A · 5 songs · 20 min"), "{}", text[11]);
+    assert!(text[8].starts_with("│ Vinyl mode: Discovery"), "{}", text[8]);
+    assert!(text[7].contains("1 Queue ── 3 Search ── 4 Albums ── 5 Lyrics ") && !text[7].contains("Playlists"), "{}", text[7]);
+    assert!(text[3].contains("Vinyl:   Side A, song 3 of 5") && !text.join("").contains("Shuffle"), "{}", text[3]);
+    assert!(text[6].contains("Record:  9 songs · 36 min"), "{}", text[6]);
+    assert!(text[25].contains("T turn over · V vinyl off") && !text[25].contains("remove"), "{}", text[25]);
+
+    // The mark moves on, the list stays.
+    t.lock().unwrap().at = 3;
+    rig.advance(600);
+    assert_eq!(listed(&rig.frame(120, 26))[..6], ["A", "1", "2", "3", ">4", "5"]);
+    // The side is over: the line says what to do, and Space does it.
+    {
+        let mut t = t.lock().unwrap();
+        (t.at, t.over) = (4, true);
+    }
+    rig.advance(600);
+    let text = rig.frame(120, 26);
+    assert!(text[8].starts_with("│ Side A is over · Space turns the record over"), "{}", text[8]);
+    assert!(text[2].contains("Status:  ‖ Side A is over"), "{}", text[2]);
+    rig.press(&[ch(' ')]);
+    rig.advance(3000);
+    let text = rig.frame(120, 26);
+    assert_eq!(listed(&text)[5..8], ["5", "B", ">6"]);
+    assert!(text[8].starts_with("│ Vinyl mode: Discovery"));
+}
+
+#[test]
+fn a_short_list_of_a_record_scrolls_with_its_side_names() {
+    let (mut rig, t) = vinyl_rig("scroll");
+    assert_eq!(listed(&rig.frame(100, 18)), ["A", "1", "2", ">3", "4", "5"]);
+    rig.press(&[key(KeyCode::End)]);
+    assert!(listed(&rig.frame(100, 18)).ends_with(&["9".to_string()]));
+    rig.press(&[key(KeyCode::Home)]);
+    assert_eq!(listed(&rig.frame(100, 18))[..2], ["A", "1"], "the first side's name is not scrolled off");
+    // The cursor stands on songs only, and follows the needle when it is on the playing one.
+    rig.press(&[ch('o')]);
+    t.lock().unwrap().at = 5;
+    rig.advance(600);
+    assert_eq!(rig.app.rows()[rig.app.cursor].song.id, "r5");
+    rig.press(&[ch('k')]);
+    assert_eq!(rig.app.rows()[rig.app.cursor].song.id, "r4", "over the name of side B");
+    rig.press(&[ch('/'), ch('7'), key(KeyCode::Enter)]);
+    assert_eq!(listed(&rig.frame(100, 24)), ["7"], "a filter lists songs only");
+}
+
+#[test]
+fn vinyl_mode_refuses_what_a_record_player_cannot_do() {
+    let (mut rig, _t) = vinyl_rig("refuses");
+    let asked = rig.requests().len();
+    for k in [ch('n'), ch('p'), ch('s'), ch('r'), ch('A'), ch('f'), ch('b'), ch('d'), ch('J'), ch('K'), key(KeyCode::Left), key(KeyCode::Right), key(KeyCode::Enter)] {
+        rig.press(&[k]);
+        assert_eq!(rig.app.message(rig.now), Some("Vinyl mode plays an album from its first song to its last (V switches it off)"), "{k:?}");
+        rig.now += Duration::from_secs(3);
+    }
+    rig.press(&[ch('2')]);
+    assert_eq!((rig.app.screen, rig.app.message(rig.now)), (Screen::Queue, Some("Vinyl mode plays whole albums only (V switches it off)")));
+    assert_eq!(rig.requests().len(), asked, "nothing was sent");
+    rig.press(&[ch('T')]);
+    assert_eq!(rig.app.message(rig.now), Some("Side A isn't over yet."), "the app's own answer");
+    // Its key under another name.
+    rig.app.set_config(crate::config::Config::parse("[keys]\nvinyl = \"ctrl+v\"\n"), rig.now);
+    rig.press(&[ch('n')]);
+    assert!(rig.app.message(rig.now).unwrap().ends_with("(ctrl+v switches it off)"));
+}
+
+#[test]
+fn an_album_plays_whole_in_vinyl_mode_however_it_is_sorted() {
+    let (mut rig, _t) = vinyl_rig("albums");
+    rig.press(&[ch('4')]);
+    rig.advance(300);
+    let whole = Request::PlayCollection { kind: Kind::Album, id: "l.1".into(), index: None, order: None, song_id: None };
+    rig.press(&[ch('P')]);
+    assert_eq!(rig.last_full(), whole);
+    rig.press(&[key(KeyCode::Enter), key(KeyCode::Enter)]);
+    assert_eq!(rig.last_full(), whole, "its first song is the album");
+    let sent = rig.requests().len();
+    rig.press(&[ch('j'), key(KeyCode::Enter)]);
+    assert_eq!(rig.requests().len(), sent, "another song is not");
+    assert!(rig.app.message(rig.now).unwrap().starts_with("Vinyl mode plays an album"));
+    // Sorted by title, the pane's first row is another song; P still plays the record.
+    rig.press(&[ch(','), ch('t'), ch('P')]);
+    assert_eq!(rig.last_full(), whole);
+}
+
+#[test]
+fn a_search_in_vinyl_mode_lists_albums_and_their_songs() {
+    let (mut rig, _t) = vinyl_rig("search");
+    let path = socket("tui-vinyl-search").with_extension("last");
+    rig.app.last = Some(path.clone());
+    rig.press(&[ch('3')]);
+    assert!(rig.frame(120, 20).join("").contains("Type an album or an artist and press Enter"));
+    rig.press(&[ch('d'), ch('a'), ch('f'), ch('t'), key(KeyCode::Enter)]);
+    rig.advance(300);
+    rig.advance(300);
+    let text = rig.frame(120, 20);
+    assert!(text[8].starts_with("│ Search: daft (3 albums)"), "{}", text[8]);
+    assert!(text[11].contains("Title") && text[11].contains("Artist") && text[11].contains("Time"), "{}", text[11]);
+    assert!(text[12].contains("1  Homework") && text[12].contains("Daft Punk") && text[12].contains("Lose Yourself to Dance"), "the album and its first song: {}", text[12]);
+    assert!(text[19].contains("P play album · Tab pane · / new query") && !text[19].contains("add"), "{}", text[19]);
+    assert_eq!(crate::last::load(&path), Some(crate::last::Last::Search { ids: ["900", "901", "902"].map(String::from).into(), albums: true }));
+
+    // P plays the one selected; Enter opens its songs, and the first of them is the album.
+    let album = |id: &str| Request::PlayCollection { kind: Kind::Album, id: id.into(), index: None, order: None, song_id: None };
+    rig.press(&[ch('j'), ch('P')]);
+    assert_eq!((rig.last_full(), rig.app.message(rig.now)), (album("901"), Some("Playing: Discovery")));
+    rig.advance(300);
+    rig.advance(300);
+    rig.press(&[key(KeyCode::Right), key(KeyCode::Enter)]);
+    assert_eq!(rig.last_full(), album("901"));
+    let sent = rig.requests().len();
+    rig.press(&[ch('j'), key(KeyCode::Enter)]);
+    assert!(rig.app.message(rig.now).unwrap().starts_with("Vinyl mode plays an album"));
+    for k in ['a', 'N'] {
+        rig.press(&[ch(k)]);
+        assert!(rig.app.message(rig.now).unwrap().starts_with("Vinyl mode plays whole albums only"), "{k}");
+    }
+    assert_eq!(rig.requests().len(), sent, "nothing was sent");
+
+    // Sorted on its own: the Albums screen keeps its order.
+    rig.now += Duration::from_secs(3);
+    rig.press(&[key(KeyCode::Left), ch(','), ch('n')]);
+    rig.now += Duration::from_secs(3);
+    let text = rig.frame(120, 20);
+    assert!(text[8].contains("(3 albums) · by name ↑") && text[12].contains("3  Alive 2007"), "{}\n{}", text[8], text[12]);
+    assert_eq!((rig.app.sort_of(View::Albums), rig.app.sort_of(View::Search)), (None, None));
+    rig.press(&[ch('?')]);
+    let help = rig.frame(120, 40).join("\n");
+    assert!(help.contains("type a new query") && help.contains("play the whole list") && !help.contains("add it to the queue"), "{help}");
+    rig.press(&[key(KeyCode::Esc)]);
+    for (w, h) in [(1, 1), (3, 5), (20, 6), (40, 10), (60, 14), (70, 18)] {
+        rig.app.resize_to(w, h);
+        rig.frame(w, h);
+    }
+
+    rig.press(&[ch('/')]);
+    rig.press(&"nothing".chars().map(ch).collect::<Vec<_>>());
+    rig.press(&[key(KeyCode::Enter)]);
+    rig.advance(300);
+    assert!(rig.frame(120, 20)[11].contains("No albums found for 'nothing'"));
+    rig.press(&[key(KeyCode::Esc)]);
+    assert_eq!(rig.app.screen, Screen::Queue);
+}
+
+/// What was found is asked for again when the mode changes: songs become albums, and back.
+#[test]
+fn a_search_follows_vinyl_mode() {
+    let (mut rig, t) = vinyl_rig("search-mode");
+    let asked = |rig: &Rig| rig.requests().iter().filter(|r| matches!(r, Request::Search { .. })).count();
+    rig.press(&[ch('3'), ch('x'), key(KeyCode::Enter)]);
+    rig.advance(300);
+    assert!(rig.app.search.albums);
+    rig.press(&[ch('V')]);
+    rig.advance(600);
+    rig.advance(300);
+    rig.now += Duration::from_secs(3);
+    let text = rig.frame(120, 20);
+    assert!(text[8].contains("Search: x (6 results)") && text[12].contains("Lose Yourself to Dance"), "{}", text[8]);
+    assert_eq!((rig.app.screen, asked(&rig)), (Screen::Search, 2));
+    // On another screen it waits until the search shows.
+    rig.press(&[ch('1')]);
+    t.lock().unwrap().on = true;
+    rig.advance(600);
+    assert_eq!(asked(&rig), 2);
+    rig.press(&[ch('3')]);
+    rig.advance(300);
+    assert!(asked(&rig) == 3 && rig.app.search.albums && !rig.app.search.typing);
+}
+
+#[test]
+fn switching_vinyl_mode_changes_the_screens_and_the_lists() {
+    let (mut rig, t) = vinyl_rig("switch");
+    rig.press(&[ch('V')]);
+    assert_eq!(rig.app.message(rig.now), Some("Vinyl mode: off"));
+    rig.advance(3000);
+    let text = rig.frame(120, 26);
+    assert!(text[7].contains("2 Playlists ── 3 Search"), "{}", text[7]);
+    assert!(text[8].starts_with("│ Playing from: Discovery") && text.join("").contains("History · 1 song"), "{}", text[8]);
+    // On the playlists when the app goes into vinyl mode: they give way to the albums, asked for again.
+    rig.press(&[ch('4'), ch('2')]);
+    rig.advance(300);
+    assert!(rig.frame(120, 26)[8].starts_with("│ Playlists (4)"));
+    t.lock().unwrap().on = true;
+    let asked = |rig: &Rig| rig.requests().iter().filter(|r| **r == Request::Albums).count();
+    let before = asked(&rig);
+    rig.advance(600);
+    assert_eq!((rig.app.screen, asked(&rig)), (Screen::Albums, before + 1));
+    // And back: the playlists are read again (vinyl mode had none).
+    rig.press(&[ch('V'), ch('2')]);
+    assert!(rig.frame(120, 26).join("").contains("Road Trip"));
+}
+
+#[test]
+fn a_start_on_the_playlists_in_vinyl_mode_opens_the_albums() {
+    let (t, log) = (Arc::new(Mutex::new(Turntable::new())), Arc::default());
+    let path = socket("tui-vinyl-start");
+    let _server = serve(&path, turntable(t, log)).unwrap();
+    let now = Instant::now();
+    let mut be = Client::connect_to(&path).unwrap();
+    let mut app = App::new(now, Box::new(Inline::new(Box::new(Client::connect_to(&path).unwrap()))));
+    app.set_config(crate::config::Config::parse("[layout]\nstart_screen = \"playlists\"\n"), now);
+    app.start(&mut be, false, now);
+    app.tick(&mut be, now);
+    assert_eq!(app.screen, Screen::Albums);
+}
+
+#[test]
+fn the_views_and_the_help_in_vinyl_mode() {
+    let (mut rig, t) = vinyl_rig("views");
+    rig.press(&[ch('?')]);
+    let help = rig.frame(100, 40).join("\n");
+    assert!(help.contains("vinyl mode on/off, flip the record") && help.contains("1 3 4 5 "), "{help}");
+    assert!(!help.contains("next / previous song") && !help.contains("AutoPlay") && !help.contains("Up Next"), "{help}");
+    rig.press(&[key(KeyCode::Esc), ch('F')]);
+    rig.now += Duration::from_secs(3);
+    rig.app.resize_to(120, 30);
+    let text = rig.frame(120, 30);
+    assert!(text[0].contains(" Discovery · 9 songs · 36 min "), "{}", text[0]);
+    let all = text.join("\n");
+    assert!(all.contains("vol 80% · Side A, song 3 of 5") || all.contains("Side A, song 3 of 5"), "{all}");
+    assert!(all.contains("Side B · 4 songs") && all.contains("Track 3"), "the whole record, the playing song too: {all}");
+    rig.press(&[ch('F')]);
+    {
+        let mut t = t.lock().unwrap();
+        (t.at, t.over) = (4, true);
+    }
+    rig.advance(3000);
+    let text = rig.frame(120, 30);
+    assert!(text[29].contains("Side A is over · Space turns the record over"), "{}", text[29]);
+    // Narrow, and small.
+    rig.press(&[key(KeyCode::Esc)]);
+    rig.now += Duration::from_secs(3);
+    let text = rig.frame(60, 14);
+    assert!(text[1].contains("[Side A is over]"), "{}", text[1]);
+    for (w, h) in [(1, 1), (3, 5), (20, 6), (40, 10), (70, 18)] {
+        rig.app.resize_to(w, h);
+        draw(&rig.app, rig.now, w, h);
+    }
 }

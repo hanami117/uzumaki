@@ -11,7 +11,7 @@ use super::widgets::{chip, slider, small_button};
 use crate::appearance::{BgSource, Effect, NpBg, ShowOn, opacity_range};
 use crate::backdrop::{Request, Slot};
 use crate::local::dsp::{self, Preset, RgMode, Sound};
-use crate::settings::{AnimatedArtwork, AppIcon, MusicSource, PlayerStyle, StartPage, Theme};
+use crate::settings::{AnimatedArtwork, AppIcon, MusicSource, NowPlayingStyle, PlayerStyle, StartPage, Theme, VinylColour};
 use crate::state::{CacheKind, State};
 use crate::theme::*;
 
@@ -357,6 +357,10 @@ fn parent(row: Row) -> Option<Row> {
         Row::CloseToTray => Some(Row::Tray),
         Row::LrclibSave | Row::LrclibAll => Some(Row::Lrclib),
         Row::NpCoverEffect => Some(Row::NpBackground),
+        Row::VinylColour => Some(Row::NpStyle),
+        // Vinyl mode has no AutoPlay, and its Now Playing is always the record.
+        Row::VinylFlip | Row::NeedleSounds | Row::AutoPlay | Row::NpStyle => Some(Row::VinylMode),
+        Row::NeedleVolume | Row::NeedleCrackle => Some(Row::NeedleSounds),
         Row::RgPreamp | Row::RgClipGuard => Some(Row::ReplayGain),
         Row::EqPreset | Row::EqBands => Some(Row::Equalizer),
         Row::SubsonicQuality | Row::SubsonicScrobble => Some(Row::SubsonicServer),
@@ -378,6 +382,10 @@ fn available(s: &State, row: Row) -> bool {
             Row::CloseToTray => s.settings.tray_icon,
             Row::LrclibSave | Row::LrclibAll => s.settings.lrclib,
             Row::NpCoverEffect => ap.np == NpBg::Cover,
+            Row::VinylColour => super::now_playing::vinyl::on(s),
+            Row::VinylFlip | Row::NeedleSounds => s.vinyl_mode(),
+            Row::NeedleVolume | Row::NeedleCrackle => s.vinyl_mode() && s.settings.needle_sounds,
+            Row::AutoPlay | Row::NpStyle => !s.vinyl_mode(),
             Row::RgPreamp | Row::RgClipGuard => s.settings.sound.replaygain != RgMode::Off,
             Row::EqPreset | Row::EqBands => s.settings.sound.eq,
             Row::SubsonicQuality | Row::SubsonicScrobble => s.settings.subsonic.enabled,
@@ -619,6 +627,32 @@ fn row_el(r: &Rx, id: Row) -> El {
             strength("settings/bg/list-opacity", narrow, ap.list_opacity_for(is_light()), |s, v| s.set_bg_list_opacity(is_light(), v)),
         ),
         Row::Fade => setting(narrow, title, desc(), switch("settings/bg/fade", title, ap.fade, true, |s, on| s.set_bg_fade(on))),
+        Row::NpStyle => {
+            let seg = |key: &'static str, label: &'static str, v: NowPlayingStyle| {
+                segment(key, label, s.settings.now_playing_style == v).on_press(move |s: &mut State| s.set_now_playing_style(v))
+            };
+            setting(narrow, title, desc(), segmented("settings/np/style", vec![
+                seg("settings/np/style/cover", "Cover", NowPlayingStyle::Cover),
+                seg("settings/np/style/vinyl", "Vinyl", NowPlayingStyle::Vinyl),
+            ]))
+        }
+        Row::VinylMode => setting(narrow, title, desc(), switch("settings/vinyl-mode", title, s.settings.vinyl_mode, true, |s, on| s.set_vinyl_mode(on))),
+        Row::VinylFlip => setting(narrow, title, desc(), switch("settings/vinyl-flip", title, s.settings.vinyl_flip, true, |s, on| s.set_vinyl_flip(on))),
+        Row::NeedleSounds => setting(narrow, title, desc(), switch("settings/needle-sounds", title, s.settings.needle_sounds, true, |s, on| s.set_needle_sounds(on))),
+        Row::NeedleVolume => {
+            let v = s.settings.needle_volume;
+            setting(narrow, title, desc(), value_slider("settings/needle-volume", narrow, v, format!("{}%", (v * 100.0).round()), |s, f, done| s.set_needle_volume(f, done)))
+        }
+        Row::NeedleCrackle => setting(narrow, title, desc(), switch("settings/needle-crackle", title, s.settings.needle_crackle, true, |s, on| s.set_needle_crackle(on))),
+        Row::VinylColour => {
+            let seg = |key: &'static str, label: &'static str, v: VinylColour| {
+                segment(key, label, s.settings.vinyl_colour == v).on_press(move |s: &mut State| s.set_vinyl_colour(v))
+            };
+            setting(narrow, title, desc(), segmented("settings/np/vinyl", vec![
+                seg("settings/np/vinyl/black", "Black", VinylColour::Black),
+                seg("settings/np/vinyl/cover", "Cover colour", VinylColour::Cover),
+            ]))
+        }
         Row::NpBackground => {
             let np_seg = |key: &'static str, label: &'static str, v: NpBg| {
                 segment(key, label, ap.np == v).on_press(move |s: &mut State| s.set_np_bg(v))
@@ -1071,7 +1105,7 @@ use Part::{Heading as H, Row as R};
 
 const GENERAL: &[Part] = &[R(Row::OpenOn), R(Row::StartAtLogin), R(Row::StartHidden), R(Row::Tray), R(Row::CloseToTray), R(Row::Sidebar)];
 const ACCOUNT: &[Part] = &[R(Row::MusicSource), R(Row::AppleMusic), R(Row::ExplicitContent)];
-const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume)];
+const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume), R(Row::VinylMode), R(Row::VinylFlip), R(Row::NeedleSounds), R(Row::NeedleVolume), R(Row::NeedleCrackle)];
 const SPEAKERS: &[Part] = &[R(Row::AirPlay), R(Row::Chromecast)];
 const SUBSONIC: &[Part] = &[R(Row::SubsonicServer), R(Row::SubsonicQuality), R(Row::SubsonicScrobble)];
 const APPEARANCE: &[Part] = &[
@@ -1088,7 +1122,7 @@ const APPEARANCE: &[Part] = &[
     R(Row::ListStrength),
     R(Row::Fade),
 ];
-const NOW_PLAYING: &[Part] = &[R(Row::Lyrics), R(Row::AnimatedArtwork), R(Row::NpBackground), R(Row::NpCoverEffect)];
+const NOW_PLAYING: &[Part] = &[R(Row::NpStyle), R(Row::VinylColour), R(Row::Lyrics), R(Row::AnimatedArtwork), R(Row::NpBackground), R(Row::NpCoverEffect)];
 const NOTIFICATIONS: &[Part] = &[
     R(Row::Notify),
     H("Discord"),

@@ -18,6 +18,7 @@ impl State {
     /// Tells the system's media controls (and the tray's Play/Pause) what the window shows now.
     /// `tick`: a time report was just applied. Cheap; only changes are sent.
     pub(super) fn media_sync(&mut self, tick: bool) {
+        self.needle_sync();
         // The tray sends only changes itself.
         let active = self.playback.song.is_some() && self.playback.state.is_active();
         if let Some(t) = &mut self.tray {

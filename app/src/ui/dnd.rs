@@ -945,13 +945,15 @@ mod tests {
         let mut rt = rt("sidebar-pins");
         let top = |rt: &Runtime<State>| rt.presented("pl-p.0").unwrap().0[1];
         let before = top(&rt);
-        drag(&mut rt, "t5-pl-5", (110.0, 805.0), false);
+        let list = rt.presented("sb-scroll").unwrap().0;
+        let low = list[1] + list[3] - 15.0;
+        drag(&mut rt, "t5-pl-5", (110.0, low), false);
         // The runtime polls before every frame (`ui::poll`), as the app does.
         for _ in 0..90 {
             rt.frame(1.0 / 60.0);
         }
         assert!(top(&rt) < before - 200.0, "scrolled {}", before - top(&rt));
-        rt.pointer_up(110.0, 805.0);
+        rt.pointer_up(110.0, low);
         step(&mut rt);
         // Dropped on whichever editable row was under the pointer after scrolling.
         let log = read(&mut rt, |s| s.ui.dnd.log.clone());

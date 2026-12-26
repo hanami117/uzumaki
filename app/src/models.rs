@@ -499,6 +499,11 @@ pub mod api {
         )
     }
 
+    /// Vinyl mode's search: albums only (25 is Apple's most).
+    pub fn search_albums(term: &str) -> (String, Value) {
+        ("/v1/catalog/{{storefrontId}}/search".into(), json!({"term": term, "types": "albums", "limit": 25}))
+    }
+
     /// An album with its motion art (`extend=editorialVideo`), for the app's album pages.
     pub fn album(id: &str) -> (String, Value) {
         album_with(id, true)

@@ -463,7 +463,7 @@ impl State {
         ss::set_active(None);
         self.back_stack.retain(|r| !r.subsonic());
         if self.route.subsonic() {
-            self.route = Route::Home;
+            self.route = self.home_route();
             self.ui.route_changed();
             self.remember_route();
         }

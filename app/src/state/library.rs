@@ -70,6 +70,7 @@ impl State {
         self.pl_sync = PlaylistSync::default();
         self.folders = self.folders.reset();
         self.lib_sync = Default::default();
+        self.forget_whole(true);
         self.forget_favourites();
     }
 
@@ -86,7 +87,7 @@ impl State {
         self.history.tracks.retain(|(_, s)| s.is_local());
         self.back_stack.retain(|r| !r.personal());
         if self.route.personal() {
-            self.route = Route::Home;
+            self.route = self.home_route();
             self.ui.route_changed();
             self.remember_route();
         }
@@ -279,6 +280,7 @@ impl State {
         self.library_playlists.seed(c.playlists);
         self.library_songs_rev += 1;
         self.fill_album_artists();
+        self.seed_whole(c.whole_albums);
         for (i, shelf) in c.shelves.into_iter().enumerate() {
             if let (Load::Idle, Some(shelf)) = (&self.shelves[i], shelf) {
                 self.shelves[i] = Load::Ready(shelf);
@@ -307,7 +309,13 @@ impl State {
 
     /// Starts reading the current detail page's cache file (no bridge needed).
     fn lookup_collection_cache(&mut self) {
-        let Route::Collection { id, .. } = &self.route else { return };
+        if let Route::Collection { id, .. } = &self.route {
+            self.lookup_cache(&id.clone());
+        }
+    }
+
+    /// Starts reading the cache file of the album or playlist `id`, once.
+    pub(super) fn lookup_cache(&mut self, id: &str) {
         let (Some(cache), Some(handle)) = (&self.cache, &self.handle) else { return };
         if personal_id(id) && !self.session.authorized {
             return; // signed out: the account's pages are gone from disk too
@@ -315,9 +323,9 @@ impl State {
         if self.coll_cache.contains_key(id) || matches!(self.collections.get(id), Some(Load::Ready(_))) {
             return;
         }
+        let (cache, handle, id) = (cache.clone(), handle.clone(), id.to_string());
         self.coll_cache.insert(id.clone(), CollCache::Reading);
         self.collections.entry(id.clone()).or_insert(Load::Loading);
-        let (cache, handle, id) = (cache.clone(), handle.clone(), id.clone());
         std::thread::spawn(move || {
             let cached = cache.read_collection(&id);
             handle.update(move |s: &mut State, tx| {
@@ -327,8 +335,25 @@ impl State {
         });
     }
 
-    /// Decides what the current detail page needs from Apple, given the cache.
-    fn load_collection(&mut self, kind: CollectionKind, id: &str) {
+    /// Apple can be asked. Headless runs have no bridge; tests have none either but still record requests.
+    pub(super) fn can_ask(&self) -> bool {
+        (self.bridge.is_some() || cfg!(test)) && self.session.bridge_up
+    }
+
+    /// Loads an album or playlist that isn't the page showing, as its page would: from the disk
+    /// cache, then from Apple.
+    pub(super) fn check_page(&mut self, kind: CollectionKind, id: &str) {
+        if matches!(self.collections.get(id), Some(Load::Loading)) && !self.coll_cache.contains_key(id) {
+            return; // on its way: a Play asked for it
+        }
+        self.lookup_cache(id);
+        if self.can_ask() && (self.session.authorized || !personal_id(id)) {
+            self.load_collection(kind, id);
+        }
+    }
+
+    /// Decides what a detail page (the current one, mostly) needs from Apple, given the cache.
+    pub(super) fn load_collection(&mut self, kind: CollectionKind, id: &str) {
         match self.coll_cache.get(id).copied() {
             Some(CollCache::Reading) => {}
             Some(CollCache::Cached(saved_at)) => {
@@ -571,9 +596,11 @@ impl State {
             return;
         }
         self.lookup_collection_cache();
+        if self.show_whole() {
+            return self.load_route_data(); // vinyl mode: another page now, the whole album's
+        }
         self.favourite_lookups();
-        // Headless runs have no bridge; tests have none either but still record requests.
-        if (self.bridge.is_none() && !cfg!(test)) || !self.session.bridge_up {
+        if !self.can_ask() {
             return;
         }
         let me = self.session.authorized;

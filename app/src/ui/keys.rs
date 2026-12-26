@@ -194,9 +194,10 @@ pub fn is_custom(s: &State, i: usize) -> bool {
 
 /// The pages slots 1 to 9 open now: local only mode skips the Apple ones (so Ctrl+1 is
 /// Local Files there).
-fn pages(s: &State) -> impl Iterator<Item = &'static (&'static str, fn() -> Route)> {
+fn pages(s: &State) -> impl Iterator<Item = &'static (&'static str, fn() -> Route)> + use<> {
+    let vinyl = s.vinyl_mode();
     let list: &'static [(&'static str, fn() -> Route)] = if s.local_only() { &LOCAL_PAGES } else { &PAGES };
-    list.iter()
+    list.iter().filter(move |(_, route)| !vinyl || route().has_records())
 }
 
 /// The number shortcut for slot `n` (1–9), if number shortcuts are on.

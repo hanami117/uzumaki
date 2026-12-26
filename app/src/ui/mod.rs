@@ -30,6 +30,8 @@ mod lyrics_snap_tests;
 mod np_keys_tests;
 #[cfg(test)]
 mod volume_wheel_tests;
+#[cfg(test)]
+mod vinyl_mode_tests;
 mod marquee;
 mod menu;
 #[cfg(any(target_os = "macos", test))]
@@ -98,6 +100,8 @@ pub struct UiState {
     pub table: songs_table::TableState,
     /// Full-screen Now Playing is showing.
     pub now_playing: bool,
+    /// Its turntable, in the vinyl style (`now_playing/vinyl.rs`).
+    pub vinyl: now_playing::Deck,
     /// The right sidebar's follow state.
     right: right_panel::PanelState,
     up_next_open: u8,
@@ -157,12 +161,15 @@ impl UiState {
         self.sel.clear();
         self.filter.open = false;
         self.filter.edit.clear();
-        self.menu = None;
-        self.ctx = None;
+        self.close_menus();
         self.volume_open = false;
         self.airplay.open = false; // `airplay::poll` then stops looking for speakers
         self.lib_show_all = false;
         self.near.clear();
+    }
+
+    pub fn close_menus(&mut self) {
+        (self.menu, self.ctx) = (None, None);
     }
 }
 
@@ -172,9 +179,11 @@ pub use airplay::{scene as scene_airplay, this_computer};
 pub(crate) const MENU_W: f32 = menu::W;
 #[cfg(target_os = "macos")]
 pub(crate) const MENU_ITEM_H: f32 = menu::ITEM_H;
+#[cfg(test)]
+pub use lists::songs as page_songs;
 pub use new_playlist::{open as new_playlist_open, open_edit as edit_playlist_open, set_here as new_playlist_here};
 pub use now_playing::{close as close_now_playing, open as open_now_playing};
-pub use now_playing::{scene_clip, scene_np_cover_only, scene_np_motion, scene_np_interlude, scene_np_intro, scene_np_lines_only, scene_np_unsynced, scene_np_words};
+pub use now_playing::{vinyl::scene_arm_held, scene_clip, scene_np_cover_only, scene_np_motion, scene_np_interlude, scene_np_intro, scene_np_lines_only, scene_np_unsynced, scene_np_words};
 
 /// Page horizontal padding.
 pub const PAGE_PX: f32 = 32.0;
@@ -433,7 +442,7 @@ fn banners(s: &State) -> El {
     }
     if let Some(t) = &s.toast {
         list.push(
-            banner("toast", PAL.nav_active).child(toast_text(t, msg(t.clone(), PAL.text))).children(restricted_help(t)).child(
+            banner("toast", PAL.nav_active).child(toast_text(t, msg(t.clone(), PAL.text))).children(restricted_help(t)).children(vinyl_help(t)).child(
                 el().key("toast-dismiss").role("button").label("Dismiss").focusable(true).size(28.0, 28.0).radius(14.0).center()
                     .hover(crate::theme::ov(0.1)).cursor(Cursor::Pointer)
                     .on_press(|s: &mut State| s.toast = None)
@@ -455,6 +464,17 @@ fn toast_text(toast: &str, first: El) -> El {
     let line = text(toast.to_string()).font(BODY14).color(PAL.text).min_w(0.0).wrap();
     let hint = text(crate::state::restricted::NOTICE_HINT).font(SMALL13).color(PAL.dim).min_w(0.0).wrap();
     col().grow(1.0).min_w(0.0).gap(2.0).child(line).child(hint)
+}
+
+/// "Settings" beside what vinyl mode refuses: where it is switched off.
+fn vinyl_help(toast: &str) -> Option<El> {
+    use crate::state::vinyl_mode::{NO_SKIPPING, WHOLE_ALBUMS};
+    [NO_SKIPPING, WHOLE_ALBUMS].contains(&toast).then(|| {
+        small_button("toast-vinyl-settings", "Settings").on_press(|s: &mut State| {
+            s.toast = None;
+            settings::open_tab(s, settings::Tab::Playback);
+        })
+    })
 }
 
 /// "Open music.apple.com" beside the explicit-content message: the web player's own settings.

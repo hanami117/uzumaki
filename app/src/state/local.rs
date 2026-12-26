@@ -173,6 +173,10 @@ impl State {
             }
             return;
         }
+        if self.side_ends_unheard() {
+            self.toast = Some(format!("{error}. Press Play to turn the record over."));
+            return;
+        }
         self.skipped_in_row += 1;
         let next = if self.skipped_in_row < MAX_SKIPS { self.queue.advance(self.playback.repeat) } else { None };
         match next {
@@ -207,6 +211,9 @@ impl State {
 
     /// A local file played to its end: the app decides what's next.
     fn local_ended(&mut self) {
+        if self.at_side_end() {
+            return self.hold_side();
+        }
         if self.playback.repeat == Repeat::One {
             if let Some(song) = self.playback.song.clone() {
                 return self.begin_current(song);
@@ -243,6 +250,15 @@ impl State {
                 return true;
             }
             return false;
+        }
+        if self.at_side_end() {
+            // Stopped can also be a song that broke off: only at its end is the side over.
+            let p = &self.playback;
+            let over = self.one_off_over() && (state != PlayState::Stopped || p.position_now() >= p.duration - END_SLACK);
+            if over {
+                self.hold_side();
+            }
+            return over;
         }
         if repeat == Repeat::One || self.queue.bridge_has_next(repeat) || self.queue.peek_next(repeat).is_none() {
             return false;
@@ -284,6 +300,11 @@ impl State {
     pub(super) fn bridge_queue_emptied(&mut self) -> bool {
         if self.last_station_one_off() && self.one_off_over() {
             self.resume_station();
+            return true;
+        }
+        // (Also well before the listed end, see `OWN_END_AFTER`: there is nothing left to play.)
+        if self.at_side_end() && self.one_off_over() {
+            self.hold_side();
             return true;
         }
         false

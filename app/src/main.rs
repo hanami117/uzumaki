@@ -46,6 +46,7 @@ mod mixed;
 mod models;
 mod picture;
 mod motion;
+mod needle_sound;
 // On macOS only the single-instance check is used; the D-Bus service is not. Windows has no
 // session bus at all: its media keys are `smtc.rs`.
 #[cfg(unix)]
@@ -71,6 +72,7 @@ mod tray;
 mod ui;
 mod resume;
 mod update;
+mod vinyl;
 #[cfg(windows)]
 mod win;
 
@@ -460,12 +462,14 @@ fn main() {
     let ui_handle = handle.clone();
     let app = app.init(move || {
         let mut s = State::new(None, Some(local), Some(ui_handle));
+        s.needle_sound.start();
         // MPRIS / Now Playing / SMTC are told what the app state says plays (`State::media_out`).
         s.media_out = Some(Box::new(move |e| {
             if let Some(m) = mpris_slot.get() {
                 m.observe(e);
             }
         }));
+        media::set_fixed(s.vinyl_mode());
         s.engine = Some(ui_engine);
         s.load_local();
         s.subsonic_start();
@@ -482,6 +486,12 @@ fn main() {
         // A new install starts no bridge until Apple Music is chosen (or the tour skipped).
         let onboarding = ui::onboarding::at_launch(s.settings.onboarded, fresh, test_instance, forced);
         ui::onboarding::launch(&mut s, onboarding, hidden, needs_sync, show_login);
+        // After an update with something to show, that instead of the intro, once
+        // (`UZUMAKI_ONBOARDING=news` shows it anyway).
+        let news = std::env::var_os("UZUMAKI_ONBOARDING").is_some_and(|v| v == "news");
+        if !onboarding && (news || ui::onboarding::news_at_launch(s.settings.onboarded, needs_sync, test_instance)) {
+            ui::onboarding::news(&mut s);
+        }
         // At most once a day, off the UI thread (`update.rs`); an hourly timer repeats it while
         // the app stays open.
         s.start_update_check();

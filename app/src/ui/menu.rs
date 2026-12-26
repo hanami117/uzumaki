@@ -266,8 +266,10 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
     let one = (m.songs.len() == 1).then(|| m.songs[0].clone());
     let mut p = Panel { el: panel_box(), items: 0, seps: 0, pending_sep: false };
 
-    // Playing.
+    // Playing. (Vinyl mode plays whole albums, and has no playlists.)
+    let vinyl = s.vinyl_mode();
     match m.context {
+        _ if vinyl => {}
         MenuContext::List => {
             p.add(closes(item("menu-play".into(), "Play", false).on_press(|s: &mut State| {
                 act(s, |s, m| {
@@ -288,7 +290,7 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
         MenuContext::NowPlaying => {}
     }
     // Apple's "Create Station": a station seeded by this song (one Apple catalog song).
-    if let Some(song) = one.as_ref().filter(|x| !s.local_only() && x.catalog_ref().is_some()) {
+    if let Some(song) = one.as_ref().filter(|x| !vinyl && !s.local_only() && x.catalog_ref().is_some()) {
         let song = song.clone();
         p.add(closes(item("menu-station".into(), "Create Station", false).on_press(move |s: &mut State| {
             s.ui.menu = None;
@@ -311,7 +313,7 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
             })
         })));
     }
-    if local && s.local_only() && one.as_ref().is_some_and(|x| x.is_file()) {
+    if local && (s.local_only() || vinyl) && one.as_ref().is_some_and(|x| x.is_file()) {
         p.add(closes(item("menu-artist".into(), "Go to Artist", false).on_press(|s: &mut State| {
             super::now_playing::close(s);
             act(s, |s, m| {
@@ -322,8 +324,8 @@ pub fn overlay(s: &State, win: [f32; 2]) -> Option<El> {
         })));
     }
     // Local files too: into an Apple playlist they go on this computer only (`mixed.rs`).
-    let sub_y = Some(p.next_y());
-    {
+    let sub_y = (!vinyl).then(|| p.next_y());
+    if !vinyl {
         let add = item("menu-playlist".into(), "Add to Playlist", true).on_press(|s: &mut State| {
             if let Some(m) = &mut s.ui.menu {
                 m.sub = !m.sub;

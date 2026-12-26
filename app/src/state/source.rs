@@ -189,6 +189,7 @@ impl State {
     /// queue; a local file plays on. The sign-in and caches stay.
     pub fn stop_bridge(&mut self) {
         self.drop_apple_playback();
+        self.forget_whole(false);
         if let Some(b) = self.bridge.take() {
             match &self.engine {
                 Some(engine) => engine.stop(b),
@@ -206,7 +207,7 @@ impl State {
     }
 
     /// Apple songs can't play without the bridge: they leave the player and the queue.
-    fn drop_apple_playback(&mut self) {
+    pub(super) fn drop_apple_playback(&mut self) {
         let apple_now = self.playback.song.as_ref().is_some_and(|s| !s.is_local());
         if apple_now {
             self.queue = PlayQueue::default();
@@ -240,15 +241,17 @@ impl State {
                 self.ui.search_tab = crate::ui::SearchTab::Local;
                 self.back_stack.retain(|r| !r.needs_apple());
                 if self.route.needs_apple() {
-                    self.route = Route::LocalFiles;
+                    self.route = if self.vinyl_mode() { Route::LocalAlbums } else { Route::LocalFiles };
                     self.ui.route_changed();
                     self.remember_route();
                 }
             }
             MusicSource::Apple => {
-                // Albums, Artists and Folders of the music folders are local only mode's.
-                self.back_stack.retain(|r| !r.local_library());
-                if self.route.local_library() {
+                // Albums, Artists and Folders of the music folders are local only mode's (and
+                // vinyl mode's, with the album and artist pages).
+                let vinyl = self.vinyl_mode();
+                self.back_stack.retain(|r| vinyl || !r.local_library());
+                if self.route.local_library() && !vinyl {
                     self.route = Route::LocalFiles;
                     self.ui.route_changed();
                     self.remember_route();

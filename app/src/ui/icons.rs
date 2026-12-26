@@ -87,8 +87,12 @@ stroke_icon!(REPEAT, "cad-repeat", "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-
 stroke_icon!(INFINITY, "cad-infinity", "M12 12c-2-2.6-3.8-4.6-6.2-4.6A4.3 4.3 0 0 0 1.5 12a4.3 4.3 0 0 0 4.3 4.6C8.2 16.6 10 14.6 12 12zm0 0c2 2.6 3.8 4.6 6.2 4.6a4.3 4.3 0 0 0 4.3-4.6 4.3 4.3 0 0 0-4.3-4.6C15.8 7.4 14 9.4 12 12z");
 stroke_icon!(LYRICS, "cad-lyrics", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 8h8M8 12h5");
 stroke_icon!(QUEUE, "cad-queue", "M3 6h13M3 12h13M3 18h9M19 14v6M16 17h6");
+stroke_icon!(TRACKS, "cad-tracks", "M3 6h18M3 12h18M3 18h11");
 stroke_icon!(CHEVRON_DOWN, "cad-chevron-down", "M6 9l6 6 6-6");
 stroke_icon!(CHEVRON_RIGHT, "cad-chevron-right", "M9 6l6 6-6 6");
+// A record: started over, and turned to its other side.
+stroke_icon!(RESTART, "uzu-restart", "M4 4.5v5h5M4.6 9.5a8 8 0 1 1-.6 4");
+stroke_icon!(TURN_OVER, "uzu-turn-over", "M7.5 4 3.5 8l4 4M3.5 8h17M16.5 12l4 4-4 4M20.5 16h-17");
 stroke_icon!(SEARCH, "cad-search", "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5");
 pub static MORE: Icon = Icon {
     name: "cad-more",
@@ -147,6 +151,7 @@ line_icon!(
     "M7.5 9h9a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 16.5 20h-9A1.5 1.5 0 0 1 6 18.5v-8A1.5 1.5 0 0 1 7.5 9z",
     "M8 6.2h8M9.5 3.5h5"
 );
+line_icon!(VINYL, "uzu-vinyl", "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z", "M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z", "M12 6.2a5.8 5.8 0 0 1 5.8 5.8");
 line_icon!(SONGS, "cad-songs", "M9.5 17.2V5.5l8 2v3.2", "M9.5 17.2a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0z");
 line_icon!(
     MADE_FOR_YOU,

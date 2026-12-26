@@ -112,6 +112,11 @@ impl Ctl {
                 return Err(crate::state::local_only_answer(what));
             }
         }
+        if let Some(why) = vinyl_refuses(&req)
+            && self.on_ui(false, |s| s.vinyl_mode())?
+        {
+            return Err(State::vinyl_answer(why));
+        }
         match req {
             R::Status => self.read(|s| Reply::Status(s.ctl_status())),
             R::Play => self.act(|s| s.play()),
@@ -130,6 +135,8 @@ impl Ctl {
                 s.set_autoplay(on.unwrap_or(!s.settings.autoplay));
                 Ok(Reply::Queue(s.ctl_queue()))
             })?,
+            R::Vinyl { on } => self.act(move |s| s.set_vinyl_mode(on.unwrap_or(!s.vinyl_mode()))),
+            R::Flip => self.try_act(|s| s.ctl_flip()),
             R::Playlists => {
                 let entries = self.on_ui(false, |s| s.ctl_playlist_entries())?;
                 let mut memo = self.disk_counts.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,7 +160,7 @@ impl Ctl {
             R::Jump { index, id } => self.try_act(move |s| s.ctl_jump(index, id.as_deref())),
             R::Move { from, to, id } => self.on_ui(true, move |s| s.ctl_move(from, to, id.as_deref()).map(|()| Reply::Queue(s.ctl_queue())))?,
             R::Remove { indices, ids } => self.on_ui(true, move |s| s.ctl_remove(&indices, &ids).map(|()| Reply::Queue(s.ctl_queue())))?,
-            R::Search { query } => self.search(&query),
+            R::Search { query, .. } => self.search(&query),
             R::Pick { indices, action, ids } => self.pick(&indices, &ids, action),
             // From memory: `ctl_lyrics` never calls the bridge except to fetch lyrics that are
             // missing, once (this thread doesn't wait for Apple; the next poll sees the result).
@@ -349,6 +356,10 @@ impl Ctl {
         if query.is_empty() {
             return Err("search for what?".into());
         }
+        if self.on_ui(false, |s| s.vinyl_mode())? {
+            let found = SearchResults::parse(&self.api(api::search_albums(query))?).albums;
+            return self.read(move |s| Reply::Collections { items: s.ctl_found(&found) });
+        }
         let songs = SearchResults::parse(&self.api(api::search(query))?).songs;
         let reply = Reply::Songs { songs: songs.iter().map(song_info).collect() };
         let mut kept = self.searches.lock().unwrap_or_else(|e| e.into_inner());
@@ -427,6 +438,18 @@ pub fn needs_apple(req: &Request) -> Option<&'static str> {
     })
 }
 
+/// Commands vinyl mode has no use for, and why (`state/vinyl_mode.rs`; an album still plays).
+fn vinyl_refuses(req: &Request) -> Option<&'static str> {
+    use crate::state::vinyl_mode::{NO_SKIPPING, WHOLE_ALBUMS};
+    use Request as R;
+    Some(match req {
+        R::Next | R::Prev | R::Seek { .. } | R::Shuffle { .. } | R::Repeat { .. } | R::Autoplay { .. } => NO_SKIPPING,
+        R::Jump { .. } | R::Move { .. } | R::Remove { .. } => NO_SKIPPING,
+        R::History { .. } | R::Search { albums: false, .. } | R::Pick { .. } => WHOLE_ALBUMS,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +461,14 @@ mod tests {
 
     fn found(ids: &[&str]) -> Vec<Song> {
         ids.iter().map(|id| Song::parse(&json!({"id": id, "attributes": {"name": format!("Song {id}"), "playParams": {"id": id}}})).unwrap()).collect()
+    }
+
+    /// An older `uzu` can't list the albums vinyl mode finds: it is told why nothing comes.
+    #[test]
+    fn vinyl_mode_searches_for_clients_that_list_albums() {
+        let search = |albums| Request::Search { query: "x".into(), albums };
+        assert_eq!(vinyl_refuses(&search(true)), None);
+        assert_eq!(vinyl_refuses(&search(false)), Some(crate::state::vinyl_mode::WHOLE_ALBUMS));
     }
 
     /// Review 2026-11-23 (R2): a client picks the results it shows (by id), whatever other

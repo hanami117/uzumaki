@@ -2388,7 +2388,7 @@ fn switching_to_local_only_stops_an_apple_song_and_keeps_a_playing_file() {
 fn uzu_commands_that_need_apple_say_local_only_mode() {
     use crate::ctl::needs_apple;
     use uzumaki_ctl::Request;
-    assert_eq!(needs_apple(&Request::Search { query: "x".into() }), Some("uzu search"));
+    assert_eq!(needs_apple(&Request::Search { query: "x".into(), albums: true }), Some("uzu search"));
     assert_eq!(needs_apple(&Request::Playlists), Some("uzu playlists"));
     assert_eq!(needs_apple(&Request::Lyrics), Some("uzu lyrics"));
     assert_eq!(needs_apple(&Request::Status), None);

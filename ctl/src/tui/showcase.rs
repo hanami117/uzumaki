@@ -23,7 +23,7 @@ use super::app::{App, COMPACT_BELOW};
 use crate::config::Placement;
 use super::cover::Caps;
 use super::table::{dim, frame, status, title, warning};
-use super::view::{self, bar_spans, help_rect, hline, hint_text, playing_song, put, render_line, song_lines, state_word, time_text};
+use super::view::{self, bar_spans, help_rect, hline, hint_text, playing_song, put, render_line, song_lines, state_text, time_text};
 use crate::fmt::{fmt_time, plural, repeat_name, text_width, truncate};
 
 /// What `F` cycles through.
@@ -213,7 +213,7 @@ fn size_of(r: Rect) -> Size {
 /// playing, the file still coming, or a song without artwork).
 fn big_cover(f: &mut Frame, app: &App, slot: Rect) {
     // Under the help box a sixel or iTerm2 picture would show through: leave it out.
-    if app.help && help_rect(f.area(), app.screen).intersects(slot) {
+    if app.help && help_rect(f.area(), app).intersects(slot) {
         return;
     }
     match playing_song(app).and_then(|song| app.cover.image(song, size_of(slot))) {
@@ -244,13 +244,8 @@ fn spread(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> 
 
 /// The state glyph and word, or "Connecting".
 fn state_span(app: &App, word: bool) -> Span<'static> {
-    match app.status.as_ref() {
-        Some(st) => {
-            let (glyph, name, style) = state_word(st.state);
-            Span::styled(if word { format!("{glyph} {name}") } else { glyph.to_string() }, style)
-        }
-        None => Span::styled(if word { "… Connecting" } else { "…" }, dim()),
-    }
+    let (glyph, name, style) = state_text(app);
+    Span::styled(if word { format!("{glyph} {name}") } else { glyph.to_string() }, style)
 }
 
 /// `vol 82% · repeat all · shuffle on`, dropping from the end to fit `width`.
@@ -259,6 +254,13 @@ fn settings_text(app: &App, width: usize) -> String {
     let mut parts = Vec::new();
     if let Some(st) = &app.status {
         parts.push(format!("vol {}%", (st.volume * 100.0).round() as i64));
+    }
+    if app.vinyl() {
+        parts.push(app.record_at().map_or("vinyl mode".to_string(), |r| r.text()));
+        if text_width(&parts.join(" · ")) > width {
+            parts.remove(0); // where the needle is says more
+        }
+        return truncate(&parts.join(" · "), width);
     }
     parts.push(format!("repeat {}", repeat_name(repeat)));
     parts.push(format!("shuffle {}", if shuffle { "on" } else { "off" }));
@@ -294,10 +296,15 @@ fn up_next_title(app: &App, width: usize, now: Instant) -> Line<'static> {
     if let Some(m) = app.message(now) {
         return Line::styled(truncate(&format!(" {m} "), width), app.message_style(now));
     }
-    let n = app.queue.up_next.len();
-    let mut spans = vec![Span::raw(" "), Span::styled("Up Next", title())];
+    // The record's songs in vinyl mode.
+    let (name, songs) = match &app.queue.record {
+        Some(rec) => (if app.queue.source.is_empty() { "Record" } else { app.queue.source.as_str() }, rec.songs().collect::<Vec<_>>()),
+        None => ("Up Next", app.queue.up_next.iter().collect()),
+    };
+    let n = songs.len();
+    let mut spans = vec![Span::raw(" "), Span::styled(name.to_string(), title())];
     if n > 0 {
-        let secs: f64 = app.queue.up_next.iter().map(|s| s.duration).sum();
+        let secs: f64 = songs.iter().map(|s| s.duration).sum();
         spans.push(Span::styled(format!(" · {} · {}", plural(n, "song"), view::short_length(secs)), dim()));
     }
     if !app.filter.is_empty() {
@@ -309,6 +316,8 @@ fn up_next_title(app: &App, width: usize, now: Instant) -> Line<'static> {
 }
 
 const SHOWCASE_HINTS: &[&str] = &["Space play/pause", "F view", "Enter play", "d remove", "J/K move", "/ filter", "Esc back", "? help"];
+
+const VINYL_HINTS: &[&str] = &["Space play/pause", "F view", "T turn over", "V vinyl off", "/ filter", "Esc back", "? help"];
 
 /// The showcase: one rounded box split in two, the playing song on the left, Up Next right.
 pub fn draw_showcase(f: &mut Frame, app: &App, now: Instant, g: &Showcase) {
@@ -341,7 +350,7 @@ pub fn draw_showcase(f: &mut Frame, app: &App, now: Instant, g: &Showcase) {
     view::draw_queue(f, g.queue, app);
 
     // Key hints in the bottom border, under Up Next.
-    let items: &[&str] = if app.filter_text().is_some() { &["Enter keep", "Esc clear", "Backspace delete"] } else { SHOWCASE_HINTS };
+    let items: &[&str] = if app.filter_text().is_some() { &["Enter keep", "Esc clear", "Backspace delete"] } else if app.vinyl() { VINYL_HINTS } else { SHOWCASE_HINTS };
     let text = hint_text(items, (w - d) as usize - 6);
     if !text.is_empty() {
         put(f.buffer_mut(), d + 2, h - 1, &format!(" {text} "), (w - d) as usize - 4, dim());
@@ -383,6 +392,7 @@ pub fn draw_solo(f: &mut Frame, app: &App, now: Instant, g: &Solo) {
     let time = spread(vec![Span::raw(left), glyph], vec![Span::raw(total)], width);
     render_line(f, time, Rect { y: bar.y + 1, ..bar });
     let note = if app.away { Some(Line::styled("Uzumaki went away, retrying…", warning())) } else { app.message(now).map(|m| Line::styled(m.to_string(), dim().patch(app.message_style(now)))) };
+    let note = note.or_else(|| view::turn_over_hint(app).map(Line::raw));
     // With no message, the lyrics' absence is a dim hint on the last row (only when asked for).
     let note = note.or_else(|| view::solo_lyrics_hint(app).map(|t| Line::styled(t, dim())));
     if let Some(line) = note

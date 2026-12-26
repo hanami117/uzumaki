@@ -45,13 +45,15 @@ enum Nav {
     Stats,
     /// The Subsonic server's library, when one is set up (both modes).
     Subsonic,
+    /// Vinyl mode's Local Files beside Apple Music: the music folders' albums.
+    FolderAlbums,
 }
 
 const TOP: [Nav; 4] = [Nav::Search, Nav::Home, Nav::New, Nav::Radio];
 
 /// Every sidebar entry the user can hide (Settings → General → Sidebar), as (id, label), in sidebar
 /// order. Ids are stored in `Settings::hidden_nav`.
-pub const NAV_ITEMS: [(&str, &str); 19] = [
+pub const NAV_ITEMS: [(&str, &str); 20] = [
     ("nav-search", "Search"),
     ("nav-home", "Home"),
     ("nav-new", "New"),
@@ -71,21 +73,61 @@ pub const NAV_ITEMS: [(&str, &str); 19] = [
     ("nav-playlists", "All Playlists"),
     ("favourites", "Favourite Songs"),
     ("playlists", "Your playlists"),
+    (VINYL_SWITCH, "Vinyl mode"),
 ];
 
+/// The switch at the bottom. Hidden, it still shows while vinyl mode is on.
+const VINYL_SWITCH: &str = "nav-vinyl";
+
 /// The entries local only mode keeps; every other one is Apple Music's.
-pub const LOCAL_NAV: [&str; 7] = ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-subsonic", "nav-stats"];
+pub const LOCAL_NAV: [&str; 8] =
+    ["nav-search", "nav-local-artists", "nav-local-albums", "nav-local", "nav-folders", "nav-subsonic", "nav-stats", VINYL_SWITCH];
 /// The entries only local only mode has.
 const LOCAL_ONLY_NAV: [&str; 3] = ["nav-local-artists", "nav-local-albums", "nav-folders"];
+
+/// The entries vinyl mode keeps: search, albums and artists.
+const VINYL_NAV: [&str; 9] =
+    ["nav-search", "pins", "nav-recent", "nav-artists", "nav-albums", "nav-local", "nav-local-artists", "nav-local-albums", "nav-subsonic"];
+
+/// Favourite Songs' row, when it shows (vinyl mode has no playlists).
+fn favourites(s: &State) -> Option<&Collection> {
+    s.favourites_card().filter(|_| !s.vinyl_mode())
+}
+
+/// The pins that show, by their index in the settings: vinyl mode's are albums and artists, and an
+/// album pinned from the library and from Apple Music, the same one there, shows once.
+fn pin_indices(s: &State) -> impl Iterator<Item = usize> {
+    let pins = &s.settings.pins;
+    let again = |i: usize| pins[..i].iter().any(|p| s.same_record(&p.id, &pins[i].id));
+    let shows = move |i: usize| !s.vinyl_mode() || matches!(pins[i].kind, PinKind::Album | PinKind::Artist) && !again(i);
+    (0..pins.len()).filter(move |&i| shows(i))
+}
+
+/// The `k`-th pin that shows, with its index in the settings.
+fn pin_at(s: &State, k: usize) -> Option<(usize, &Pin)> {
+    let i = pin_indices(s).nth(k)?;
+    Some((i, s.settings.pins.get(i)?))
+}
+
+/// A pin's row: dragging reorders the pins, except in vinyl mode, where only some show.
+fn pin_wrap(s: &State, wrap: El, e: El, i: usize, pin: &Pin, h: f32) -> El {
+    if s.vinyl_mode() { wrap.child(e) } else { dnd::pin_row(s, wrap, e, i, pin, h) }
+}
 
 /// How many Uzumaki playlists the sidebar lists (after Apple's): in both modes, unless "Your
 /// playlists" is hidden.
 fn uzu_count(s: &State) -> usize {
-    if s.nav_hidden("playlists") { 0 } else { s.mixed.cards.len() }
+    if s.nav_hidden("playlists") || s.vinyl_mode() { 0 } else { s.mixed.cards.len() }
 }
 
 fn shown(s: &State, id: &str) -> bool {
     if id == "nav-subsonic" && !s.subsonic_on() {
+        return false;
+    }
+    if s.vinyl_mode() && !VINYL_NAV.contains(&id) {
+        return false;
+    }
+    if s.vinyl_mode() && id == "nav-local" && s.settings.music_folders.is_empty() {
         return false;
     }
     !s.nav_hidden(id) && if s.local_only() { LOCAL_NAV.contains(&id) } else { !LOCAL_ONLY_NAV.contains(&id) }
@@ -102,10 +144,17 @@ pub fn nav_choices(local: bool) -> Vec<(&'static str, &'static str)> {
 }
 const LIBRARY: [Nav; 8] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::Songs, Nav::MadeForYou, Nav::LocalFiles, Nav::Subsonic, Nav::Stats];
 const LOCAL_LIBRARY: [Nav; 6] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::LocalSongs, Nav::Folders, Nav::Subsonic, Nav::Stats];
+const VINYL_LIBRARY: [Nav; 5] = [Nav::RecentlyAdded, Nav::Artists, Nav::Albums, Nav::FolderAlbums, Nav::Subsonic];
+const VINYL_LOCAL_LIBRARY: [Nav; 3] = [Nav::LocalArtists, Nav::LocalAlbums, Nav::Subsonic];
 
 /// The Library entries of the current mode.
 fn library(s: &State) -> &'static [Nav] {
-    if s.local_only() { &LOCAL_LIBRARY } else { &LIBRARY }
+    match (s.vinyl_mode(), s.local_only()) {
+        (false, false) => &LIBRARY,
+        (false, true) => &LOCAL_LIBRARY,
+        (true, false) => &VINYL_LIBRARY,
+        (true, true) => &VINYL_LOCAL_LIBRARY,
+    }
 }
 
 impl Nav {
@@ -125,6 +174,7 @@ impl Nav {
             Nav::LocalArtists => ("nav-local-artists", &icons::ARTISTS, "Artists", Route::LocalArtists),
             Nav::LocalAlbums => ("nav-local-albums", &icons::ALBUMS, "Albums", Route::LocalAlbums),
             Nav::LocalSongs => ("nav-local", &icons::SONGS, "Songs", Route::LocalFiles),
+            Nav::FolderAlbums => ("nav-local", &icons::LOCAL_FILES, "Local Albums", Route::LocalAlbums),
             Nav::Folders => ("nav-folders", &icons::LOCAL_FILES, "Folders", Route::Folders { path: None }),
             Nav::Stats => ("nav-stats", &icons::STATS, "Stats", Route::Stats),
             Nav::Subsonic => ("nav-subsonic", &icons::SUBSONIC_MARK, "Subsonic", Route::Subsonic(crate::state::SubsonicTab::Albums)),
@@ -200,8 +250,8 @@ fn cover(held: Option<&(rune::Image, bool)>, title: &str, size: f32) -> El {
     held_art(held, title, size, 5.0, size * 0.4)
 }
 
-fn pin_active(pin: &Pin, route: &Route) -> bool {
-    matches!(route, Route::Collection { id, .. } | Route::Artist { id, .. } if *id == pin.id)
+pub(super) fn pin_active(s: &State, pin: &Pin) -> bool {
+    matches!(&s.route, Route::Collection { id, .. } | Route::Artist { id, .. } if s.same_record(id, &pin.id))
 }
 
 fn pin_handlers(e: El, pin: &Pin) -> El {
@@ -216,7 +266,7 @@ fn pin_handlers(e: El, pin: &Pin) -> El {
 }
 
 fn pin_item(s: &State, pin: &Pin, k: usize) -> El {
-    let (bg, fg) = pill(pin_active(pin, &s.route));
+    let (bg, fg) = pill(pin_active(s, pin));
     let e = row().key(format!("pin-{}", pin.id)).role("button").label(pin.title.clone()).focusable(true).w_full().h(ROW_H)
         .pl(10.0).pr(10.0).gap(12.0).center_y().radius(8.0).fill(bg).hover(crate::theme::ov(0.05))
         .press(crate::theme::ov(0.08)).cursor(Cursor::Pointer)
@@ -224,7 +274,7 @@ fn pin_item(s: &State, pin: &Pin, k: usize) -> El {
         .child(text(pin.title.clone()).font(NAV).color(fg).truncate().min_w(0.0).grow(1.0));
     let e = if dnd::is_pin_playlist(pin) { dnd::playlist_target(s, e, &pin.id) } else { e };
     // The rows are `ROW_H` apart (virtual rows take no gap).
-    dnd::pin_row(s, row().w_full().px(10.0), pin_handlers(e, pin), k, pin, ROW_H)
+    pin_wrap(s, row().w_full().px(10.0), pin_handlers(e, pin), k, pin, ROW_H)
 }
 
 fn pins_head(s: &State) -> El {
@@ -331,7 +381,7 @@ enum Row {
 impl Rows {
     fn of(s: &State) -> Self {
         let items = &s.library_playlists.items;
-        let fav = s.favourites_card().is_some();
+        let fav = favourites(s).is_some();
         let mut lib = LIBRARY;
         let mut lib_n = 0;
         for &n in library(s) {
@@ -343,7 +393,7 @@ impl Rows {
         let playlists = shown(s, "playlists");
         let others = if playlists { items.iter().filter(|c| !c.favorites).count() } else { 0 } + uzu_count(s);
         Rows {
-            pins: if shown(s, "pins") { s.settings.pins.len() } else { 0 },
+            pins: if shown(s, "pins") { pin_indices(s).count() } else { 0 },
             pins_open: s.settings.pins_open,
             lib,
             lib_n,
@@ -426,9 +476,9 @@ impl Rows {
         match self.at(i) {
             Row::Header(h) => format!("h-{h}"),
             Row::PinsHead => "pins-head".into(),
-            Row::Pin(k) => format!("pin-{}", s.settings.pins.get(k).map_or("", |p| p.id.as_str())),
+            Row::Pin(k) => format!("pin-{}", pin_at(s, k).map_or("", |(_, p)| p.id.as_str())),
             Row::Nav(n) => n.info().0.into(),
-            Row::Favourites => format!("pl-{}", s.favourites_card().map_or("", |c| c.id.as_str())),
+            Row::Favourites => format!("pl-{}", favourites(s).map_or("", |c| c.id.as_str())),
             Row::Playlist(k) => format!("pl-{}", playlist_at(s, k).map_or("", |c| c.id.as_str())),
             Row::Note => "note".into(),
             Row::Pad => "pad".into(),
@@ -462,12 +512,12 @@ fn build_row(s: &State, r: &Rows, i: usize) -> El {
     match r.at(i) {
         Row::Header(h) => header(h),
         Row::PinsHead => wrap(pins_head(s)),
-        Row::Pin(k) => match s.settings.pins.get(k) {
-            Some(p) => pin_item(s, p, k),
+        Row::Pin(k) => match pin_at(s, k) {
+            Some((i, p)) => pin_item(s, p, i),
             None => col(),
         },
         Row::Nav(n) => wrap(nav_item(n, &s.route)),
-        Row::Favourites => match s.favourites_card() {
+        Row::Favourites => match favourites(s) {
             Some(c) => playlist(c),
             None => col(),
         },
@@ -514,7 +564,7 @@ pub fn sidebar(s: &State, rail: bool, chrome_top: f32, reduced: bool) -> El {
         )
         .virtual_rows_version((
             r.count(),
-            s.settings.pins.len(),
+            (s.settings.pins.len(), s.vinyl_mode()),
             r.fav,
             s.library_playlists.items.first().map(|c| c.id.clone()),
             s.ui.dnd.version(),
@@ -533,6 +583,29 @@ pub fn sidebar(s: &State, rail: bool, chrome_top: f32, reduced: bool) -> El {
         )
         .child(top)
         .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
+        .children(vinyl_shown(s).then(|| vinyl_switch(s.vinyl_mode())))
+}
+
+fn vinyl_shown(s: &State) -> bool {
+    s.vinyl_mode() || !s.nav_hidden(VINYL_SWITCH)
+}
+
+fn vinyl_help(on: bool) -> &'static str {
+    if on { "Switch vinyl mode off" } else { "Vinyl mode: whole albums only, as on a record player" }
+}
+
+/// At the bottom, in the same place in both modes: vinyl mode's switch.
+fn vinyl_switch(on: bool) -> El {
+    let knob = el().size(14.0, 14.0).radius(7.0).fill(rune::Color::WHITE);
+    let track = row().w(30.0).h(18.0).px(2.0).center_y().radius(9.0).fill(if on { PAL.accent } else { PAL.track });
+    let track = if on { track.justify_end() } else { track }.child(knob);
+    row().key("sb-vinyl").role("switch").label("Vinyl mode").focusable(true).h(ROW_H + 4.0).mx(10.0).my(10.0).px(10.0).gap(12.0)
+        .center_y().radius(8.0).fill(crate::theme::ov(0.05)).hover(crate::theme::ov(0.05)).cursor(Cursor::Pointer).help(vinyl_help(on))
+        .on_press(move |s: &mut State| s.set_vinyl_mode(!on))
+        .on_secondary_press(|s: &mut State, p, _tx: &mut Tx| ctx_menu::open_vinyl(s, VINYL_SWITCH, [p.x, p.y]))
+        .child(icon(&icons::VINYL, ICON).color(PAL.accent))
+        .child(text("Vinyl mode").font(BODY14).color(PAL.nav_text).grow(1.0))
+        .child(track)
 }
 
 /// A rail entry's height; each rail row adds 1 pt of padding above and below.
@@ -575,19 +648,20 @@ impl RailRows {
         let mut head: Vec<RailRow> = TOP.into_iter().filter(|n| shown(s, n.info().0)).map(RailRow::Nav).collect();
         head.push(RailRow::Sep);
         head.extend(library(s).iter().filter(|n| shown(s, n.info().0)).map(|&n| RailRow::Nav(n)));
-        if !s.local_only() {
+        if !s.local_only() && !s.vinyl_mode() {
             head.push(RailRow::Sep);
         }
         if shown(s, "nav-playlists") {
             head.push(RailRow::Nav(Nav::AllPlaylists));
         }
         let items = &s.library_playlists.items;
-        if s.favourites_card().is_some() {
+        if favourites(s).is_some() {
             head.push(RailRow::Fav);
         }
-        if s.settings.pins_open && !s.settings.pins.is_empty() && shown(s, "pins") {
+        let pins = pin_indices(s).count();
+        if s.settings.pins_open && pins > 0 && shown(s, "pins") {
             head.push(RailRow::Sep);
-            head.extend((0..s.settings.pins.len().min(8)).map(RailRow::Pin));
+            head.extend((0..pins.min(8)).map(RailRow::Pin));
         }
         let playlists = if shown(s, "playlists") { items.iter().filter(|c| !c.favorites).count() } else { 0 } + uzu_count(s);
         if playlists > 0 {
@@ -613,7 +687,7 @@ impl RailRows {
             RailRow::Nav(n) => n.info().0.into(),
             RailRow::Sep => format!("rail-sep-{i}"),
             RailRow::Fav => "pl-fav".into(),
-            RailRow::Pin(k) => format!("pin-{}", s.settings.pins.get(k).map_or("", |p| p.id.as_str())),
+            RailRow::Pin(k) => format!("pin-{}", pin_at(s, k).map_or("", |(_, p)| p.id.as_str())),
             RailRow::Playlist(k) => format!("rail-pl-{}", playlist_at(s, k).map_or("", |c| c.id.as_str())),
             RailRow::Pad => "rail-pad".into(),
         }
@@ -639,7 +713,7 @@ fn build_rail_row(s: &State, r: &RailRows, i: usize) -> El {
     match r.at(i) {
         RailRow::Nav(n) => wrap(rail_nav(n, &s.route)),
         RailRow::Sep => row().w_full().py(8.0).justify_center().child(el().w(36.0).h(1.0).fill(PAL.divider)),
-        RailRow::Fav => match s.favourites_card() {
+        RailRow::Fav => match favourites(s) {
             Some(f) => {
                 let f1 = f.clone();
                 wrap(
@@ -649,12 +723,12 @@ fn build_rail_row(s: &State, r: &RailRows, i: usize) -> El {
             }
             None => col(),
         },
-        RailRow::Pin(k) => match s.settings.pins.get(k) {
-            Some(p) => {
-                let item = rail_item(format!("pin-{}", p.id), &p.title, pin_active(p, &s.route), thumb(s, p, 28.0));
+        RailRow::Pin(k) => match pin_at(s, k) {
+            Some((k, p)) => {
+                let item = rail_item(format!("pin-{}", p.id), &p.title, pin_active(s, p), thumb(s, p, 28.0));
                 let item = if dnd::is_pin_playlist(p) { dnd::playlist_target(s, item, &p.id) } else { item };
                 // Drag to reorder, as in the full sidebar. The rows are the item and its padding apart.
-                dnd::pin_row(s, row().w_full().py(1.0).justify_center(), pin_handlers(item, p), k, p, RAIL_ITEM_H + 2.0)
+                pin_wrap(s, row().w_full().py(1.0).justify_center(), pin_handlers(item, p), k, p, RAIL_ITEM_H + 2.0)
             }
             None => col(),
         },
@@ -680,7 +754,7 @@ fn rail_view(s: &State, chrome_top: f32, reduced: bool) -> El {
     let (kr, version) = (r.clone(), (
         r.count(),
         r.head.len(),
-        s.settings.pins.len(),
+        (s.settings.pins.len(), s.vinyl_mode()),
         s.library_playlists.items.first().map(|c| c.id.clone()),
         s.ui.dnd.version(),
         s.settings.hidden_nav.len(),
@@ -695,7 +769,13 @@ fn rail_view(s: &State, chrome_top: f32, reduced: bool) -> El {
         .child(logo_tile(36.0))
         .child(toggle_button(s, "sb-toggle").mt(10.0))
         .child(settings_button(s, "sb-settings").mt(4.0).mb(12.0))
-        .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)));
+        .child(dnd::sidebar_scroll(s, col().key("sb-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
+        .children(vinyl_shown(s).then(|| {
+            let on = s.vinyl_mode();
+            rail_item("sb-vinyl".into(), vinyl_help(on), on, icon(&icons::VINYL, RAIL_ICON).color(PAL.accent)).my(8.0)
+                .on_press(move |s: &mut State| s.set_vinyl_mode(!on))
+                .on_secondary_press(|s: &mut State, p, _tx: &mut Tx| ctx_menu::open_vinyl(s, VINYL_SWITCH, [p.x, p.y]))
+        }));
     titlebar_band(col().key("sidebar").w(RAIL_W).h_full().fill(PAL.sidebar).items_center(), chrome_top)
         .child(super::narrow::bind(s, super::narrow::Target::Rail, inner, reduced))
 }
@@ -774,7 +854,7 @@ mod hide_tests {
         // Subsonic is in the list but shows only once a server is set up.
         assert_eq!(library(&s).iter().map(|n| n.info().2).collect::<Vec<_>>(), ["Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
         assert!(!shown(&s, "nav-subsonic"));
-        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats"]);
+        assert_eq!(nav_choices(true).iter().map(|c| c.1).collect::<Vec<_>>(), ["Search", "Artists", "Albums", "Songs", "Folders", "Subsonic", "Stats", "Vinyl mode"]);
         let top: Vec<_> = TOP.iter().filter(|n| shown(&s, n.info().0)).map(|n| n.info().0).collect();
         assert_eq!(top, ["nav-search"]);
         assert_eq!(s.settings.pins.len(), 1, "pins stay in the settings");
@@ -792,7 +872,7 @@ mod hide_tests {
         assert_eq!(lib, ["nav-recent", "nav-artists", "nav-albums", "nav-songs", "nav-mfy", "nav-local", "nav-stats", "nav-playlists"]);
         assert_eq!(Nav::LocalFiles.info().2, "Local Files");
         let chips: Vec<&str> = nav_choices(false).iter().map(|c| c.0).collect();
-        assert_eq!(chips.len(), 16, "the choices before, Stats and Subsonic");
+        assert_eq!(chips.len(), 17, "the choices before, Stats, Subsonic and vinyl mode's switch");
         assert!(!chips.contains(&"nav-folders") && !chips.contains(&"nav-local-albums"));
     }
 

@@ -135,6 +135,9 @@ pub struct PlayQueue {
     pub run: u64,
     /// The account refuses explicit songs (`state::restricted`): they are not handed to MusicKit.
     pub block_explicit: bool,
+    /// Vinyl mode with the record turned over by hand: the index in `context` of the last song of
+    /// the side playing. The players aren't told what follows it (`state/vinyl_mode.rs`).
+    pub hold_at: Option<usize>,
 }
 
 impl PlayQueue {
@@ -260,6 +263,7 @@ impl PlayQueue {
             autoplay: Vec::new(),
             run: next_run(),
             block_explicit: false,
+            hold_at: None,
         }
     }
 
@@ -292,7 +296,9 @@ impl PlayQueue {
         if self.station_live() {
             return Vec::new(); // MusicKit's queue is the station; queued songs are the app's
         }
-        let after = self.up_next().chain(&self.autoplay);
+        // Nothing past the end of the side: the record is turned over first.
+        let on_side = self.hold_at.map_or(usize::MAX, |end| end.saturating_sub(self.pos));
+        let after = self.up_next().chain(&self.autoplay).take(on_side);
         after.take_while(|s| !s.is_local()).filter(|s| self.can_bridge(s)).map(|s| s.play_id().to_string()).collect()
     }
 
@@ -384,11 +390,25 @@ impl PlayQueue {
         }
     }
 
+    /// Whether a song that can play follows the current one (without repeat).
+    pub fn more_to_play(&self) -> bool {
+        let rest = self.context.iter().skip(self.pos + 1);
+        self.user.iter().chain(rest).chain(&self.autoplay).any(|s| self.can_bridge(s))
+    }
+
+    /// The last index in `from..=to` whose song can play, else `from`.
+    pub fn last_playable(&self, from: usize, to: usize) -> usize {
+        (from..=to).rev().find(|&i| self.context.get(i).is_some_and(|s| self.can_bridge(s))).unwrap_or(from)
+    }
+
     /// Whether MusicKit was given the song after the current one, so it moves on by itself:
     /// false when that song is a local file, or the wrap of a list MusicKit can't loop.
     pub fn bridge_has_next(&self, repeat: Repeat) -> bool {
         if self.station_live() && !self.user.is_empty() {
             return false; // the station would pick its own song over the queued one
+        }
+        if self.hold_at == Some(self.pos) {
+            return false; // the end of the side
         }
         match self.peek_next(repeat) {
             None => false,
@@ -636,6 +656,14 @@ impl PlayQueue {
         let song = self.current().cloned()?;
         self.user_playing = None;
         self.base = self.pos;
+        Some(song)
+    }
+
+    /// Song `i` of the list, before or after the one playing: the needle was put down on it.
+    pub fn go_to(&mut self, i: usize) -> Option<Song> {
+        let song = self.context.get(i).cloned()?;
+        self.user_playing = None;
+        (self.pos, self.base) = (i, i);
         Some(song)
     }
 

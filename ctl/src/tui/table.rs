@@ -140,6 +140,8 @@ pub enum RowKind {
     Played,
     /// The "∞ AutoPlay" header above the suggestions (`song.title` is its text).
     AutoPlay,
+    /// The "Side A · n songs" header above the songs of a record's side (`song.title` is its text).
+    Side,
     /// A song AutoPlay suggests after Up Next (dim; Enter plays it, but it can't be moved or removed).
     Suggested,
 }
@@ -147,7 +149,7 @@ pub enum RowKind {
 impl RowKind {
     /// A line the cursor skips (it is not a song).
     pub fn is_divider(self) -> bool {
-        matches!(self, RowKind::Repeat | RowKind::Station | RowKind::History | RowKind::UpNext | RowKind::AutoPlay)
+        matches!(self, RowKind::Repeat | RowKind::Station | RowKind::History | RowKind::UpNext | RowKind::AutoPlay | RowKind::Side)
     }
 
     /// The cursor can stand here: a song, or the History header (Enter folds and unfolds it).
@@ -298,7 +300,7 @@ fn row_line(row: &Row, cols: &[(Col, usize)], mark: Option<Mark>, glyph: &str) -
         let indent: usize = cols.iter().take_while(|(c, _)| *c != Col::Title).map(|(_, w)| w + GAP).sum();
         let text = match row.kind {
             RowKind::Station => format!("◉ {}", row.song.title),
-            RowKind::History | RowKind::UpNext | RowKind::AutoPlay => row.song.title.clone(),
+            RowKind::History | RowKind::UpNext | RowKind::AutoPlay | RowKind::Side => row.song.title.clone(),
             _ => "↻ Repeat".to_string(),
         };
         let style = mark.map_or_else(dim, |m| m.apply(dim()));

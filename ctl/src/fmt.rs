@@ -219,11 +219,11 @@ pub fn volume_spans(st: &Status) -> Vec<Span> {
     let mut spans = vec![
         dim("volume: "),
         plain(format!("{}%", (st.volume * 100.0).round() as i64)),
-        dim("   repeat: "),
-        plain(repeat_name(st.repeat)),
-        dim("   shuffle: "),
-        plain(if st.shuffle { "on" } else { "off" }),
     ];
+    // A record has neither.
+    if st.vinyl.is_none() {
+        spans.extend([dim("   repeat: "), plain(repeat_name(st.repeat)), dim("   shuffle: "), plain(if st.shuffle { "on" } else { "off" })]);
+    }
     if !st.source.is_empty() {
         spans.push(dim("   from: "));
         spans.push(plain(st.source.clone()));
@@ -239,6 +239,13 @@ pub fn status_block(st: &Status, width: usize, color: bool) -> Vec<String> {
     }
     lines.push(render(&progress_line(st, width), width, color));
     lines.push(render(&volume_spans(st), width, color));
+    if let Some(v) = &st.vinyl {
+        let mut spans = vec![dim("vinyl mode: "), plain(v.record.map_or("on".to_string(), |r| r.text()))];
+        if v.record.is_some_and(|r| r.over) {
+            spans.push(dim(" (uzu play turns the record over)"));
+        }
+        lines.push(render(&spans, width, color));
+    }
     let mut notes = Vec::new();
     if !st.connected {
         notes.push("(connecting to Apple Music…)");
