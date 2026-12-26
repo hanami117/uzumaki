@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 
 use rune::{Anim, Curve, Cx, Easing, El, Live, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, icon, row, text};
 
-use super::{TIME_GAP, cover_stack, cover_tint, lines, meta, motion_layer, motion_transition, queue_panel, secondary_buttons, volume, volume_row};
+use super::{
+    TIME_GAP, cover, cover_stack, cover_tint, lines, meta, motion_layer, motion_transition, queue_panel, secondary_buttons, seek_row, transport, volume,
+    volume_row,
+};
 use crate::models::Song;
 use crate::settings::{NowPlayingStyle, VinylColour};
 use crate::state::State;
@@ -139,11 +142,13 @@ pub struct Deck {
     /// The song under the pointer on the record, and where its name shows.
     hover: Option<usize>,
     tip: Live<[f32; 2]>,
+    /// The last view had no room for the turntable.
+    away: Cell<bool>,
 }
 
 impl Default for Deck {
     fn default() -> Self {
-        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]) }
+        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]), away: Cell::new(false) }
     }
 }
 
@@ -294,6 +299,13 @@ pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
         s.vinyl.hide();
         return false;
     };
+    if s.ui.vinyl.away.get() {
+        // Back on the page it starts as when Now Playing opens: its turn went with it.
+        if s.ui.vinyl.on.is_some() {
+            s.ui.vinyl = Deck { away: Cell::new(true), ..Deck::default() };
+        }
+        return false;
+    }
     let rec = record(s, song);
     let playing = s.playback.state.is_active();
     let want = On { id: rec.id, side: rec.side };
@@ -322,6 +334,15 @@ const ARM: Spring = Spring::new(0.7, 0.0);
 const PLAY: f32 = 60.0;
 /// What is under the turntable: the song, and the row with the side, volume and buttons.
 const UNDER: f32 = 22.0 + PLAY + 14.0 + 40.0;
+/// How much more is under it outside vinyl mode: Play leaves the song's row for a row with the
+/// other buttons, below the seek bar.
+const CONTROLS: f32 = SONG - PLAY + 12.0 + 16.0 + 12.0 + 56.0;
+/// The song's row without Play.
+const SONG: f32 = 52.0;
+/// The lyrics or the songs under a turntable get at least this much; in a window too short for
+/// it the turntable makes way for the cover beside the song.
+const PANEL_MIN: f32 = 120.0;
+const THUMB: f32 = 64.0;
 
 /// The arm's turn (radians, clockwise from hanging straight down) that puts its needle `r` (a
 /// fraction of the record's radius) from the middle.
@@ -334,14 +355,14 @@ fn arm_angle(r: f32) -> f32 {
 }
 
 /// Points per point of the drawing: as large as the window allows beside (or, `narrow`, above)
-/// what else shows.
-fn scale(win: [f32; 2], side: bool, narrow: bool) -> f32 {
+/// what else shows, `under` of it below the turntable besides `UNDER`.
+fn scale(win: [f32; 2], side: bool, narrow: bool, under: f32) -> f32 {
     let k = if narrow {
-        let h = if side { win[1] * 0.42 } else { win[1] - 72.0 - UNDER - 80.0 };
+        let h = if side { win[1] * 0.42 } else { win[1] - 72.0 - UNDER - 80.0 } - under;
         ((win[0] - 40.0) / TABLE[0]).min(h / TABLE[1])
     } else {
         let beside = if side { 56.0 + side_width(win[0]) } else { 0.0 };
-        ((win[0] - 96.0 - beside) / TABLE[0]).min((win[1] - 72.0 - UNDER) / TABLE[1])
+        ((win[0] - 96.0 - beside) / TABLE[0]).min((win[1] - 72.0 - UNDER - under) / TABLE[1])
     };
     k.clamp(0.4, 3.2)
 }
@@ -610,27 +631,48 @@ pub fn track_list(rec: &Record, at: &str, narrow: bool, w: f32, cx: &Cx<State>) 
 pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool, side: bool, note: Option<El>) -> El {
     let rec = record(s, song);
     let queue = s.settings.now_playing_queue;
-    let k = scale(win, side, narrow);
+    // The mode plays a record from its start to its end; the look alone has every control.
+    let controls = !s.vinyl_mode();
+    let under = if controls { CONTROLS } else { 0.0 };
+    let over = s.side_over();
+    let below = win[1] - 142.0 - PLAY - 40.0 - under;
+    let short = narrow && side && below - TABLE[1] * scale(win, side, narrow, under) < PANEL_MIN;
+    // The end of a side is about the record: it stays, and the button for it is in the foot.
+    let side = side && !(short && over && !queue);
+    let away = short && side;
+    s.ui.vinyl.away.set(away);
+    let k = scale(win, side, narrow, under);
     let w = TABLE[0] * k;
     let known = s.playback.duration > 0.0 || song.duration > 0.0;
 
-    let head = row().key("np-song").w_full().gap(18.0).center_y()
-        .child(play_pause(s, "np-play-pause", PLAY))
-        .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
+    let thumb = away.then(|| cover(s, song, THUMB));
+    let head = if controls {
+        col().key("np-song").w_full().gap(12.0)
+            .child(row().w_full().h(if away { THUMB } else { SONG }).gap(14.0).center_y().children(thumb)
+                .child(el().grow(1.0).min_w(0.0).child(meta(s, song))))
+            .child(seek_row(s, !narrow).h(16.0))
+            .child(transport(s))
+    } else {
+        row().key("np-song").w_full().gap(18.0).center_y().children(thumb)
+            .child(play_pause(s, "np-play-pause", PLAY))
+            .child(el().grow(1.0).min_w(0.0).child(meta(s, song)))
+    };
     let buttons = row().key("np-buttons").gap(6.0).center_y().children(secondary_buttons(s, rec.is_album()));
     // The panel says that a side is over; without it (or with the songs in it) the button is here.
-    let over = s.side_over();
     let in_panel = over && side && !queue;
     let place = el().grow(1.0).min_w(0.0).child(match over {
         true if in_panel => row().key("np-side").w_full().gap(5.0).center_y()
             .child(text(format!("Side {}", side_name(rec.side))).font(TextStyle::new(14.0, 600.0)).color(PAL.text2))
             .child(text("\u{b7} finished").font(TextStyle::new(14.0, 400.0)).color(PAL.muted)),
         true => row().w_full().center_y().child(turn_over(&rec)),
-        false => place(&rec, known, !narrow && w < 500.0),
+        // (The seek bar says how long a single still is.)
+        false => place(&rec, known && (rec.is_album() || !controls), !narrow && w < 500.0),
     });
     // What is left for the lyrics or the songs, beside the turntable or under it.
-    let room = if narrow {
-        [win[0] - 40.0, win[1] - 142.0 - TABLE[1] * k - PLAY - 40.0]
+    let room = if away {
+        [win[0] - 40.0, below + 12.0 - (THUMB - if controls { SONG } else { PLAY })]
+    } else if narrow {
+        [win[0] - 40.0, below - TABLE[1] * k]
     } else {
         [(win[0] - 152.0 - w).min(640.0), win[1] - 72.0]
     };
@@ -649,7 +691,7 @@ pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool,
     if narrow {
         let foot = row().w_full().h(40.0).gap(12.0).center_y().child(place).child(buttons);
         let c = col().w_full().h_full().px(20.0).pt(56.0).pb(20.0).gap(12.0).items_center()
-            .child(table(s, cx, song, &rec, k)).child(head).child(foot).child(volume_row(s));
+            .children((!away).then(|| table(s, cx, song, &rec, k))).child(head).child(foot).child(volume_row(s));
         return if side { c.child(panel(true)) } else { c.justify_center().children(note) };
     }
     let foot = row().w_full().h(40.0).gap(16.0).center_y().child(place).children(note)

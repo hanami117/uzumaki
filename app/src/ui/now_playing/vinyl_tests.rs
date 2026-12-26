@@ -63,6 +63,12 @@ impl Deckhand {
         }).collect()
     }
 
+    fn run(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame(false);
+        }
+    }
+
     fn set(&mut self, f: impl FnOnce(&mut State)) {
         self.rt.update(|s, _| f(s));
     }
@@ -261,7 +267,7 @@ fn it_fills_the_window() {
             if scene == "now-playing-vinyl" {
                 let width = d.rt.presented("np-table").unwrap().0[2];
                 assert!(width > last, "{width} at {w}x{h}");
-                assert!(width > w * 0.4, "{width} of {w}");
+                assert!(width > w * 0.38, "{width} of {w}");
                 last = width;
                 let (table, lyrics) = (d.rt.presented("np-table").unwrap().0, d.rt.presented("np-lyrics").unwrap().0);
                 assert!(table[0] + table[2] <= lyrics[0], "the lyrics are beside it at {w}x{h}");
@@ -270,13 +276,84 @@ fn it_fills_the_window() {
     }
 }
 
-/// Nothing on the page skips a song, and pressing the record does nothing.
+const CONTROLS: [&str; 7] = ["np-seek", "np-shuffle", "np-prev", "np-play-pause", "np-next", "np-repeat", "np-autoplay"];
+
+/// Vinyl's look alone locks nothing: every control of the Cover style is on the page, inside the
+/// window at every size, above the lyrics or beside them.
 #[test]
-fn a_record_is_not_skipped_through() {
+fn without_vinyl_mode_the_page_has_every_control() {
+    for size in [(1360.0, 860.0), (900.0, 560.0), (2560.0, 1440.0), (420.0, 860.0), (640.0, 500.0)] {
+        for scene in ["now-playing-vinyl", "now-playing-vinyl-tracks", "now-playing-vinyl-single"] {
+            let mut d = Deckhand::new(scene, size, |_| {});
+            d.run(4);
+            for key in CONTROLS.into_iter().chain(["np-song", "np-volume-row", "np-buttons"]) {
+                let ([x, y, w, h], _) = d.rt.presented(key).unwrap_or_else(|| panic!("{key} in {scene} at {size:?}"));
+                assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 + 0.5 && y + h <= size.1 + 0.5, "{key} in {scene} at {size:?}: {x} {y} {w} {h}");
+            }
+            if let Some((table, _)) = d.rt.presented("np-table") {
+                let song = d.rt.presented("np-song").unwrap().0;
+                assert!(table[1] + table[3] <= song[1] + 0.5, "{scene} at {size:?}: under the turntable");
+            }
+        }
+    }
+}
+
+/// In a short narrow window the lyrics and the songs keep their room: the turntable makes way,
+/// and turns again once the window has room for it.
+#[test]
+fn a_short_window_shows_the_lyrics_or_the_songs_and_not_the_turntable() {
+    for mode in [false, true] {
+        for (scene, panel) in [("now-playing-vinyl", "np-lyrics"), ("now-playing-vinyl-queue", "np-tracks")] {
+            for h in [500.0, 560.0, 620.0, 700.0, 860.0] {
+                let mut d = Deckhand::new(scene, (640.0, h), |s| s.set_vinyl_mode(mode));
+                d.run(4);
+                let ([_, y, _, ph], _) = d.rt.presented(panel).unwrap_or_else(|| panic!("{panel} at {h}"));
+                assert!(ph >= PANEL_MIN - 1.0 && y + ph <= h + 0.5, "{panel} at {h}, mode {mode}: {y} {ph}");
+                assert_eq!(d.rt.presented("np-table").is_some(), h >= 700.0, "at {h}, mode {mode}");
+                assert_eq!(d.rt.presented("np-cover").is_some(), h < 700.0);
+            }
+        }
+    }
+    let mut d = Deckhand::new("now-playing-vinyl", (640.0, 500.0), |_| {});
+    d.run(60);
+    assert!(d.see(|s| s.ui.vinyl.on.is_none()), "nothing turns unseen");
+    d.set(|s| (s.settings.now_playing_lyrics, s.settings.now_playing_queue) = (false, false));
+    d.run(40);
+    assert!(steady(&d.turns(60)));
+    // The end of a side is about the record: it stays, with the button.
+    let mut d = Deckhand::new("vinyl-mode-side-over", (640.0, 500.0), |_| {});
+    d.run(4);
+    assert!(d.rt.presented("np-side-over").is_none());
+    let ([_, y, _, h], _) = d.rt.presented("np-turn-over").expect("the button");
+    assert!(y + h <= 500.0);
+}
+
+#[test]
+fn without_vinyl_mode_the_controls_move_the_needle_and_the_record() {
     let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
     d.turns(4);
-    for key in ["np-next", "np-prev", "np-seek", "np-shuffle"] {
-        assert!(d.rt.presented(key).is_none(), "{key}");
+    let at = |d: &mut Deckhand| d.see(|s| (s.queue.pos, s.playback.heard_now()));
+    let start = at(&mut d);
+    d.tap("np-seek"); // its middle
+    let sought = at(&mut d);
+    assert_eq!(sought.0, start.0);
+    assert!(sought.1 > start.1 + 30.0, "{} to {}", start.1, sought.1);
+    d.set(|s| s.playback.local = true); // (MusicKit isn't there to go on)
+    d.tap("np-next");
+    assert_eq!(at(&mut d).0, start.0 + 1);
+    d.tap("np-shuffle");
+    assert!(d.see(|s| s.playback.shuffle));
+    d.tap("np-repeat");
+    assert!(d.see(|s| s.playback.repeat != crate::state::Repeat::Off));
+}
+
+/// In vinyl mode nothing on the page skips a song, and pressing the record does nothing.
+#[test]
+fn a_record_is_not_skipped_through() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.set_vinyl_mode(true));
+    d.turns(4);
+    for key in CONTROLS {
+        assert_eq!(d.rt.presented(key).is_some(), key == "np-play-pause", "{key}");
     }
     let before = d.see(|s| (s.queue.pos, s.playback.heard_now()));
     let ([x, y, w, h], _) = d.rt.presented("np-grooves").unwrap();

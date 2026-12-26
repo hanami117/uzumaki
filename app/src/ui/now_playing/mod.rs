@@ -237,11 +237,13 @@ fn meta(s: &State, song: &Song) -> El {
     r
 }
 
-fn seek_row(s: &State) -> El {
+/// The seek bar between its times. The times stand next to it, or (`apart`) at the row's ends,
+/// in line with what is above.
+fn seek_row(s: &State, apart: bool) -> El {
     let (frac, elapsed, dur) = progress(s);
     let time = |t: String, end: bool| {
         let r = row().w(44.0);
-        let r = if end { r } else { r.justify_end() };
+        let r = if end != apart { r } else { r.justify_end() };
         r.child(text(t).font(SMALL12).color(PAL.muted))
     };
     row().w_full().gap(10.0).center_y()
@@ -457,7 +459,7 @@ pub fn overlay(s: &State, cx: &mut Cx<State>) -> Option<El> {
         let head = row().key("np-head").w_full().gap(14.0).center_y()
             .child(cover(s, song, 64.0))
             .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
-        let lower = col().key("np-low").w_full().gap(10.0).child(seek_row(s)).child(transport(s)).child(bottom_rows(s, true));
+        let lower = col().key("np-low").w_full().gap(10.0).child(seek_row(s, false)).child(transport(s)).child(bottom_rows(s, true));
         col().w_full().h_full().px(20.0).pt(72.0).pb(20.0).gap(12.0)
             .child(head)
             .child(side_panel(s, cx, true))
@@ -471,7 +473,7 @@ pub fn overlay(s: &State, cx: &mut Cx<State>) -> Option<El> {
         let mut left = col().key("np-left").w(size).gap(14.0)
             .child(cover(s, song, size))
             .child(meta(s, song).mt(6.0))
-            .child(seek_row(s))
+            .child(seek_row(s, false))
             .child(transport(s))
             .child(bottom_rows(s, narrow));
         if let Some(note) = no_lyrics {
