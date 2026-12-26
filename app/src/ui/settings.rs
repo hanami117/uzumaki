@@ -11,7 +11,7 @@ use super::widgets::{chip, slider, small_button};
 use crate::appearance::{BgSource, Effect, NpBg, ShowOn, opacity_range};
 use crate::backdrop::{Request, Slot};
 use crate::local::dsp::{self, Preset, RgMode, Sound};
-use crate::settings::{AnimatedArtwork, AppIcon, MusicSource, PlayerStyle, StartPage, Theme};
+use crate::settings::{AnimatedArtwork, AppIcon, MusicSource, NowPlayingStyle, PlayerStyle, StartPage, Theme, VinylColour};
 use crate::state::{CacheKind, State};
 use crate::theme::*;
 
@@ -357,6 +357,7 @@ fn parent(row: Row) -> Option<Row> {
         Row::CloseToTray => Some(Row::Tray),
         Row::LrclibSave | Row::LrclibAll => Some(Row::Lrclib),
         Row::NpCoverEffect => Some(Row::NpBackground),
+        Row::VinylColour => Some(Row::NpStyle),
         Row::RgPreamp | Row::RgClipGuard => Some(Row::ReplayGain),
         Row::EqPreset | Row::EqBands => Some(Row::Equalizer),
         Row::SubsonicQuality | Row::SubsonicScrobble => Some(Row::SubsonicServer),
@@ -378,6 +379,7 @@ fn available(s: &State, row: Row) -> bool {
             Row::CloseToTray => s.settings.tray_icon,
             Row::LrclibSave | Row::LrclibAll => s.settings.lrclib,
             Row::NpCoverEffect => ap.np == NpBg::Cover,
+            Row::VinylColour => s.settings.now_playing_style == NowPlayingStyle::Vinyl,
             Row::RgPreamp | Row::RgClipGuard => s.settings.sound.replaygain != RgMode::Off,
             Row::EqPreset | Row::EqBands => s.settings.sound.eq,
             Row::SubsonicQuality | Row::SubsonicScrobble => s.settings.subsonic.enabled,
@@ -619,6 +621,24 @@ fn row_el(r: &Rx, id: Row) -> El {
             strength("settings/bg/list-opacity", narrow, ap.list_opacity_for(is_light()), |s, v| s.set_bg_list_opacity(is_light(), v)),
         ),
         Row::Fade => setting(narrow, title, desc(), switch("settings/bg/fade", title, ap.fade, true, |s, on| s.set_bg_fade(on))),
+        Row::NpStyle => {
+            let seg = |key: &'static str, label: &'static str, v: NowPlayingStyle| {
+                segment(key, label, s.settings.now_playing_style == v).on_press(move |s: &mut State| s.set_now_playing_style(v))
+            };
+            setting(narrow, title, desc(), segmented("settings/np/style", vec![
+                seg("settings/np/style/cover", "Cover", NowPlayingStyle::Cover),
+                seg("settings/np/style/vinyl", "Vinyl", NowPlayingStyle::Vinyl),
+            ]))
+        }
+        Row::VinylColour => {
+            let seg = |key: &'static str, label: &'static str, v: VinylColour| {
+                segment(key, label, s.settings.vinyl_colour == v).on_press(move |s: &mut State| s.set_vinyl_colour(v))
+            };
+            setting(narrow, title, desc(), segmented("settings/np/vinyl", vec![
+                seg("settings/np/vinyl/black", "Black", VinylColour::Black),
+                seg("settings/np/vinyl/cover", "Cover colour", VinylColour::Cover),
+            ]))
+        }
         Row::NpBackground => {
             let np_seg = |key: &'static str, label: &'static str, v: NpBg| {
                 segment(key, label, ap.np == v).on_press(move |s: &mut State| s.set_np_bg(v))
@@ -1088,7 +1108,7 @@ const APPEARANCE: &[Part] = &[
     R(Row::ListStrength),
     R(Row::Fade),
 ];
-const NOW_PLAYING: &[Part] = &[R(Row::Lyrics), R(Row::AnimatedArtwork), R(Row::NpBackground), R(Row::NpCoverEffect)];
+const NOW_PLAYING: &[Part] = &[R(Row::NpStyle), R(Row::VinylColour), R(Row::Lyrics), R(Row::AnimatedArtwork), R(Row::NpBackground), R(Row::NpCoverEffect)];
 const NOTIFICATIONS: &[Part] = &[
     R(Row::Notify),
     H("Discord"),

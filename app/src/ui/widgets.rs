@@ -50,6 +50,11 @@ pub enum Size {
     Small(f32),
 }
 
+/// The colour of `art`'s tile for something named `title` that has no artwork.
+pub fn tile_color(title: &str) -> rune::Color {
+    oklch(0.78, 0.075, (hash(title) % 360) as f32)
+}
+
 /// Square artwork with rounded corners; a hashed pastel tile with initials until the image arrives.
 pub fn art(s: &State, artwork: Option<&Artwork>, title: &str, size: Size, radius: f32, initials_pt: f32) -> El {
     let (base, px) = match size {
@@ -62,7 +67,7 @@ pub fn art(s: &State, artwork: Option<&Artwork>, title: &str, size: Size, radius
     if let Some(img) = artwork.and_then(|a| if off { s.art.peek(a, px) } else { s.art.get(a, px) }) {
         return base.fill(PAL.card_hover).pixels_fit(img.pixels(), rune::SurfaceFit::Fill);
     }
-    let tile = base.fill(oklch(0.78, 0.075, (hash(title) % 360) as f32));
+    let tile = base.fill(tile_color(title));
     if initials_pt > 0.0 {
         tile.child(
             text(initials(title))
@@ -89,7 +94,7 @@ pub fn song_art(s: &State, song: &crate::models::Song, size: Size, radius: f32) 
 /// on it). Its first picture fades in over the tinted tile; after that a new link, an evicted
 /// cover or a picture still decoding keeps the last one, so it never goes back to the tile.
 pub fn held_art(held: Option<&(rune::Image, bool)>, title: &str, size: f32, radius: f32, initials_pt: f32) -> El {
-    let tint = oklch(0.78, 0.075, (hash(title) % 360) as f32);
+    let tint = tile_color(title);
     let Some((img, fresh)) = held else {
         return el().size(size, size).radius(radius).fill(tint).child(
             text(initials(title))

@@ -5118,6 +5118,7 @@ dependencies = [
  "objc2-media-player",
  "opuscule",
  "parley",
+ "resvg",
  "rodio",
  "roxmltree",
  "rune",

@@ -117,6 +117,16 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("up-next-stars", up_next_stars),
     ("now-playing-queue-stars", now_playing_queue_stars),
     ("now-playing-no-art", now_playing_no_art),
+    // The vinyl style (`$UZUMAKI_SCENE_COVER` for another cover than the swirl).
+    ("now-playing-vinyl", now_playing_vinyl),
+    ("now-playing-vinyl-colour", |s| { now_playing_vinyl(s); s.settings.vinyl_colour = crate::settings::VinylColour::Cover }),
+    ("now-playing-vinyl-side-b", |s| { now_playing_vinyl(s); vinyl_at(s, 8, 96.0) }),
+    ("now-playing-vinyl-tracks", |s| { now_playing_vinyl(s); s.settings.now_playing_lyrics = false }),
+    ("now-playing-vinyl-nolyrics", |s| { now_playing_vinyl(s); s.lyrics.insert("cat-now".into(), Load::Ready(None)); }),
+    ("now-playing-vinyl-paused", |s| { now_playing_vinyl(s); s.playback.state = crate::bridge::PlayState::Paused }),
+    ("now-playing-vinyl-queue", |s| { now_playing_vinyl(s); s.settings.now_playing_queue = true }),
+    ("now-playing-vinyl-single", |s| { now_playing_vinyl(s); s.queue = PlayQueue::default(); }),
+    ("now-playing-vinyl-no-art", |s| { now_playing_vinyl(s); if let Some(now) = s.playback.song.as_mut() { now.artwork = None } }),
     ("now-playing-no-art-lyrics", now_playing_no_art_lyrics),
     ("player-bar-no-art", player_bar_no_art),
     ("now-playing-untagged", now_playing_untagged),
@@ -305,6 +315,10 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-page-appearance", |s| settings_page(s, crate::ui::settings::Tab::Appearance)),
     ("settings-page-appearance-off", |s| { settings_page(s, crate::ui::settings::Tab::Appearance); s.settings.appearance.source = crate::appearance::BgSource::Off }),
     ("settings-page-now-playing", |s| settings_page(s, crate::ui::settings::Tab::NowPlaying)),
+    ("settings-page-now-playing-vinyl", |s| {
+        settings_page(s, crate::ui::settings::Tab::NowPlaying);
+        s.settings.now_playing_style = crate::settings::NowPlayingStyle::Vinyl;
+    }),
     ("settings-page-notifications", |s| settings_page(s, crate::ui::settings::Tab::Notifications)),
     ("settings-page-notifications-off", |s| { settings_page(s, crate::ui::settings::Tab::Notifications); s.settings.discord.enabled = false }),
     ("settings-page-local", |s| settings_page(s, crate::ui::settings::Tab::Local)),
@@ -961,6 +975,26 @@ fn now_playing(s: &mut State) {
 fn now_playing_nolyrics(s: &mut State) {
     now_playing_base(s);
     s.lyrics.insert("cat-now".into(), Load::Ready(None));
+}
+
+/// An album of eleven songs (two sides) played in order, on the turntable.
+fn now_playing_vinyl(s: &mut State) {
+    now_playing(s);
+    let cover = Artwork { template: scene_cover(), bg: Some("a79be6".into()) };
+    let songs: Vec<Song> = (0..11).map(|k| Song { catalog_id: Some("cat-now".into()), artwork: Some(cover.clone()), ..song(2, k) }).collect();
+    s.queue = PlayQueue::start(&songs, 0, false, "Night Bus Hymns", Default::default());
+    s.settings.now_playing_style = crate::settings::NowPlayingStyle::Vinyl;
+    s.playback.shuffle = false;
+    s.playback.repeat = crate::state::Repeat::Off;
+    s.playback.state = crate::bridge::PlayState::Playing;
+    vinyl_at(s, 2, 45.0);
+}
+
+/// The needle on song `pos` of the album, `at` seconds in.
+fn vinyl_at(s: &mut State, pos: usize, at: f64) {
+    s.queue.pos = pos;
+    s.playback.song = s.queue.current().cloned();
+    s.playback.position = at;
 }
 
 /// A song with no artwork (a local file without a cover, say): the initials tile, big.

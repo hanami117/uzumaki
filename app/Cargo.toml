@@ -15,6 +15,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The tonearm of the vinyl Now Playing page (vinyl.rs), drawn from its SVG at the size it shows.
+# Already in the tree through Rune, same version.
+resvg = { version = "0.45", default-features = false }
 # JPEG XL pictures (picture.rs): pure Rust, MIT OR Apache-2.0, no C library, no colour-management
 # crate (default features off also drops rayon).
 jxl-oxide = { version = "0.12", default-features = false }

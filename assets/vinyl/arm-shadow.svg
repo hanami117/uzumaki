@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="392" viewBox="-36 -72 72 392">
+  <!-- The tonearm's shadow: arm.svg's outline, blurred. -->
+  <defs><filter id="soft" x="-36" y="-72" width="72" height="392" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="4"/></filter></defs>
+  <path filter="url(#soft)" d="M0-46V190C0 232 16.3 240 16.3 268L0 303" fill="none" stroke="#000" stroke-width="9.5" stroke-linejoin="round"/>
+</svg>

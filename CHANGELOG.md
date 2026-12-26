@@ -5,6 +5,15 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **Vinyl, a second look for full-screen Now Playing.** An album played in its order is a record on a turntable,
+  half out of its sleeve, with the lyrics beside it: it turns at 33⅓ rpm, slows down when you pause, and the needle
+  moves inwards as the album plays. Each song is a band on the record as wide as the song is long (rest the pointer on
+  one for its name), and albums longer than 25 minutes have sides: at the end of side A the arm lifts and the record is
+  turned over, while the music plays on. The track list shows the sides as on the back of a sleeve. Playlists, shuffled
+  lists and stations put each song on as a single. It fills the window, however large; with Reduce Motion the record
+  stands still. Settings → Now Playing → Style → Vinyl; the record is black, or pressed in the cover's colour.
+
 ## [0.5.0] - 2026-12-09
 
 A third source: your Subsonic server (Beta), beside Apple Music and your own files, and playlists that mix all three. Sync Library fetches your whole library again whenever you want, and playlists kept in folders, songs beyond the first 10,000 and lists cut short by a hiccup from Apple now show (issue #3). Opus files play as they are, Subsonic songs bring their lyrics, and local files and Subsonic songs sound clean at any speaker rate, on AirPlay and Chromecast too. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.

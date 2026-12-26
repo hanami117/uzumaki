@@ -98,6 +98,8 @@ pub struct UiState {
     pub table: songs_table::TableState,
     /// Full-screen Now Playing is showing.
     pub now_playing: bool,
+    /// Its turntable, in the vinyl style (`now_playing/vinyl.rs`).
+    pub vinyl: now_playing::Deck,
     /// The right sidebar's follow state.
     right: right_panel::PanelState,
     up_next_open: u8,

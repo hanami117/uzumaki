@@ -175,6 +175,20 @@ impl State {
         }
     }
 
+    pub fn set_now_playing_style(&mut self, style: crate::settings::NowPlayingStyle) {
+        if self.settings.now_playing_style != style {
+            self.settings.now_playing_style = style;
+            self.save_settings();
+        }
+    }
+
+    pub fn set_vinyl_colour(&mut self, colour: crate::settings::VinylColour) {
+        if self.settings.vinyl_colour != colour {
+            self.settings.vinyl_colour = colour;
+            self.save_settings();
+        }
+    }
+
     pub fn set_np_effect(&mut self, effect: Effect) {
         if self.settings.appearance.np_effect != effect {
             self.settings.appearance.np_effect = effect;

@@ -49,8 +49,9 @@ fn message(narrow: bool, msg: &str) -> El {
     frame(narrow).justify_center().child(text(msg.to_string()).font(TextStyle::new(20.0, 500.0)).color(PAL.lyric_next))
 }
 
-pub fn panel(s: &State, song: &Song, cx: &Cx<State>, narrow: bool) -> El {
-    let view = cx.layout_size("np-lyrics").unwrap_or([480.0, 560.0]);
+/// `guess`: about the size it will have, for placing the current line before it is laid out.
+pub fn panel(s: &State, song: &Song, cx: &Cx<State>, narrow: bool, guess: [f32; 2]) -> El {
+    let view = cx.layout_size("np-lyrics").unwrap_or(guess);
     match lyrics_load(s, song) {
         Some(Load::Ready(Some(l))) if !l.lines.is_empty() => {
             let show = s.lyrics_show(l);

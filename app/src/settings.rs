@@ -147,6 +147,25 @@ impl IconVariant {
     }
 }
 
+/// What full-screen Now Playing looks like (Settings → Now Playing → Style).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NowPlayingStyle {
+    /// The cover, with the controls under it.
+    #[default]
+    Cover,
+    /// The album as a record on a turntable (`vinyl`, `ui::now_playing::vinyl`).
+    Vinyl,
+}
+
+/// The record's colour on the vinyl page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VinylColour {
+    #[default]
+    Black,
+    /// Pressed in the cover's colour.
+    Cover,
+}
+
 /// Where Apple's animated artwork (the video loop of an album's cover) plays (Settings → Now Playing
 /// → Animated artwork; `motion`). Whatever the choice, Reduce Motion keeps the covers still.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +291,10 @@ pub struct Settings {
     pub now_playing_lyrics: bool,
     /// Full-screen Now Playing shows Up Next in that column instead (over `now_playing_lyrics`).
     pub now_playing_queue: bool,
+    /// The look of full-screen Now Playing: the cover, or a record on a turntable.
+    pub now_playing_style: NowPlayingStyle,
+    /// That record's colour.
+    pub vinyl_colour: VinylColour,
     /// Word-by-word highlight when Apple has word timing (else whole lines light up).
     pub lyrics_words: bool,
     /// Lyrics in other scripts, by language ("ja", "ko", "zh"; `Lyrics::lang_key`): Original,
@@ -397,6 +420,8 @@ impl Default for Settings {
             pins_open: true,
             now_playing_lyrics: true,
             now_playing_queue: false,
+            now_playing_style: NowPlayingStyle::Cover,
+            vinyl_colour: VinylColour::Black,
             lyrics_words: true,
             lyrics_show: BTreeMap::new(),
             data_saver: false,
@@ -623,6 +648,17 @@ mod tests {
         ] {
             assert_eq!((mode.in_now_playing(), mode.on_album_pages()), (np, pages), "{mode:?}");
         }
+    }
+
+    #[test]
+    fn the_now_playing_style_is_the_cover_until_chosen_and_round_trips() {
+        let load = |json: &str| {
+            let s = Settings::from_json(json.as_bytes());
+            (s.now_playing_style, s.vinyl_colour)
+        };
+        assert_eq!(load(r#"{"onboarded": 1}"#), (NowPlayingStyle::Cover, VinylColour::Black), "an old file: as before");
+        let s = Settings { now_playing_style: NowPlayingStyle::Vinyl, vinyl_colour: VinylColour::Cover, ..Settings::default() };
+        assert_eq!(load(&serde_json::to_string(&s).unwrap()), (NowPlayingStyle::Vinyl, VinylColour::Cover));
     }
 
     #[test]

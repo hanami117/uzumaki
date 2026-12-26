@@ -38,6 +38,9 @@ pub enum Row {
     CardStrength,
     ListStrength,
     Fade,
+    /// Now Playing's look: the cover, or a record on a turntable; and the record's colour.
+    NpStyle,
+    VinylColour,
     NpBackground,
     NpCoverEffect,
     Sidebar,
@@ -129,6 +132,8 @@ impl Row {
             Row::CardStrength => "card-strength",
             Row::ListStrength => "list-strength",
             Row::Fade => "fade",
+            Row::NpStyle => "np-style",
+            Row::VinylColour => "vinyl-colour",
             Row::NpBackground => "np-background",
             Row::NpCoverEffect => "np-cover-effect",
             Row::AnimatedArtwork => "animated-artwork",
@@ -281,6 +286,8 @@ const SPECS: &[Spec] = &[
     spec(Row::ListStrength, Tab::Appearance, "Strength on song lists", "Albums, playlists, Songs and Local Files.", "song list strength background opacity transparency"),
     spec(Row::Fade, Tab::Appearance, "Fade out at the bottom", "Long lists end on the plain background.", "fade toward the bottom background gradient"),
     // ---- Now Playing ----
+    spec(Row::NpStyle, Tab::NowPlaying, "Style", "Full-screen Now Playing shows the cover, or plays the album as a record on a turntable.", "full screen fullscreen vinyl record turntable lp album look theme cover"),
+    spec(Row::VinylColour, Tab::NowPlaying, "Record colour", "Classic black, or pressed in the cover's colour.", "vinyl record color colour black turntable lp"),
     spec(Row::Lyrics, Tab::NowPlaying, "Highlight lyrics", "Word by word when the song has word timing, otherwise by line.", "lyrics highlight karaoke words lines sync"),
     spec(Row::AnimatedArtwork, Tab::NowPlaying, "Animated artwork", "Apple's video loop of an album, in Now Playing and, with Always, atop album pages. Off downloads no video.", "motion video moving cover album art loop album page always off still"),
     spec(Row::NpBackground, Tab::NowPlaying, "Background", "A colour from the cover, the cover itself, or the app's background.", "full screen fullscreen tint color colour same as app"),

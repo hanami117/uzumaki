@@ -1,0 +1,299 @@
+//! The turntable, frame by frame on a fake clock: the record must turn evenly whatever else
+//! happens (every bridge message makes a frame's commit instant, see `ui::lyrics_snap_tests`),
+//! start and stop without a jump, and be turned over at the end of a side.
+
+use super::*;
+use rune::{Env, Runtime};
+
+use crate::bridge::{Event, PlayState};
+use crate::clock;
+use crate::state::Msg;
+
+const DT: f32 = 1.0 / 60.0;
+/// The steady turn of one frame.
+const STEP: f32 = FULL * DT;
+
+struct Deckhand {
+    rt: Runtime<State>,
+    frames: usize,
+}
+
+impl Deckhand {
+    fn new(scene: &str, size: (f32, f32), change: impl FnOnce(&mut State)) -> Deckhand {
+        clock::freeze();
+        let mut s = State::offline();
+        (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
+        s.playback.position_at = Some(clock::now());
+        change(&mut s);
+        let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+        rt.poll = Some(crate::ui::poll);
+        let mut d = Deckhand { rt, frames: 0 };
+        d.frame(false);
+        d
+    }
+
+    /// One frame; every few of them, and always with `news`, a time report lands in it.
+    fn frame(&mut self, news: bool) {
+        self.frames += 1;
+        if news || self.frames % 13 == 5 {
+            self.rt.update(|s, tx| {
+                let current = s.playback.heard_now();
+                let duration = s.playback.song.as_ref().map_or(0.0, |x| x.duration);
+                s.apply(Msg::Bridge(Event::Time { current, duration }), tx);
+            });
+        }
+        self.rt.frame(DT as f64);
+        clock::advance(Duration::from_secs_f32(DT));
+    }
+
+    fn angle(&self) -> f32 {
+        self.rt.presented_pose("np-turn").expect("the record is drawn").rotation()
+    }
+
+    /// The record's turn in each of `n` frames, forwards (0..TAU).
+    fn turns(&mut self, n: usize) -> Vec<f32> {
+        let mut last = self.angle();
+        (0..n).map(|_| {
+            self.frame(false);
+            let now = self.angle();
+            let by = (now - last).rem_euclid(TAU);
+            last = now;
+            // A hair backwards is rounding, not almost a whole turn.
+            if by > TAU - 1e-3 { 0.0 } else { by }
+        }).collect()
+    }
+
+    fn set(&mut self, f: impl FnOnce(&mut State)) {
+        self.rt.update(|s, _| f(s));
+    }
+
+    fn see<T>(&mut self, f: impl FnOnce(&State) -> T) -> T {
+        let mut out = None;
+        self.rt.update(|s, _| out = Some(f(s)));
+        out.unwrap()
+    }
+
+    fn state(&mut self, state: PlayState) {
+        self.rt.update(|s, tx| { s.apply(Msg::Bridge(Event::PlayState(state)), tx); });
+    }
+}
+
+fn steady(turns: &[f32]) -> bool {
+    turns.iter().all(|t| (t - STEP).abs() < STEP * 0.05)
+}
+
+#[test]
+fn a_playing_record_turns_evenly_at_33() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(10);
+    let turns = d.turns(600);
+    assert!(steady(&turns), "{:?}", turns.iter().enumerate().filter(|(_, t)| (**t - STEP).abs() >= STEP * 0.05).take(8).collect::<Vec<_>>());
+    let rpm = turns.iter().sum::<f32>() / 10.0 / TAU * 60.0;
+    assert!((rpm - 100.0 / 3.0).abs() < 0.2, "{rpm}");
+}
+
+#[test]
+fn it_slows_down_when_paused_and_picks_up_again() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(30);
+    for _ in 0..3 {
+        d.state(PlayState::Paused);
+        let turns = d.turns(180);
+        assert!(turns.iter().all(|t| *t < STEP * 1.1), "never faster, never a jump: {:?}", turns.iter().cloned().fold(0.0, f32::max));
+        assert!(turns[20] > STEP * 0.2, "it doesn't stop dead");
+        assert!(turns[170..].iter().all(|t| *t < 1e-4), "it stands still");
+        d.state(PlayState::Playing);
+        let turns = d.turns(240);
+        assert!(turns.iter().all(|t| *t < STEP * 1.1), "{:?}", turns.iter().cloned().fold(0.0, f32::max));
+        assert!(turns[10] < STEP * 0.6, "it doesn't start at full speed");
+        assert!(steady(&turns[180..]));
+    }
+}
+
+#[test]
+fn paused_and_played_again_before_it_stands_still() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(30);
+    d.state(PlayState::Paused);
+    d.turns(12);
+    d.state(PlayState::Playing);
+    let turns = d.turns(240);
+    assert!(turns.iter().all(|t| *t < STEP * 1.1), "{:?}", turns.iter().cloned().fold(0.0, f32::max));
+    assert!(steady(&turns[180..]));
+}
+
+#[test]
+fn at_the_end_of_a_side_the_record_is_turned_over() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| {
+        s.queue.pos = 5; // the last song of side A
+        s.playback.song = s.queue.current().cloned();
+        s.playback.position = 200.0;
+    });
+    d.turns(60);
+    assert_eq!(d.see(|s| s.ui.vinyl.on.unwrap().side), 0);
+    // Side B begins.
+    d.set(|s| {
+        s.queue.pos = 6;
+        s.playback.song = s.queue.current().cloned();
+        s.playback.position = 0.0;
+        s.playback.position_at = Some(clock::now());
+    });
+    let (mut shown_at, mut over, mut widths) = (None, 0, Vec::new());
+    for i in 0..360 {
+        d.frame(false);
+        let (side, flip) = d.see(|s| (s.ui.vinyl.on.unwrap().side, s.ui.vinyl.flip));
+        if let Some(Flip::Over { .. }) = flip {
+            over += 1;
+            widths.push(d.see(|s| s.ui.vinyl.rect.get()[2]));
+        }
+        if side == 1 && shown_at.is_none() {
+            shown_at = Some(i);
+        }
+    }
+    assert!(over > 20, "it is seen turning over");
+    assert!(shown_at.is_some());
+    let narrowest = widths.iter().cloned().fold(f32::MAX, f32::min);
+    assert!(narrowest < 60.0 && *widths.last().unwrap() > narrowest * 3.0, "edge on, then wide again: {narrowest}");
+    assert_eq!(d.see(|s| s.ui.vinyl.flip), None);
+    assert!(steady(&d.turns(60)), "and turning again");
+}
+
+#[test]
+fn another_song_of_the_side_leaves_the_record_alone() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(30);
+    d.set(|s| {
+        s.queue.pos = 3;
+        s.playback.song = s.queue.current().cloned();
+        s.playback.position = 0.0;
+        s.playback.position_at = Some(clock::now());
+    });
+    assert!(steady(&d.turns(120)));
+}
+
+#[test]
+fn reduce_motion_stands_still() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.motion.reduced_motion = true);
+    d.turns(10);
+    assert!(d.turns(120).iter().all(|t| *t < 1e-5));
+    d.set(|s| {
+        s.queue.pos = 6;
+        s.playback.song = s.queue.current().cloned();
+    });
+    d.frame(false);
+    assert_eq!(d.see(|s| (s.ui.vinyl.on.unwrap().side, s.ui.vinyl.flip)), (1, None), "the other side, at once");
+}
+
+/// The needle is where the arm's angle puts it: `r` from the record's middle, on the record.
+#[test]
+fn the_needle_reaches_every_groove() {
+    for i in 0..=20 {
+        let r = radius_at(i as f32 / 20.0);
+        let a = arm_angle(r);
+        let needle = [PIVOT[0] - ARM_LEN * a.sin(), PIVOT[1] + ARM_LEN * a.cos()];
+        let from_mid = (needle[0] - MID[0]).hypot(needle[1] - MID[1]);
+        assert!((from_mid - r * R).abs() < 0.5, "{from_mid} for {}", r * R);
+        assert!(a > REST, "further in than beside the record");
+    }
+    let beside = [PIVOT[0] - ARM_LEN * REST.sin(), PIVOT[1] + ARM_LEN * REST.cos()];
+    assert!((beside[0] - MID[0]).hypot(beside[1] - MID[1]) > R + 10.0, "at rest it is off the record");
+}
+
+/// The page fills a wide window: the turntable grows with it, and everything stays inside.
+#[test]
+fn it_fills_the_window() {
+    let mut last = 0.0;
+    for (w, h) in [(900.0, 560.0), (1000.0, 700.0), (1360.0, 860.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
+        for scene in ["now-playing-vinyl", "now-playing-vinyl-queue", "now-playing-vinyl-tracks"] {
+            let mut d = Deckhand::new(scene, (w, h), |_| {});
+            d.turns(4);
+            for key in ["np-table", "np-left", "np-tracks", "np-lyrics", "np-buttons"] {
+                if let Some(([x, y, kw, kh], _)) = d.rt.presented(key) {
+                    assert!(x >= 0.0 && y >= 0.0 && x + kw <= w + 0.5 && y + kh <= h + 0.5, "{key} in {scene} at {w}x{h}: {x} {y} {kw} {kh}");
+                }
+            }
+            if scene == "now-playing-vinyl" {
+                let width = d.rt.presented("np-table").unwrap().0[2];
+                assert!(width > last, "{width} at {w}x{h}");
+                assert!(width > w * 0.4, "{width} of {w}");
+                last = width;
+                let (table, lyrics) = (d.rt.presented("np-table").unwrap().0, d.rt.presented("np-lyrics").unwrap().0);
+                assert!(table[0] + table[2] <= lyrics[0], "the lyrics are beside it at {w}x{h}");
+            }
+        }
+    }
+}
+
+/// Nothing on the page skips a song, and pressing the record does nothing.
+#[test]
+fn a_record_is_not_skipped_through() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(4);
+    for key in ["np-next", "np-prev", "np-seek", "np-shuffle"] {
+        assert!(d.rt.presented(key).is_none(), "{key}");
+    }
+    let before = d.see(|s| (s.queue.pos, s.playback.heard_now()));
+    let ([x, y, w, h], _) = d.rt.presented("np-grooves").unwrap();
+    d.rt.pointer_down(x + w * 0.5, y + h * 0.1);
+    d.rt.pointer_up(x + w * 0.5, y + h * 0.1);
+    let after = d.see(|s| (s.queue.pos, s.playback.heard_now()));
+    assert_eq!(before, after);
+    assert!(d.see(|s| s.ui.now_playing), "it doesn't close the page either");
+}
+
+/// Closed, the deck is empty: the next opening starts with a turning record, not a spin-up.
+#[test]
+fn closing_takes_the_record_off() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(4);
+    d.set(|s| s.ui.now_playing = false);
+    d.frame(false);
+    assert!(d.see(|s| s.ui.vinyl.on.is_none()));
+}
+
+/// One turn is asked for nine minutes at a time: it goes on past that. (The deck alone: twenty
+/// minutes of drawn frames would take as long as the rest of the tests.)
+#[test]
+fn it_keeps_turning_for_as_long_as_it_plays() {
+    let mut deck = Deck::default();
+    let (want, start) = (On { id: 1, side: 0 }, Instant::now());
+    deck.step(start, want, true, false, false);
+    let (mut last, mut renewed, mut slow) = (0.0, 0, 0);
+    for i in 1..(1200.0 / DT) as u32 {
+        let now = start + Duration::from_secs_f32(DT) * i;
+        let at = deck.turn.unwrap().at;
+        let (_, due) = deck.step(now, want, true, false, i % 7 == 0);
+        let turn = deck.turn.unwrap();
+        renewed += (turn.at != at && !turn.pinned) as u32;
+        assert!(due.is_some(), "it wakes up for the next stretch");
+        let angle = turn.angle(now).rem_euclid(TAU);
+        let by = (angle - last).rem_euclid(TAU);
+        last = angle;
+        assert!(by < STEP * 1.2 || by > TAU - 1e-3, "a jump of {by} at {i}");
+        slow += (by < STEP * 0.8) as u32;
+    }
+    assert!(renewed >= 3, "started, and renewed twice: {renewed}");
+    assert!(slow <= renewed * 3, "{slow} frames standing still");
+}
+
+/// Paused, once it stands still nothing asks for another frame.
+#[test]
+fn a_paused_record_costs_nothing() {
+    let mut d = Deckhand::new("now-playing-vinyl-tracks", (1360.0, 860.0), |_| {});
+    d.turns(30);
+    assert!(d.rt.frame(DT as f64), "turning");
+    d.state(PlayState::Paused);
+    d.turns(240);
+    d.rt.frame(DT as f64);
+    assert!(!d.rt.frame(DT as f64), "at rest");
+}
+
+/// The sleeve and the label have the still cover: no video loop runs behind the page.
+#[test]
+fn no_animated_artwork_on_the_turntable() {
+    let mut d = Deckhand::new("now-playing-motion", (1360.0, 860.0), |s| s.settings.now_playing_style = NowPlayingStyle::Vinyl);
+    d.turns(30);
+    assert!(d.rt.presented("np-table").is_some());
+    assert!(d.rt.presented("np-motion").is_none());
+    assert!(d.see(|s| s.motion.playback.is_none()));
+}

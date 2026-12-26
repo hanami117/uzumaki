@@ -71,6 +71,7 @@ mod tray;
 mod ui;
 mod resume;
 mod update;
+mod vinyl;
 #[cfg(windows)]
 mod win;
 

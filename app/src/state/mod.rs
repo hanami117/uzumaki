@@ -531,6 +531,8 @@ pub struct State {
     pub art: Art,
     /// Background pictures with their effect (Settings → Appearance).
     pub backdrops: crate::backdrop::Backdrops,
+    /// The pictures of the vinyl Now Playing page (Settings → Now Playing → Style).
+    pub vinyl: crate::vinyl::Press,
     pub session: Session,
     pub route: Route,
     pub back_stack: Vec<Route>,
@@ -755,6 +757,7 @@ impl State {
             local_sent: Default::default(),
             art: Art::new(handle.clone()),
             backdrops: crate::backdrop::Backdrops::new(handle.clone()),
+            vinyl: crate::vinyl::Press::new(handle.clone()),
             session: Session::default(),
             route,
             back_stack: Vec::new(),

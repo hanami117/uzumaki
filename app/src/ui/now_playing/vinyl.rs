@@ -1,0 +1,596 @@
+//! Now Playing as a record on a turntable (Settings → Now Playing → Style): the sleeve, the
+//! record turning at 33⅓, the arm on the groove the music is at, and the lyrics, the record's
+//! track list or Up Next beside them. What is on the record is `crate::vinyl::Record`.
+//!
+//! Motion: `Deck` only decides when the record starts, slows, turns over or changes. The turning
+//! itself is one long tween Rune runs by itself, so nothing is rebuilt per frame; the turn-over
+//! is a live rect `poll` moves. Rune adds a new tween to the one still running, so every change
+//! of pace first pins the record where it is (one frame), then starts the new one.
+
+use std::cell::Cell;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::time::{Duration, Instant};
+
+use rune::{Anim, Curve, Cx, Easing, El, Live, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, icon, row, text};
+
+use super::{TIME_GAP, cover_stack, cover_tint, lines, meta, queue_panel, secondary_buttons, volume, volume_row};
+use crate::models::Song;
+use crate::settings::{NowPlayingStyle, VinylColour};
+use crate::state::State;
+use crate::theme::*;
+use crate::ui::icons;
+use crate::ui::player_bar::{play_pause, wheel_volume};
+use crate::ui::widgets::{fmt_time, tile_color};
+use crate::vinyl::{self, ARM_BOX, ARM_LEN, ARM_PIVOT, BASE_BOX, Disc, OUTER, Record, Vinyl, radius_at, side_name};
+
+pub fn on(s: &State) -> bool {
+    s.settings.now_playing_style == NowPlayingStyle::Vinyl
+}
+
+/// The record for what plays now.
+pub fn record(s: &State, song: &Song) -> Record {
+    Record::of(&s.queue, song, s.playback.heard_now(), s.playback.duration)
+}
+
+// ---- motion ---------------------------------------------------------------------------------
+
+/// 33⅓ turns a minute, in radians a second.
+const FULL: f32 = 100.0 / 3.0 / 60.0 * TAU;
+/// Seconds to come up to speed, and to run down from it.
+const UP_SECS: f32 = 0.9;
+const DOWN_SECS: f32 = 1.5;
+/// Turns in one tween, then the next one starts (9 minutes): few enough that the angle keeps
+/// its precision.
+const RUN_TURNS: f32 = 300.0;
+/// The turn-over: the record narrows to its edge, and opens again on the other side.
+const FLIP_SECS: f32 = 0.8;
+
+/// Easings whose slope at the moving end is 2, so they meet the steady pace without a jerk:
+/// u² and 1 − (1 − u)², exactly.
+const SPEED_UP: Easing = Easing::cubic(1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0 / 3.0);
+const SLOW_DOWN: Easing = Easing::cubic(1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Pace {
+    #[default]
+    Rest,
+    Up,
+    Run,
+    Down,
+}
+
+/// One stretch of the record's turning: `by` radians from `from`, over `secs`.
+#[derive(Clone, Copy, Debug)]
+struct Turn {
+    pace: Pace,
+    from: f32,
+    by: f32,
+    secs: f32,
+    at: Instant,
+    /// Held at `from` until the next frame that can animate.
+    pinned: bool,
+}
+
+impl Turn {
+    fn rest(at: Instant) -> Turn {
+        Turn { pace: Pace::Rest, from: 0.0, by: 0.0, secs: 0.0, at, pinned: false }
+    }
+
+    fn progress(&self, now: Instant) -> f32 {
+        if self.pinned {
+            return 0.0;
+        }
+        if self.secs <= 0.0 {
+            return 1.0;
+        }
+        (now.saturating_duration_since(self.at).as_secs_f32() / self.secs).min(1.0)
+    }
+
+    fn angle(&self, now: Instant) -> f32 {
+        let u = self.progress(now);
+        self.from + self.by * match self.pace {
+            Pace::Rest | Pace::Run => u,
+            Pace::Up => u * u,
+            Pace::Down => 1.0 - (1.0 - u) * (1.0 - u),
+        }
+    }
+
+    /// Radians a second.
+    fn speed(&self, now: Instant) -> f32 {
+        let u = self.progress(now);
+        match self.pace {
+            Pace::Rest => 0.0,
+            Pace::Run => FULL,
+            Pace::Up => FULL * u,
+            Pace::Down if self.secs > 0.0 => 2.0 * self.by / self.secs * (1.0 - u),
+            Pace::Down => 0.0,
+        }
+    }
+
+    fn left(&self, now: Instant) -> Duration {
+        Duration::from_secs_f32(self.secs * (1.0 - self.progress(now)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Flip {
+    /// The arm is off and the record runs down until its label is upright.
+    Settle,
+    /// It turns over; `swapped` once the new side shows.
+    Over { at: Instant, swapped: bool },
+}
+
+/// The record on the platter, by `Record::id`, and the side that is up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct On {
+    id: u64,
+    side: usize,
+}
+
+/// The turntable: what is on it and how it moves. Stepped by `poll`, read by the view.
+pub struct Deck {
+    on: Option<On>,
+    turn: Option<Turn>,
+    flip: Option<Flip>,
+    /// The turning-over record's rect in its box.
+    rect: Live<[f32; 4]>,
+    /// The record's size at the last view, for `rect`.
+    size: Cell<f32>,
+    /// The song under the pointer on the record, and where its name shows.
+    hover: Option<usize>,
+    tip: Live<[f32; 2]>,
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]) }
+    }
+}
+
+impl Deck {
+    /// Before each frame: takes the deck towards `want`. `still`: Reduce Motion. `landed`: this
+    /// frame's commit is instant, so a tween started in it would jump to its end. Returns
+    /// whether the view must change, and when the next step is due.
+    fn step(&mut self, now: Instant, want: On, playing: bool, still: bool, landed: bool) -> (bool, Option<Duration>) {
+        let mut changed = false;
+        let mut turn = self.turn.unwrap_or(Turn::rest(now));
+        if still {
+            changed = self.on != Some(want) || turn.pace != Pace::Rest || self.flip.is_some();
+            (self.on, self.turn, self.flip) = (Some(want), Some(Turn::rest(now)), None);
+            return (changed, None);
+        }
+        let pin = |pace: Pace, from: f32, by: f32, secs: f32| Turn { pace, from: from.rem_euclid(TAU), by, secs, at: now, pinned: true };
+        let run = |from: f32| pin(Pace::Run, from, RUN_TURNS * TAU, RUN_TURNS * TAU / FULL);
+
+        let Some(on) = self.on else {
+            // Now Playing opens: a playing record is already turning.
+            self.on = Some(want);
+            self.turn = Some(if playing { run(0.0) } else { turn });
+            return (true, Some(Duration::ZERO));
+        };
+
+        match self.flip {
+            // Another record while this one turns over: it is simply on.
+            Some(_) if want.id != on.id => {
+                (self.on, self.flip) = (Some(want), None);
+                turn = pin(Pace::Rest, 0.0, 0.0, 0.0);
+                changed = true;
+            }
+            Some(Flip::Settle) if !turn.pinned && turn.progress(now) >= 1.0 => {
+                self.flip = Some(Flip::Over { at: now, swapped: false });
+                self.set_rect(0.0);
+                turn = Turn::rest(now);
+                changed = true;
+            }
+            Some(Flip::Settle) => {}
+            Some(Flip::Over { at, swapped }) => {
+                let u = now.saturating_duration_since(at).as_secs_f32() / FLIP_SECS;
+                if u >= 0.5 && !swapped {
+                    self.on = Some(want);
+                    self.flip = Some(Flip::Over { at, swapped: true });
+                    changed = true;
+                }
+                if u >= 1.0 {
+                    self.flip = None;
+                    changed = true;
+                } else {
+                    self.set_rect(u);
+                }
+            }
+            None if want != on => {
+                if want.id == on.id && matches!(turn.pace, Pace::Up | Pace::Run) {
+                    self.flip = Some(Flip::Settle);
+                    let (from, speed) = (turn.angle(now), turn.speed(now).max(FULL * 0.3));
+                    // On to the next upright place it can run down to without braking hard.
+                    let mut by = TAU - from.rem_euclid(TAU);
+                    if by < speed * 0.45 {
+                        by += TAU;
+                    }
+                    turn = pin(Pace::Down, from, by, 2.0 * by / speed);
+                } else {
+                    self.on = Some(want);
+                }
+                changed = true;
+            }
+            None => {}
+        }
+
+        if self.flip.is_none() {
+            let moving = matches!(turn.pace, Pace::Up | Pace::Run);
+            if playing && !moving {
+                // From a standstill, also when it was still running down.
+                turn = pin(Pace::Up, turn.angle(now), FULL * UP_SECS / 2.0, UP_SECS);
+                changed = true;
+            } else if !playing && moving {
+                let speed = turn.speed(now);
+                let secs = (DOWN_SECS * speed / FULL).max(0.05);
+                turn = pin(Pace::Down, turn.angle(now), speed * secs / 2.0, secs);
+                changed = true;
+            } else if turn.pace == Pace::Up && turn.progress(now) >= 1.0 {
+                // The finished tween left nothing running: the steady one follows on directly.
+                turn = Turn { pinned: false, from: turn.from + turn.by, ..run(0.0) };
+                changed = true;
+            } else if turn.pace == Pace::Run && turn.progress(now) > 0.95 {
+                turn = run(turn.angle(now));
+                changed = true;
+            }
+        }
+        // A pin set in an earlier step has been drawn: off it goes, in a frame that animates.
+        if turn.pinned && !changed && !landed {
+            turn = Turn { pinned: false, at: now, ..turn };
+            changed = true;
+        }
+        self.turn = Some(turn);
+
+        let due = if turn.pinned || matches!(self.flip, Some(Flip::Over { .. })) {
+            Some(Duration::ZERO)
+        } else {
+            match turn.pace {
+                Pace::Up => Some(turn.left(now)),
+                Pace::Down if self.flip.is_some() => Some(turn.left(now)),
+                Pace::Run => Some(turn.left(now).mul_f32(0.96)),
+                _ => None,
+            }
+        };
+        (changed, due)
+    }
+
+    /// `u` (0..1) of the way through the turn-over: narrower to the edge, then wide again.
+    fn set_rect(&self, u: f32) {
+        let d = self.size.get();
+        let w = (d * (u * PI).cos().abs()).max(1.0);
+        self.rect.set([(d - w) / 2.0, 0.0, w, d]);
+    }
+
+    /// The record's angle for the view, and what it gets there on.
+    fn spin(&self) -> (f32, Anim) {
+        let Some(t) = self.turn else { return (0.0, Anim::INSTANT) };
+        if t.pinned {
+            return (t.from, Anim::INSTANT);
+        }
+        let curve = match t.pace {
+            Pace::Rest => return (t.from, Anim::INSTANT),
+            Pace::Up => Curve::tween(t.secs, SPEED_UP),
+            Pace::Run => Curve::linear(t.secs),
+            Pace::Down => Curve::tween(t.secs, SLOW_DOWN),
+        };
+        (t.from + t.by, curve.into())
+    }
+}
+
+/// Runs before every frame (`now_playing::poll`). True when the view must change.
+pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
+    let song = s.playback.song.as_ref().filter(|_| s.ui.now_playing && on(s));
+    let Some(song) = song else {
+        if s.ui.vinyl.on.is_some() {
+            s.ui.vinyl = Deck::default();
+        }
+        s.vinyl.hide();
+        return false;
+    };
+    let rec = record(s, song);
+    let playing = s.playback.state.is_active();
+    let want = On { id: rec.id, side: rec.side };
+    let (changed, due) = s.ui.vinyl.step(crate::clock::now(), want, playing, s.motion.reduced_motion, landed);
+    if let Some(d) = due {
+        tx.wake_after(d);
+    }
+    changed
+}
+
+// ---- the page -------------------------------------------------------------------------------
+
+// The turntable is drawn at this size and scaled to the window (`k` points for each of these).
+const TABLE: [f32; 2] = [580.0, 430.0];
+const SLEEVE: f32 = 380.0;
+const SLEEVE_TOP: f32 = 34.0;
+/// The record's middle and radius, and the arm's pivot.
+const MID: [f32; 2] = [300.0, 224.0];
+const R: f32 = 200.0;
+const PIVOT: [f32; 2] = [542.0, 73.0];
+/// The arm's angle beside the record (radians; 0 hangs straight down).
+const REST: f32 = 0.02;
+/// The arm moving to another place, and being lifted.
+const ARM: Spring = Spring::new(0.7, 0.0);
+
+const PLAY: f32 = 60.0;
+/// What is under the turntable: the song, and the row with the side, volume and buttons.
+const UNDER: f32 = 22.0 + PLAY + 14.0 + 40.0;
+
+/// The arm's turn (radians, clockwise from hanging straight down) that puts its needle `r` (a
+/// fraction of the record's radius) from the middle.
+fn arm_angle(r: f32) -> f32 {
+    let (dx, dy) = (MID[0] - PIVOT[0], MID[1] - PIVOT[1]);
+    let away = dx.hypot(dy);
+    let r = r * R;
+    let open = ((ARM_LEN * ARM_LEN + away * away - r * r) / (2.0 * ARM_LEN * away)).clamp(-1.0, 1.0).acos();
+    dy.atan2(dx) - open - FRAC_PI_2
+}
+
+/// Points per point of the drawing: as large as the window allows beside (or, `narrow`, above)
+/// what else shows.
+fn scale(win: [f32; 2], side: bool, narrow: bool) -> f32 {
+    let k = if narrow {
+        let h = if side { win[1] * 0.42 } else { win[1] - 72.0 - UNDER - 80.0 };
+        ((win[0] - 40.0) / TABLE[0]).min(h / TABLE[1])
+    } else {
+        let beside = if side { 56.0 + side_width(win[0]) } else { 0.0 };
+        ((win[0] - 96.0 - beside) / TABLE[0]).min((win[1] - 72.0 - UNDER) / TABLE[1])
+    };
+    k.clamp(0.4, 3.2)
+}
+
+/// The width kept for the lyrics beside the turntable.
+fn side_width(win_w: f32) -> f32 {
+    (win_w * 0.36).clamp(300.0, 640.0)
+}
+
+fn at(x: f32, y: f32, w: f32, h: f32) -> El {
+    el().absolute(x, y).size(w, h)
+}
+
+/// A ring from `outer` to `inner` (fractions of the record's radius) in a box `d` across.
+fn ring(key: &'static str, d: f32, outer: f32, inner: f32, color: rune::Color) -> El {
+    let size = d * outer;
+    at((d - size) / 2.0, (d - size) / 2.0, size, size).key(key).radius(size / 2.0)
+        .border((d * (outer - inner) / 2.0).max(0.0), color)
+}
+
+fn disc_of(s: &State, song: &Song, rec: &Record, side: usize, px: u32) -> Disc {
+    let tint = tint(s, song);
+    Disc {
+        ends: rec.ends(side),
+        vinyl: match s.settings.vinyl_colour {
+            VinylColour::Black => Vinyl::Black,
+            VinylColour::Cover => vinyl::coloured(tint),
+        },
+        art: song.artwork.as_ref().map(|a| a.url(crate::art::NOW_PLAYING_PX)),
+        label: tint,
+        px,
+    }
+}
+
+/// The sleeve, the record on it and the arm, `k` points for each point of the drawing.
+fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
+    let deck = &s.ui.vinyl;
+    let d = (2.0 * R * k).round();
+    deck.size.set(d);
+    let dpr = cx.env().scale;
+    // Steps of 16 px: a window being resized doesn't draw a new record for every pixel.
+    let px = (((d * dpr) / 16.0).round() as u32 * 16).clamp(160, 1536);
+    // The deck follows a step behind: a side just reached isn't up until the record is turned.
+    let side = deck.on.filter(|on| on.id == rec.id).map_or(rec.side, |on| on.side.min(rec.sides.len() - 1));
+    let pixels = s.vinyl.disc(&disc_of(s, song, rec, side, px));
+    if rec.sides.len() > rec.side + 1 && s.ui.vinyl.flip.is_none() {
+        s.vinyl.disc(&disc_of(s, song, rec, rec.side + 1, px)); // ready for when it is turned over
+    } else if side != rec.side {
+        s.vinyl.disc(&disc_of(s, song, rec, rec.side, px));
+    }
+    let parts = s.vinyl.parts(k * dpr);
+
+    let sleeve_r = 5.0 * k.min(1.4);
+    let sleeve = at(0.0, SLEEVE_TOP * k, SLEEVE * k, SLEEVE * k).key("np-sleeve").radius(sleeve_r).clip_rounded(sleeve_r)
+        .shadow(14.0 * k, 40.0 * k, crate::theme::shadow(0.45)).fill(PAL.card_hover)
+        .child(cover_stack(s, song, SLEEVE * k))
+        // The spine catches the light; the far side lies in the record's shadow.
+        .child(el().key("np-sleeve-light").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).linear_gradient(FRAC_PI_2, [
+            (0.0, rune::Color::WHITE.alpha(0.18)), (0.015, rune::Color::WHITE.alpha(0.0)),
+            (0.4, rune::Color::BLACK.alpha(0.0)), (0.75, rune::Color::BLACK.alpha(0.35)), (1.0, rune::Color::BLACK.alpha(0.35)),
+        ]));
+
+    let turning_over = matches!(deck.flip, Some(Flip::Over { .. }));
+    let settled = deck.flip.is_none() && side == rec.side;
+    let playing = s.playback.state.is_active();
+    let (angle, motion) = deck.spin();
+    let full = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let mut record = at((MID[0] - R) * k, (MID[1] - R) * k, d, d).key("np-record").role("img")
+        .label(if rec.is_album() { format!("Record, side {}", side_name(rec.side)) } else { "Record".into() });
+    if turning_over {
+        record = record.child(el().key("np-flip").size(d, d).pixels(&pixels).live_rect(&deck.rect));
+    } else {
+        record = record
+            // Black under the record while it is drawn, or fades from one to the next.
+            .child(at(1.0, 1.0, d - 2.0, d - 2.0).key("np-platter").radius(d / 2.0 - 1.0).fill(rune::color::hex("#0d0c10").unwrap_or(PAL.np_base))
+                .shadow(16.0 * k, 44.0 * k, crate::theme::shadow(0.55)))
+            .child(el().key("np-turn").size(d, d).rotate(angle).rotate_motion(motion).child(
+                full().key(format!("np-disc-{}-{side}", rec.id)).pixels(&pixels).transition(Transition::opacity()),
+            ))
+            .child(ring("np-played", d, OUTER, rec.needle(), rune_rgb(tint(s, song)).alpha(if settled { 0.13 } else { 0.0 })))
+            .children(rec.is_album().then(|| {
+                let ends = rec.ends(rec.side);
+                let from = if rec.cut == 0 { 0.0 } else { ends[rec.cut - 1] };
+                ring("np-band", d, radius_at(from) - 0.006, radius_at(ends[rec.cut]) + 0.006, rune::Color::WHITE.alpha(if settled { 0.085 } else { 0.0 }))
+            }))
+            .children(parts.as_ref().map(|p| full().key("np-light").pixels(&p.light)))
+            // The song under the pointer. Nothing to press: a record isn't skipped through.
+            .child(full().key("np-grooves").radius(d / 2.0)
+                .on_pointer_move_local(move |s: &mut State, p, tx: &mut Tx| {
+                    let r = (p.x - d / 2.0).hypot(p.y - d / 2.0) / (d / 2.0);
+                    let hover = s.playback.song.as_ref().map(|song| self::record(s, song)).filter(|r| r.is_album()).and_then(|rec| rec.cut_at(r));
+                    s.ui.vinyl.tip.set([p.x + 14.0, p.y - 40.0]);
+                    if std::mem::replace(&mut s.ui.vinyl.hover, hover) == hover {
+                        tx.live_only();
+                    }
+                })
+                .on_hover_change(|s: &mut State, inside, _tx| {
+                    if !inside {
+                        s.ui.vinyl.hover = None;
+                    }
+                }));
+    }
+
+    let mut table = el().key("np-table").size(TABLE[0] * k, TABLE[1] * k).child(sleeve).child(record);
+    if let Some(p) = &parts {
+        // Off the record while it is turned over; just above it while paused.
+        let turn = if settled { arm_angle(rec.needle()) } else { REST };
+        let up = if settled && playing { 0.0 } else { 1.0 };
+        let arm = |key: &'static str, px: &rune::Pixels, x: f32, y: f32| {
+            at((PIVOT[0] - ARM_PIVOT[0]) * k, (PIVOT[1] - ARM_PIVOT[1]) * k, ARM_BOX[0] * k, ARM_BOX[1] * k).key(key)
+                .pixels(px).origin(ARM_PIVOT[0] / ARM_BOX[0], ARM_PIVOT[1] / ARM_BOX[1])
+                .rotate(turn).rotate_motion(ARM).offset(x * k, y * k).offset_motion(Spring::new(0.35, 0.0))
+        };
+        let base = BASE_BOX / 2.0;
+        table = table
+            .child(at((PIVOT[0] - base) * k, (PIVOT[1] - base) * k, BASE_BOX * k, BASE_BOX * k).key("np-arm-base").pixels(&p.base))
+            .child(arm("np-arm-shadow", &p.arm_shadow, -4.0 - 9.0 * up, 4.0 + 9.0 * up).opacity(0.5 - 0.18 * up))
+            .child(arm("np-arm", &p.arm, 0.0, -3.0 * up));
+    }
+    if let Some(c) = deck.hover.filter(|_| settled).and_then(|i| rec.sides[rec.side].get(i)) {
+        table = table.child(
+            row().key("np-tip").absolute((MID[0] - R) * k, (MID[1] - R) * k).px(10.0).py(6.0).gap(8.0).radius(8.0).shrink()
+                .fill(crate::theme::pop_fill()).border(1.0, crate::theme::pop_border()).shadow(4.0, 16.0, crate::theme::shadow(0.4))
+                .live_offset(&deck.tip).transition(Transition::opacity())
+                .child(text(c.title.clone()).font(SMALL13).color(PAL.text))
+                .child(text(fmt_time(c.secs)).font(SMALL13).color(PAL.muted)),
+        );
+    }
+    table
+}
+
+/// The record's own colour: the cover's, or that of the tile shown without one.
+fn tint(s: &State, song: &Song) -> [u8; 3] {
+    if song.artwork.is_some() {
+        return cover_tint(s, song);
+    }
+    let c = tile_color(song.tile_name());
+    [c.r, c.g, c.b].map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let v = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (v * 255.0).round() as u8
+    })
+}
+
+fn rune_rgb([r, g, b]: [u8; 3]) -> rune::Color {
+    rune::color::hex(&format!("#{r:02x}{g:02x}{b:02x}")).unwrap_or(PAL.muted)
+}
+
+/// "Side A · song 3 of 5 · 13:44 left". `short`: without the time, where there is no room for it.
+fn place(rec: &Record, known: bool, short: bool) -> El {
+    let left = format!("{} left", fmt_time((rec.side_secs() - rec.side_at()).max(0.0)));
+    let style = TextStyle::new(14.0, 400.0);
+    let mut r = row().key("np-side").w_full().gap(5.0).center_y().min_w(0.0);
+    if !known {
+        return r;
+    }
+    if !rec.is_album() {
+        return r.child(text(left).font(style).color(PAL.muted));
+    }
+    let mut song = format!("ong {} of {}", rec.cut + 1, rec.sides[rec.side].len());
+    if !short {
+        song = format!("{song} \u{b7} {left}");
+    }
+    let rest = if rec.sides.len() > 1 {
+        r = r.child(text(format!("Side {}", side_name(rec.side))).font(TextStyle::new(14.0, 600.0)).color(PAL.text2));
+        format!("\u{b7} s{song}")
+    } else {
+        format!("S{song}")
+    };
+    r.child(text(rest).font(style).color(PAL.muted).truncate().min_w(0.0))
+}
+
+/// The back of the sleeve: every side's songs. Only to read.
+fn track_list(rec: &Record, narrow: bool, w: f32, cx: &Cx<State>) -> El {
+    let line = TextStyle::new(16.0, 400.0);
+    let mut body = col().w_full().px(14.0).pt(24.0).pb(40.0).gap(26.0);
+    for (i, side) in rec.sides.iter().enumerate() {
+        let mins = (side.iter().map(|c| c.secs).sum::<f64>() / 60.0).round().max(1.0);
+        let name = if rec.sides.len() > 1 { format!("Side {}", side_name(i)) } else { "Songs".into() };
+        let mut c = col().key(format!("np-side-{i}")).w_full().child(
+            row().w_full().pb(8.0).child(text(name).font(TextStyle::new(14.0, 600.0)).color(PAL.muted).grow(1.0))
+                .child(text(format!("{mins} min")).font(TextStyle::new(14.0, 400.0)).color(PAL.muted)),
+        );
+        for (j, cut) in side.iter().enumerate() {
+            let now = i == rec.side && j == rec.cut;
+            let (fg, dim) = if now { (PAL.accent, PAL.accent) } else { (PAL.text2, PAL.dim) };
+            c = c.child(el().w_full().h(1.0).fill(crate::theme::ov(0.08))).child(
+                row().key(format!("np-cut-{i}-{j}")).w_full().h(40.0).gap(14.0).center_y()
+                    .child(row().w(20.0).child(text((j + 1).to_string()).font(line).color(dim)))
+                    .child(text(cut.title.clone()).font(if now { TextStyle::new(16.0, 600.0) } else { line }).color(fg).truncate().grow(1.0).min_w(0.0))
+                    .child(text(fmt_time(cut.secs)).font(line).color(if now { PAL.accent } else { PAL.muted })),
+            );
+        }
+        body = body.child(c);
+    }
+    let view_h = cx.layout_size("np-tracks-scroll").map_or(0.0, |v| v[1]);
+    let c = col().key("np-tracks").min_h(0.0);
+    let c = if narrow { c.w_full().grow(1.0) } else { c.w(w.min(520.0)).h_full() };
+    c.child(col().key("np-tracks-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(40.0)
+        // Short lists sit in the middle, beside the record.
+        .child(col().w_full().min_h(view_h).justify_center().child(body)))
+}
+
+/// Everything on the page but the background and the close button. `side`: the lyrics or the
+/// songs show too (otherwise the turntable has the page to itself). `note`: why there are no
+/// lyrics.
+pub fn body(s: &State, cx: &Cx<State>, song: &Song, win: [f32; 2], narrow: bool, side: bool, note: Option<El>) -> El {
+    let rec = record(s, song);
+    let queue = s.settings.now_playing_queue;
+    let k = scale(win, side, narrow);
+    let w = TABLE[0] * k;
+    let known = s.playback.duration > 0.0 || song.duration > 0.0;
+
+    let head = row().key("np-song").w_full().gap(18.0).center_y()
+        .child(play_pause(s, "np-play-pause", PLAY))
+        .child(el().grow(1.0).min_w(0.0).child(meta(s, song)));
+    let buttons = row().key("np-buttons").gap(6.0).center_y().children(secondary_buttons(s, rec.is_album()));
+    let place = el().grow(1.0).min_w(0.0).child(place(&rec, known, !narrow && w < 500.0));
+    // What is left for the lyrics or the songs, beside the turntable or under it.
+    let room = if narrow {
+        [win[0] - 40.0, win[1] - 112.0 - TABLE[1] * k - PLAY - 40.0]
+    } else {
+        [(win[0] - 152.0 - w).min(640.0), win[1] - 72.0]
+    };
+    let panel = |narrow: bool| {
+        if queue && rec.is_album() {
+            track_list(&rec, narrow, room[0], cx)
+        } else if queue {
+            queue_panel(s, narrow, cx)
+        } else {
+            lines::panel(s, song, cx, narrow, room)
+        }
+    };
+
+    if narrow {
+        let foot = row().w_full().h(40.0).gap(12.0).center_y().child(place).child(buttons);
+        let c = col().w_full().h_full().px(20.0).pt(56.0).pb(20.0).gap(12.0).items_center()
+            .child(table(s, cx, song, &rec, k)).child(head).child(foot);
+        return if side { c.child(panel(true)) } else { c.child(volume_row(s)).children(note) };
+    }
+    let foot = row().w_full().h(40.0).gap(16.0).center_y().child(place).children(note)
+        .child(wheel_volume(row().key("np-volume-row").w((w - 330.0).clamp(84.0, 150.0)).gap(TIME_GAP).center_y()
+            .child(icon(icons::volume(s.playback.volume), 18.0).color(PAL.muted)).child(volume(s))))
+        .child(buttons);
+    let left = col().key("np-left").w(w)
+        .child(table(s, cx, song, &rec, k))
+        .child(el().w_full().mt(22.0).child(head))
+        .child(el().w_full().mt(14.0).child(foot));
+    let mut r = row().w_full().h_full().px(48.0).py(36.0).gap(56.0).center().child(left);
+    if side {
+        r = r.child(panel(false));
+    }
+    r
+}
+
+#[cfg(test)]
+#[path = "vinyl_tests.rs"]
+mod tests;
