@@ -443,3 +443,129 @@ fn animated_artwork_plays_on_the_sleeve() {
     d.turns(40); // it fades out over the still
     assert!(d.rt.presented("np-motion").is_none() && d.rt.presented("np-label-motion").is_none());
 }
+
+/// The needle's place in the window with the arm turned to `r` of the record.
+fn needle_in_window(d: &mut Deckhand, r: f32) -> [f32; 2] {
+    let ([x, y, w, _], _) = d.rt.presented("np-table").expect("the turntable");
+    let (k, p) = (w / TABLE[0], needle_point(arm_angle(r)));
+    [x + p[0] * k, y + p[1] * k]
+}
+
+fn arm_at(d: &Deckhand) -> f32 {
+    let a = d.rt.presented_pose("np-arm").expect("the arm").rotation();
+    if a > PI { a - TAU } else { a }
+}
+
+/// The arm is taken at its needle and moved to `to`, still held.
+fn lift(d: &mut Deckhand, to: [f32; 2]) {
+    let r = d.see(|s| record(s, s.playback.song.as_ref().unwrap()).needle());
+    let [x, y] = needle_in_window(d, r);
+    d.rt.pointer_move(x, y);
+    d.rt.pointer_down(x, y);
+    for i in 1..=10 {
+        let u = i as f32 / 10.0;
+        d.rt.pointer_move(x + (to[0] - x) * u, y + (to[1] - y) * u);
+        d.frame(false);
+    }
+}
+
+fn playing_now(d: &mut Deckhand) -> (usize, f64) {
+    d.see(|s| (s.queue.pos, s.playback.position_now()))
+}
+
+/// Lifted, the music stops and the record turns on; put down, it plays from there. In vinyl mode
+/// and without it.
+#[test]
+fn the_arm_is_moved_by_hand() {
+    for mode in [false, true] {
+        let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.set_vinyl_mode(mode));
+        d.run(60);
+        let rec = d.see(|s| record(s, s.playback.song.as_ref().unwrap()));
+        let start = playing_now(&mut d);
+        // The middle of the side's fourth song.
+        let ends = rec.ends(0);
+        let r = radius_at((ends[2] + ends[3]) / 2.0);
+        let to = needle_in_window(&mut d, r);
+        lift(&mut d, to);
+        d.state(PlayState::Paused); // what MusicKit says to the pause
+        assert_eq!(playing_now(&mut d).0, start.0, "nothing plays until it is down");
+        assert!(steady(&d.turns(60)), "the record turns on");
+        assert!((arm_at(&d) - arm_angle(r)).abs() < 0.01, "the arm follows the hand");
+        assert!(d.rt.presented("np-tip-needle").is_some(), "and says what is under the needle");
+        d.rt.pointer_up(to[0], to[1]);
+        d.frame(false);
+        let now = playing_now(&mut d);
+        assert_eq!(now.0, 3);
+        let half = rec.sides[0][3].secs / 2.0;
+        assert!((now.1 - half).abs() < 6.0, "{} for {half}", now.1);
+        d.state(PlayState::Playing);
+        d.run(90);
+        assert!(steady(&d.turns(30)));
+        assert!(d.rt.presented("np-tip-needle").is_none_or(|t| t.1 < 0.01));
+        // On the edge the side starts over.
+        let edge = needle_in_window(&mut d, 1.0);
+        lift(&mut d, edge);
+        d.rt.pointer_up(edge[0], edge[1]);
+        d.frame(false);
+        let now = playing_now(&mut d);
+        assert!(now.0 == 0 && now.1 < 0.1, "{now:?}");
+        assert_eq!(d.see(|s| s.toast.clone()), None);
+    }
+}
+
+#[test]
+fn a_press_on_the_arm_or_a_drag_that_is_called_off_changes_nothing() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.set_vinyl_mode(true));
+    d.run(60);
+    let start = playing_now(&mut d);
+    let here = d.see(|s| record(s, s.playback.song.as_ref().unwrap()).needle());
+    let [x, y] = needle_in_window(&mut d, here);
+    d.rt.pointer_down(x, y);
+    d.rt.pointer_move(x + 1.0, y);
+    d.rt.pointer_up(x + 1.0, y);
+    d.frame(false);
+    assert!(d.see(|s| s.playback.state.is_active() && s.ui.vinyl.grab.is_none()));
+    assert_eq!(playing_now(&mut d).0, start.0);
+    // Now Playing closes under the hand: the music goes on where it was.
+    let to = needle_in_window(&mut d, 0.6);
+    lift(&mut d, to);
+    d.state(PlayState::Paused);
+    d.set(|s| s.playback.local = true);
+    d.set(|s| s.ui.now_playing = false);
+    d.frame(false);
+    assert!(d.see(|s| s.ui.vinyl.grab.is_none()));
+    assert_eq!(d.see(|s| s.local_sent.borrow().iter().filter(|x| *x == "resume").count()), 1);
+    d.rt.pointer_up(to[0], to[1]);
+    let now = playing_now(&mut d);
+    assert_eq!(now.0, start.0);
+    assert!((now.1 - start.1).abs() < 5.0, "{} after {}", now.1, start.1);
+}
+
+/// On its rest the arm stops the record, which can then be turned over, back to side A too.
+#[test]
+fn the_arm_on_its_rest_lets_the_record_be_turned_over() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |s| s.set_vinyl_mode(true));
+    d.run(60);
+    assert!(d.rt.presented("np-turn-over").is_none());
+    let rest = |d: &mut Deckhand| {
+        let ([x, y, w, _], _) = d.rt.presented("np-table").unwrap();
+        let to = [x + w - 4.0, y + w * 0.62];
+        lift(d, to);
+        d.state(PlayState::Paused);
+        d.rt.pointer_up(to[0], to[1]);
+        d.run(150);
+        assert!((arm_at(d) - REST).abs() < 0.01);
+        assert!(steady_at(&d.turns(30), 0.0), "it stands still");
+    };
+    rest(&mut d);
+    d.tap("np-turn-over");
+    d.state(PlayState::Playing);
+    d.run(240);
+    let first = d.see(|s| record(s, s.playback.song.as_ref().unwrap()).sides[0].len());
+    assert_eq!((playing_now(&mut d).0, d.see(|s| s.ui.vinyl.on.unwrap().side)), (first, 1));
+    rest(&mut d);
+    d.tap("np-grooves"); // a press on the record does it as well
+    d.state(PlayState::Playing);
+    d.run(240);
+    assert_eq!((playing_now(&mut d).0, d.see(|s| s.ui.vinyl.on.unwrap().side)), (0, 0));
+}

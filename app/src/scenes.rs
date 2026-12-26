@@ -158,6 +158,18 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
         s.set_vinyl_mode(true);
         s.scene_side_over();
     }),
+    // The arm held over the fourth song, and on its rest.
+    ("vinyl-mode-arm-held", |s| {
+        now_playing_vinyl(s);
+        s.set_vinyl_mode(true);
+        crate::ui::scene_arm_held(s, 0.62);
+    }),
+    ("vinyl-mode-arm-off", |s| {
+        now_playing_vinyl(s);
+        s.set_vinyl_mode(true);
+        s.playback.state = crate::bridge::PlayState::Paused;
+        s.rest_needle();
+    }),
     ("now-playing-vinyl-no-art", |s| { now_playing_vinyl(s); if let Some(now) = s.playback.song.as_mut() { now.artwork = None } }),
     ("now-playing-no-art-lyrics", now_playing_no_art_lyrics),
     ("player-bar-no-art", player_bar_no_art),

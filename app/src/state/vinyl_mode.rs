@@ -11,6 +11,9 @@
 //! before the answer, or before the whole album, has its header only (`page_held`), so the part
 //! in the library doesn't flash by. For the pins both copies are one album (`same_record`).
 //!
+//! The one way to start elsewhere is the one a turntable has: the arm in full-screen Now Playing
+//! is lifted and put down by hand (`needle_down`). On its rest, the record can be turned over.
+//!
 //! "Turn the record over yourself": the players are given the songs up to the end of the side
 //! only (`PlayQueue::hold_at`), and the music stops there until Play.
 
@@ -71,6 +74,8 @@ pub struct VinylMode {
     replaced: Option<Replaced>,
     /// The side is over and the record waits to be turned over.
     pub side_over: bool,
+    /// The arm was put on its rest (`needle_off`).
+    pub(super) needle_off: bool,
     singles: RefCell<Option<(SinglesKey, Rc<HashSet<String>>)>>,
     /// The queue as it was when the mode went on (`bring_back_queue`).
     before: Option<PlayQueue>,
@@ -427,6 +432,94 @@ impl State {
         if let Some(next) = self.next_allowed() {
             self.begin_current(next);
         }
+    }
+
+    // ---------------------------------------------------------------- the arm, by hand
+
+    /// The arm was lifted off the record: the music stops.
+    pub fn lift_needle(&mut self) {
+        if self.playback.state.is_active() {
+            self.pause();
+        }
+    }
+
+    /// The arm was put on its rest: the music stays paused where it was.
+    pub fn rest_needle(&mut self) {
+        self.lift_needle();
+        self.vinyl_state.needle_off = true;
+    }
+
+    /// The arm is on its rest, until something plays.
+    pub fn needle_off(&self) -> bool {
+        self.vinyl_state.needle_off && self.playback.song.is_some() && !self.playback.state.is_active()
+    }
+
+    /// The needle was put down by hand, `into` seconds into the song `cut` of the side that is
+    /// up, and the music goes on from there. A song that can't be played is passed over; false
+    /// when none after it on the side can.
+    pub fn needle_down(&mut self, cut: usize, into: f64) -> bool {
+        let Some(song) = self.playback.song.clone() else { return false };
+        let rec = crate::vinyl::Record::of(&self.queue, &song, 0.0, 0.0);
+        if rec.is_album() {
+            let last = rec.index(rec.side, rec.sides[rec.side].len() - 1);
+            let here = rec.index(rec.side, cut).min(last);
+            let Some(i) = self.first_that_plays(here..=last) else {
+                self.toast = Some(self.unavailable_toast(&self.queue.context[here]));
+                return false;
+            };
+            if i != self.queue.pos {
+                let Some(song) = self.queue.go_to(i) else { return false };
+                self.begin_current_at(song, if i == here { into } else { 0.0 });
+                return true;
+            }
+        }
+        self.go_on_at(song, into);
+        true
+    }
+
+    /// The needle is put back where it was lifted, and the music goes on.
+    pub fn needle_back(&mut self) {
+        let Some(song) = self.playback.song.clone() else { return };
+        if self.side_over() || self.needle_off() {
+            return;
+        }
+        if self.resume.is_some() || self.playback.state == PlayState::Paused {
+            return self.play();
+        }
+        self.begin_current_at(song, self.playback.position_now()); // its pause isn't confirmed yet
+    }
+
+    /// The song that is on goes on, `at` seconds in.
+    fn go_on_at(&mut self, song: Song, at: f64) {
+        // Over (the song, or its side), or its pause isn't confirmed yet: it is started again
+        // there. (Not a station's song: that would end the station.)
+        let again = self.side_over() || self.playback.state != PlayState::Paused && self.queue.station.is_none();
+        if again && self.resume.is_none() {
+            return self.begin_current_at(song, at);
+        }
+        self.seek_anyway(at);
+        self.play();
+    }
+
+    /// The record is turned over: at the end of its side, or with the arm on its rest at any time.
+    /// The other side plays from its start; after the last side comes the first.
+    pub fn turn_record(&mut self) {
+        if self.side_over() {
+            return self.turn_over();
+        }
+        let Some(song) = self.playback.song.clone() else { return };
+        let rec = crate::vinyl::Record::of(&self.queue, &song, 0.0, 0.0);
+        let n = rec.sides.len();
+        let first = (1..n).map(|k| (rec.side + k) % n).find_map(|side| {
+            self.first_that_plays(rec.index(side, 0)..=rec.index(side, rec.sides[side].len() - 1))
+        });
+        if let Some(song) = first.and_then(|i| self.queue.go_to(i)) {
+            self.begin_current(song);
+        }
+    }
+
+    fn first_that_plays(&self, mut songs: std::ops::RangeInclusive<usize>) -> Option<usize> {
+        songs.find(|&i| self.queue.context.get(i).is_some_and(|s| s.playable && !self.is_blocked(s)))
     }
 
     // ---------------------------------------------------------------- which albums

@@ -30,6 +30,10 @@ pub const OUTER: f32 = 0.955;
 /// Where the last one is.
 pub const INNER: f32 = 0.43;
 pub const LABEL: f32 = 0.335;
+/// A needle put down by hand further out than this is beside the record.
+const RIM: f32 = 1.05;
+/// How near the gap before a song it finds the gap: 25 minutes are only as wide as a hand.
+const GAP: f32 = 0.014;
 pub const HOLE: f32 = 0.0225;
 
 /// One song on a record.
@@ -118,6 +122,30 @@ impl Record {
             return None;
         }
         self.ends(self.side).iter().position(|end| r >= radius_at(*end) - 1e-4)
+    }
+
+    /// Where the needle is when it is put down by hand `r` from the middle: the song of the side
+    /// that is up, and the seconds into it. On the edge it is the start of the side, on the gap
+    /// before a song (or nearly) that song's. None: beside the record.
+    pub fn put_down(&self, r: f32) -> Option<(usize, f64)> {
+        if r > RIM {
+            return None;
+        }
+        let r = r.clamp(INNER, OUTER);
+        let ends = self.ends(self.side);
+        let start = |i: usize| radius_at(if i == 0 { 0.0 } else { ends[i - 1] });
+        let off = |i: usize| (start(i) - r).abs();
+        if let Some(i) = (0..ends.len()).filter(|&i| off(i) <= GAP).min_by(|&a, &b| off(a).total_cmp(&off(b))) {
+            return Some((i, 0.0));
+        }
+        let cut = self.cut_at(r).unwrap_or(ends.len() - 1);
+        let into = ((start(cut) - r) / (OUTER - INNER)) as f64 * self.side_secs();
+        Some((cut, into.clamp(0.0, (self.sides[self.side][cut].secs - 1.0).max(0.0))))
+    }
+
+    /// Which song of the album the song `cut` of `side` is.
+    pub fn index(&self, side: usize, cut: usize) -> usize {
+        self.sides[..side].iter().map(Vec::len).sum::<usize>() + cut
     }
 }
 
@@ -696,6 +724,32 @@ mod tests {
                 last = r;
             }
         }
+    }
+
+    /// A needle put down by hand plays what `needle` would show there; near a gap, the song after it.
+    #[test]
+    fn the_needle_put_down_by_hand() {
+        let secs = [200.0, 300.0, 240.0, 400.0];
+        for (pos, at) in [(0, 60.0), (1, 150.0), (2, 100.0), (3, 200.0), (3, 340.0)] {
+            let rec = record(&queue(&secs, pos), at, 0.0);
+            let (cut, into) = record(&queue(&secs, 0), 0.0, 0.0).put_down(rec.needle()).unwrap();
+            assert_eq!(cut, pos);
+            assert!((into - at).abs() < 0.1, "{into} for {at}");
+        }
+        let rec = record(&queue(&secs, 2), 50.0, 0.0);
+        let gap = radius_at(500.0 / 1140.0);
+        for (r, want) in [
+            (OUTER, Some((0, 0.0))), (1.0, Some((0, 0.0))), (1.2, None), (OUTER - 0.01, Some((0, 0.0))),
+            (gap, Some((2, 0.0))), (gap + 0.01, Some((2, 0.0))), (gap - 0.01, Some((2, 0.0))),
+            // Not on the label: the last second of the side.
+            (INNER, Some((3, 399.0))), (0.1, Some((3, 399.0))),
+        ] {
+            assert_eq!(rec.put_down(r), want, "{r}");
+        }
+        assert_eq!(rec.put_down(gap + 0.03).unwrap().0, 1);
+        // A single: anywhere in its song.
+        let single = Record::of(&PlayQueue::default(), &queue(&secs, 0).context[0], 0.0, 200.0);
+        assert_eq!(single.put_down((OUTER + INNER) / 2.0).map(|(cut, into)| (cut, into.round())), Some((0, 100.0)));
     }
 
     #[test]

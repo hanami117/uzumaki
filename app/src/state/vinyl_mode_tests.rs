@@ -898,3 +898,90 @@ fn the_whole_album_is_read_from_disk_before_apple_is_asked() {
     s.apply_cached_collection("77".into(), Some(Stored { saved_at: cache::now_secs(), data: found }));
     assert_eq!((&s.route, asked(&s, "/albums/77")), (&open("77"), 1), "recent enough");
 }
+
+/// The arm, moved by hand: the only way to start elsewhere, and only on the side that is up.
+#[test]
+fn the_needle_is_put_down_where_the_hand_puts_it() {
+    let at = |s: &State| (title(s).to_string(), s.playback.position_now().round());
+    let mut s = by_hand(|_| {});
+    let side = s.queue.hold_at.unwrap() + 1;
+    assert!(s.needle_down(3, 42.0));
+    assert_eq!((at(&s), s.queue.pos), (("A-3".into(), 42.0), 3));
+    assert_eq!((s.queue.hold_at, s.queue.up_next_len()), (Some(side - 1), 10 - 1 - 3), "the rest of the record follows, to the end of the side");
+    assert!(s.toast.is_none());
+    // Back to the first song; the buttons still don't.
+    assert!(s.needle_down(0, 0.0));
+    assert_eq!(at(&s), ("A-0".into(), 0.0));
+    s.next();
+    s.seek_to(0.5);
+    assert_eq!((at(&s), s.toast.as_deref()), (("A-0".into(), 0.0), Some(NO_SKIPPING)));
+    // In the same song it only moves the player.
+    s.playback.local = true;
+    s.starting = None;
+    s.playback.state = PlayState::Paused;
+    s.local_sent.borrow_mut().clear();
+    assert!(s.needle_down(0, 100.0));
+    assert_eq!(*s.local_sent.borrow(), ["seek 100", "resume"]);
+    // Past the end of the side there is nothing.
+    s.needle_down(99, 0.0);
+    assert_eq!(s.queue.pos, side - 1);
+}
+
+#[test]
+fn the_needle_on_a_greyed_song_plays_the_next_one() {
+    let mut s = by_hand(|c| c.tracks[1].playable = false);
+    assert!(s.needle_down(1, 60.0));
+    assert_eq!((title(&s), s.playback.position_now().round()), ("A-2", 0.0));
+    let mut s = by_hand(|c| c.tracks[1..].iter_mut().for_each(|t| t.playable = false));
+    assert!(!s.needle_down(2, 0.0));
+    assert_eq!(title(&s), "A-0");
+    assert!(s.toast.is_some());
+}
+
+#[test]
+fn a_side_that_is_over_can_be_played_again() {
+    let mut s = by_hand(|_| {});
+    let side = s.queue.hold_at.unwrap() + 1;
+    hear(&mut s, 1..side);
+    play_out(&mut s);
+    assert!(s.side_over());
+    // From the start of the last song that was heard, then from its first.
+    assert!(s.needle_down(side - 1, 0.0));
+    assert_eq!((s.side_over(), s.queue.pos, s.playback.position_now().round()), (false, side - 1, 0.0));
+    s.needle_down(0, 0.0);
+    assert_eq!((title(&s), s.queue.hold_at), ("A-0", Some(side - 1)));
+}
+
+#[test]
+fn with_the_arm_on_its_rest_the_record_can_be_turned_over() {
+    let mut s = by_hand(|_| {});
+    let side = s.queue.hold_at.unwrap() + 1;
+    s.playback.state = PlayState::Playing;
+    s.playback.position = 30.0;
+    s.rest_needle();
+    assert!(!s.needle_off(), "until the pause has come");
+    s.playback.set_state(PlayState::Paused);
+    assert!(s.needle_off());
+    s.turn_record();
+    assert_eq!((title(&s), s.queue.pos, s.needle_off()), (format!("A-{side}").as_str(), side, false));
+    s.turn_record();
+    assert_eq!(title(&s), "A-0", "after the last side comes the first");
+    // Play puts the needle back where it was.
+    s.playback.set_state(PlayState::Paused);
+    s.rest_needle();
+    s.play();
+    assert!(!s.needle_off());
+}
+
+#[test]
+fn a_playback_resumed_from_the_last_run_takes_the_needle_too() {
+    let mut s = by_hand(|_| {});
+    s.starting = None;
+    s.playback.set_state(PlayState::Paused);
+    s.resume = Some(crate::state::resume::Pending::default());
+    s.needle_down(0, 90.0);
+    assert_eq!((title(&s), s.playback.position_now().round(), s.resume.is_some()), ("A-0", 90.0, false), "and plays");
+    s.resume = Some(crate::state::resume::Pending::default());
+    s.needle_down(2, 10.0);
+    assert_eq!((title(&s), s.playback.position_now().round(), s.resume.is_some()), ("A-2", 10.0, false));
+}

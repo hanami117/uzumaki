@@ -659,6 +659,14 @@ impl PlayQueue {
         Some(song)
     }
 
+    /// Song `i` of the list, before or after the one playing: the needle was put down on it.
+    pub fn go_to(&mut self, i: usize) -> Option<Song> {
+        let song = self.context.get(i).cloned()?;
+        self.user_playing = None;
+        (self.pos, self.base) = (i, i);
+        Some(song)
+    }
+
     pub fn step_back(&mut self) -> Option<Song> {
         if self.pos == 0 {
             return None;

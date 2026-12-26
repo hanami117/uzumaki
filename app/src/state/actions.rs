@@ -276,7 +276,7 @@ impl State {
             return;
         }
         self.resume = None;
-        self.vinyl_state.side_over = false;
+        (self.vinyl_state.side_over, self.vinyl_state.needle_off) = (false, false);
         self.pending_play = None; // a newer click than the album or playlist still loading
         if !followed {
             self.airplay_song_change();
@@ -584,6 +584,7 @@ impl State {
 
     /// Resumes (or, for a local file that ended, plays it again from the start).
     pub fn play(&mut self) {
+        self.vinyl_state.needle_off = false;
         if self.side_over() {
             return self.turn_over();
         }
@@ -1070,6 +1071,11 @@ impl State {
             self.playback.seek_preview = None;
             return;
         }
+        self.seek_anyway(seconds);
+    }
+
+    /// `seek_seconds`, also in vinyl mode.
+    pub(super) fn seek_anyway(&mut self, seconds: f64) {
         if self.resume.is_some() {
             return self.seek_resumed(seconds);
         }

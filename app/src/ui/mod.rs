@@ -183,7 +183,7 @@ pub(crate) const MENU_ITEM_H: f32 = menu::ITEM_H;
 pub use lists::songs as page_songs;
 pub use new_playlist::{open as new_playlist_open, open_edit as edit_playlist_open, set_here as new_playlist_here};
 pub use now_playing::{close as close_now_playing, open as open_now_playing};
-pub use now_playing::{scene_clip, scene_np_cover_only, scene_np_motion, scene_np_interlude, scene_np_intro, scene_np_lines_only, scene_np_unsynced, scene_np_words};
+pub use now_playing::{vinyl::scene_arm_held, scene_clip, scene_np_cover_only, scene_np_motion, scene_np_interlude, scene_np_intro, scene_np_lines_only, scene_np_unsynced, scene_np_words};
 
 /// Page horizontal padding.
 pub const PAGE_PX: f32 = 32.0;
