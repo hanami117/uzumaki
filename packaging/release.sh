@@ -15,8 +15,8 @@
 #                                    the DMG with --assets on the Mac.
 #
 # Before: the version in Cargo.toml's [workspace.package] and bridge/package.json, the build
-# number in BUILD, a CHANGELOG.md section "## [<version>]", everything committed, and an
-# annotated tag on HEAD:
+# number in BUILD, a CHANGELOG.md section "## [<version>]", a <release> line in
+# assets/io.github.hanami117.uzumaki.metainfo.xml, everything committed, and an annotated tag on HEAD:
 #   git tag -a v<version> -m "Uzumaki <version>"                         (build 1)
 #   git tag -a v<version>-<build> -m "Uzumaki <version> (build <build>)"  (build 2 and up)
 # The build number goes up when the packages are rebuilt without code changes (e.g. a new
@@ -87,6 +87,8 @@ if [[ $(printf '%s\n%s\n' "${version%%-*}" "$min_supported" | sort -t. -k1,1n -k
 fi
 grep -q "\"version\": \"$version\"" bridge/package.json || die "bridge/package.json's version isn't $version"
 grep -q "^## \[$version\]" CHANGELOG.md || die "CHANGELOG.md has no '## [$version]' section"
+metainfo=assets/io.github.hanami117.uzumaki.metainfo.xml
+grep -qF "<release version=\"$version\"" "$metainfo" || die "$metainfo has no <release version=\"$version\">"
 
 [[ -z $(git status --porcelain) ]] || die "the working tree isn't clean (commit or stash first):
 $(git status --short)"

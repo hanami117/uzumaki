@@ -37,7 +37,7 @@
 #   usr/lib/uzumaki/bridge/                   the playback bridge with castLabs Electron
 #   usr/lib/uzumaki/cliairplay                the AirPlay helper (GPL-3.0; airplay/src/helper.rs finds
 #                                             it beside the binary; uzumaki-bin installs it from here)
-#   usr/share/applications, icons/hicolor, uzumaki/icons/<variant>, licenses/uzumaki
+#   usr/share/applications, metainfo, icons/hicolor, uzumaki/icons/<variant>, licenses/uzumaki
 #                                             (licenses/uzumaki/CLIAIRPLAY_LICENSE.txt: the helper's note)
 #
 # Tool choice: appimagetool with a hand-picked library list, not linuxdeploy. linuxdeploy copies
@@ -152,6 +152,10 @@ unexpected=$(for bin in "$lib/uzumaki" "$lib/uzu" "$lib/cliairplay"; do patchelf
 
 install -Dm644 "assets/$APP_ID.desktop" "$appdir/usr/share/applications/$APP_ID.desktop"
 cp "assets/$APP_ID.desktop" "$appdir/$APP_ID.desktop"
+# What app catalogs show about us (sources up to 0.6.0 have none).
+if [[ -f assets/$APP_ID.metainfo.xml ]]; then
+    install -Dm644 "assets/$APP_ID.metainfo.xml" "$appdir/usr/share/metainfo/$APP_ID.metainfo.xml"
+fi
 for icon in assets/icons/hicolor/*/apps/"$APP_ID".png; do
     size=$(basename "$(dirname "$(dirname "$icon")")")
     install -Dm644 "$icon" "$appdir/usr/share/icons/hicolor/$size/apps/$APP_ID.png"

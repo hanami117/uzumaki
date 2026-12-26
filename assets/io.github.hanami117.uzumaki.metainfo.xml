@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what app catalogs and software centres show about Uzumaki.
+     Goes into the AppImage as usr/share/metainfo/ (packaging/appimage/build.sh).
+     Each version needs its <release> line below; packaging/release.sh checks it.
+     The screenshots are site/assets/metainfo/: keep those addresses, released files point at them.
+     Check: appstreamcli validate assets/io.github.hanami117.uzumaki.metainfo.xml -->
+<component type="desktop-application">
+  <id>io.github.hanami117.uzumaki</id>
+  <name>Uzumaki</name>
+  <summary>Play Apple Music and your own music files</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.hanami117">
+    <name>hanami117</name>
+  </developer>
+
+  <description>
+    <p>
+      Uzumaki gives you Apple Music in its own window instead of a browser tab: your library, your
+      playlists, synced lyrics and your own music files, in one fast app that works with your media
+      keys and your terminal. It is written in Rust and drawn on the GPU.
+    </p>
+    <ul>
+      <li>Your whole Apple Music library, kept on disk so you can browse it offline</li>
+      <li>Synced lyrics in full screen or in a side panel, with romaji and translations when Apple has them</li>
+      <li>Your own music files and your Subsonic server, in the same queue as Apple Music</li>
+      <li>Vinyl mode: whole albums only, played on a turntable</li>
+      <li>AirPlay speakers and Chromecast</li>
+      <li>Listening stats and a yearly recap, kept on your computer only</li>
+      <li>Media keys, a tray icon, and uzu, a command line and terminal player</li>
+    </ul>
+    <p>
+      Streaming needs an Apple Music subscription and plays at 256 kbps AAC; lossless and Dolby Atmos
+      are not available. Your own files play without a subscription. Uzumaki is a public beta.
+    </p>
+    <p>
+      Uzumaki is an independent project. It is not affiliated with or endorsed by Apple. Apple Music
+      is a trademark of Apple Inc.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.hanami117.uzumaki.desktop</launchable>
+
+  <!-- PNG, because the AppImage catalog asks for it. Made-up albums and artists only. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>An album with synced lyrics beside it</caption>
+      <image type="source" width="1360" height="860">https://getuzumaki.app/assets/metainfo/album.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Vinyl mode, with the lyrics beside the record</caption>
+      <image type="source" width="1600" height="900">https://getuzumaki.app/assets/metainfo/vinyl-mode.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Your own music files, next to Apple Music</caption>
+      <image type="source" width="1360" height="860">https://getuzumaki.app/assets/metainfo/local-files.png</image>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://getuzumaki.app</url>
+  <url type="bugtracker">https://github.com/hanami117/uzumaki/issues</url>
+  <url type="vcs-browser">https://github.com/hanami117/uzumaki</url>
+  <url type="donation">https://ko-fi.com/hanami117</url>
+
+  <releases>
+    <release version="0.6.0" date="2026-12-26">
+      <url type="details">https://github.com/hanami117/uzumaki/releases/tag/v0.6.0</url>
+    </release>
+    <release version="0.5.1" date="2026-12-26">
+      <url type="details">https://github.com/hanami117/uzumaki/releases/tag/v0.5.1</url>
+    </release>
+    <release version="0.5.0" date="2026-12-09">
+      <url type="details">https://github.com/hanami117/uzumaki/releases/tag/v0.5.0</url>
+    </release>
+  </releases>
+</component>
