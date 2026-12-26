@@ -174,7 +174,9 @@ fn the_reported_artist_renders_on_macos() {
 fn loading_is_quick() {
     let fonts = load();
     log(&fonts);
-    assert!(fonts.took.as_millis() < 500, "{:?}", fonts.took);
+    // A shared build machine is slower: Windows on GitHub took 605 ms once.
+    let limit = if std::env::var_os("CI").is_some() { 2000 } else { 500 };
+    assert!(fonts.took.as_millis() < limit, "{:?}", fonts.took);
 }
 
 /// A cmap too tight to cut in place: the copy has the cut table appended and its record moved;

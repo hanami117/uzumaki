@@ -1120,8 +1120,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let mut s = State::offline();
-        let a = song("file:///m/a.flac", "A");
-        let b = song("file:///m/b.flac", "B");
+        // A full path has a drive on Windows; without one it is taken from the playlist's folder.
+        let m = if cfg!(windows) { "C:/m" } else { "/m" };
+        let a = song(&format!("file://{m}/a.flac"), "A");
+        let b = song(&format!("file://{m}/b.flac"), "B");
         s.local_lib.songs = vec![a.clone(), b.clone()];
         s.local_lib.loaded = true;
         s.local_lib.generation += 1;
@@ -1131,7 +1133,7 @@ mod tests {
         s.export_m3u8(&c, &file);
         assert_eq!(s.toast.as_deref(), Some("Exported 2 songs to Road trip.m3u8 (1 Apple Music song left out)"));
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.starts_with("#EXTM3U\n") && text.contains("/m/a.flac\n") && !text.contains("Apple song"), "{text}");
+        assert!(text.starts_with("#EXTM3U\n") && text.contains(&format!("{m}/a.flac\n")) && !text.contains("Apple song"), "{text}");
         // Back in, with a line for a file that isn't in the music folders.
         std::fs::write(&file, format!("{text}/elsewhere/x.mp3\n")).unwrap();
         let back = s.import_m3u8(&file).expect("imported");
