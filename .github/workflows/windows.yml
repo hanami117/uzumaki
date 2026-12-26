@@ -82,7 +82,7 @@ jobs:
         id: node
         continue-on-error: ${{ env.PROBE == 'true' }}
         shell: bash
-        run: node --test bridge/signin.test.js bridge/storefront.test.js
+        run: node --test bridge/signin.test.js bridge/storefront.test.js bridge/restricted.test.js
 
       - name: Release build
         run: cargo build --release --locked -p uzumaki -p uzumaki-ctl

@@ -78,8 +78,9 @@ pub enum Event {
     /// While capturing: the playing song's file comes from another host without CORS (an uploaded
     /// song whose CORS load failed), so the tap gets silence for it.
     AirPlayTainted,
-    /// Whether the account has content restrictions on, as MusicKit knows it (newer bridges). A
-    /// hint only: the player's CONTENT_RESTRICTED error is what the app can rely on.
+    /// Whether the account has content restrictions on, as MusicKit knows it (newer bridges): once
+    /// after `Ready`, then on every change. The first answer can be the last session's, corrected
+    /// a moment later. `false` alone is only a hint: a refusal (CONTENT_RESTRICTED) outweighs it.
     Restricted(bool),
     Error(String),
     /// The page's network came back (`online`): lists that failed can be asked again.

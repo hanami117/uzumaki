@@ -2,7 +2,8 @@
 //! refuses such songs with `[mk-007] CONTENT_RESTRICTED`. That is Apple's rule and we keep to it:
 //! nothing here tries to play around it. The app says so in plain words once per session, skips on
 //! to the next song that can play (a few in a row at most), and from the first refusal on treats
-//! every explicit song as unplayable: dimmed, never queued for the bridge, passed over.
+//! every explicit song as unplayable: dimmed, never queued for the bridge, passed over. That ends
+//! as soon as MusicKit says the account allows them after all, or an explicit song simply plays.
 
 use super::*;
 
@@ -42,12 +43,39 @@ impl State {
         self.explicit_blocked && song.explicit
     }
 
-    /// MusicKit's `restricted` flag (see `Event::Restricted`). Only ever switches the rule on:
-    /// Apple's Screen Time restriction may not show in it, so `false` proves nothing.
+    /// MusicKit's `restricted` flag (see `Event::Restricted`). Its first word after a start can be
+    /// the last session's answer, taken back once MusicKit has read the account: going from `true`
+    /// to `false` lifts the rule. A `false` that takes nothing back proves nothing (Apple's Screen
+    /// Time restriction may not show in the flag), so what a refusal taught stays.
     pub(super) fn restrictions_known(&mut self, restricted: bool) {
+        let was = std::mem::replace(&mut self.restricted_flag, restricted);
         if restricted {
             self.block_explicit();
+        } else if was {
+            self.allow_explicit();
         }
+    }
+
+    /// A time report `current` seconds into MusicKit's song: a song Apple itself rates explicit is
+    /// heard, so the account allows them, whatever made us think otherwise. Returns whether that
+    /// changed anything.
+    pub(super) fn explicit_played(&mut self, current: f64) -> bool {
+        let heard = self.on_explicit && self.playback.state == PlayState::Playing && current > 0.0;
+        let lift = heard && self.explicit_blocked;
+        if lift {
+            self.allow_explicit();
+        }
+        lift
+    }
+
+    fn allow_explicit(&mut self) {
+        if !self.explicit_blocked {
+            return;
+        }
+        self.explicit_blocked = false;
+        self.queue.block_explicit = false;
+        self.restricted_told = false; // should it be refused again, that is news
+        self.sync_upcoming(); // the explicit songs held back so far
     }
 
     fn block_explicit(&mut self) {
@@ -179,8 +207,58 @@ mod tests {
         s.apply_msg(Msg::Bridge(Event::Restricted(true)));
         assert_eq!(s.queue.upcoming_ids(), ["3"]);
         assert_eq!(s.queue.cycle_ids(), Some(vec!["1".to_string(), "3".to_string()]));
+    }
+
+    /// Issue #5: MusicKit starts with the answer stored before the setting was changed, then reads
+    /// the account.
+    #[test]
+    fn an_old_answer_taken_back_lifts_the_rule() {
+        let mut s = State::offline();
+        s.play_list(&[explicit("1"), explicit("2"), explicit("3")], 0, "");
+        s.apply_msg(Msg::Bridge(Event::Restricted(true)));
+        assert!(s.is_blocked(&explicit("1")));
+        assert_eq!(s.queue.upcoming_ids(), Vec::<String>::new());
         s.apply_msg(Msg::Bridge(Event::Restricted(false)));
-        assert!(s.explicit_blocked, "a false flag proves nothing");
+        assert!(!s.is_blocked(&explicit("1")));
+        assert_eq!(s.queue.upcoming_ids(), ["2", "3"], "the album plays on");
+        s.play_list(&[explicit("4"), explicit("5")], 0, "");
+        assert_eq!(s.queue.upcoming_ids(), ["5"], "so does the next one");
+    }
+
+    #[test]
+    fn a_false_flag_does_not_undo_a_refusal() {
+        let mut s = State::offline();
+        s.apply_msg(Msg::Bridge(Event::Restricted(false)));
+        s.play_list(&[explicit("1"), song("2")], 0, "");
+        s.apply_msg(refused("1"));
+        s.apply_msg(Msg::Bridge(Event::Restricted(false))); // a page reload says it again
+        assert!(s.explicit_blocked, "Screen Time may not show in the flag");
+    }
+
+    #[test]
+    fn an_explicit_song_that_plays_lifts_the_rule() {
+        let time = |current| Msg::Bridge(Event::Time { current, duration: 200.0 });
+        let mut s = State::offline();
+        s.play_list(&[explicit("1"), song("2")], 0, "");
+        s.apply_msg(refused("1"));
+        let (now, playing) = (|x| Msg::Bridge(Event::NowPlaying(Some(x))), || Msg::Bridge(Event::PlayState(PlayState::Playing)));
+        s.apply_msg(now(song("2")));
+        s.apply_msg(playing());
+        s.apply_msg(time(3.0));
+        assert!(s.explicit_blocked, "a clean song says nothing");
+        s.play_list(&[explicit("3"), explicit("4")], 0, ""); // the row pressed all the same
+        s.apply_msg(now(explicit("3")));
+        s.apply_msg(time(3.0));
+        assert!(s.explicit_blocked, "still loading");
+        s.apply_msg(playing());
+        s.apply_msg(time(0.0));
+        assert!(s.explicit_blocked, "nothing heard yet");
+        s.apply_msg(time(1.0));
+        assert!(!s.explicit_blocked);
+        assert_eq!(s.queue.upcoming_ids(), ["4"]);
+        s.toast = None;
+        s.apply_msg(refused("3"));
+        assert_eq!(s.toast.as_deref(), Some(NOTICE), "refused again: said again");
     }
 
     #[test]
