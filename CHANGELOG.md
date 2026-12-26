@@ -9,6 +9,11 @@ takes each release's notes from its section here.
 - **The AppImage describes itself.** It carries AppStream metadata, so app catalogs can show what Uzumaki is, with
   screenshots of the app.
 
+### Changed
+- **Linux: the System theme is dark only when the desktop asks for dark.** On a desktop that states no preference, which
+  is what GNOME does in its Light style, Uzumaki came up dark; it is light there now, and follows when you switch back
+  from Dark. To keep it dark: Settings → Appearance → Theme → Dark.
+
 ## [0.6.0] - 2026-12-26
 
 Vinyl mode: whole albums only, played on a turntable. There is no skipping, seeking or shuffle; to play another song you move the arm, and at the end of a side you can turn the record over yourself. It is off until you switch it on, and the turntable is there as a style for full-screen Now Playing with every control too. Also, every playlist can be reached in "Add to Playlist" now. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.

@@ -351,6 +351,13 @@ fn main() {
     // Bridge events and replies arrive on its reader thread and go to the UI thread (updates run
     // there even while no window shows), where the state tells the media controls.
     let handle = app.handle();
+    // Linux: whether the desktop asks for dark; a change redraws (Rune does for its own report,
+    // but not when a preference goes away, as from Dark to Light on GNOME).
+    #[cfg(target_os = "linux")]
+    {
+        let handle = handle.clone();
+        native_theme::watch(move || handle.update_if(|_: &mut State, _| true));
+    }
     // Show the library from disk while Electron starts.
     {
         let handle = handle.clone();
