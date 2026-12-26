@@ -5,6 +5,7 @@
 //! parse error reads as "no cache". Writes are atomic (temp file + rename) and run on a background
 //! thread, so the UI thread never waits for disk. Headless runs never create a `Cache`.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,6 +26,10 @@ pub const SONGS: &str = "songs.json";
 pub const ALBUMS: &str = "albums.json";
 pub const PLAYLISTS: &str = "playlists.json";
 pub const SHELVES: &str = "shelves.json";
+/// Vinyl mode: which catalog album each library album is, and how many songs that one has.
+pub const WHOLE_ALBUMS: &str = "whole_albums.json";
+/// The account's own files, beside its albums and playlists: gone when it signs out.
+const PERSONAL: [&str; 5] = [SONGS, ALBUMS, PLAYLISTS, SHELVES, WHOLE_ALBUMS];
 /// Whether the last session was signed in (so the library can show before Electron is up).
 pub const SESSION: &str = "session.json";
 
@@ -58,6 +63,7 @@ pub struct Cached {
     pub albums: Option<Vec<Collection>>,
     pub playlists: Option<Vec<Collection>>,
     pub shelves: [Option<Shelf>; 2],
+    pub whole_albums: HashMap<String, Option<(String, u32)>>,
 }
 
 pub fn now_secs() -> u64 {
@@ -171,6 +177,7 @@ impl Cache {
             albums: self.read(ALBUMS).map(|s| s.data),
             playlists: self.read(PLAYLISTS).map(|s| s.data),
             shelves: self.read::<[Option<Shelf>; 2]>(SHELVES).map(|s| s.data).unwrap_or_default(),
+            whole_albums: self.read(WHOLE_ALBUMS).map(|s| s.data).unwrap_or_default(),
         }
     }
 
@@ -216,7 +223,7 @@ impl Cache {
     pub fn forget_personal(&self) {
         let mut account = self.account.lock().unwrap_or_else(PoisonError::into_inner);
         *account += 1;
-        for name in [SONGS, ALBUMS, PLAYLISTS, SHELVES] {
+        for name in PERSONAL {
             let _ = std::fs::remove_file(self.dir.join(name));
         }
         if let Ok(rd) = std::fs::read_dir(self.dir.join("collections")) {
@@ -233,10 +240,10 @@ impl Cache {
     }
 }
 
-/// A file of the account's own data: the library lists, Listen Now's shelves, and library
+/// A file of the account's own data: the library lists, Listen Now's shelves (`PERSONAL`), and library
 /// albums ("l.…") and playlists ("p.…"; catalog ids never start so).
 fn personal_file(name: &str) -> bool {
-    [SONGS, ALBUMS, PLAYLISTS, SHELVES].contains(&name)
+    PERSONAL.contains(&name)
         || name.strip_prefix("collections/").is_some_and(|n| n.starts_with("l.") || n.starts_with("p."))
 }
 

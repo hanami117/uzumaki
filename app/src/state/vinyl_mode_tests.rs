@@ -1,5 +1,6 @@
 use super::*;
 use crate::bridge::Event;
+use crate::cache::{Cached, Stored};
 use crate::local::view::{from_index, tests::track};
 use crate::settings::{MusicSource, StartPage};
 
@@ -212,7 +213,7 @@ fn a_library_album_with_songs_missing_plays_and_shows_as_apples_whole_one() {
     assert_eq!(s.route, Route::Collection { kind: CollectionKind::Album, id: "77".into() });
     // It says how much of it is the library's, and that nothing was added to it.
     let whole = album("77", "A", 10);
-    assert_eq!(s.songs_owned(&whole), Some(3));
+    assert_eq!(s.songs_owned(&whole), Some((3, 10)));
     assert_eq!(s.songs_owned(&album("78", "B", 10)), None, "another album");
     assert!(!s.sent.borrow().iter().any(|r| r.starts_with("POST") || r.contains("library?ids")), "only read: {:?}", s.sent.borrow());
     s.settings.vinyl_mode = false;
@@ -220,7 +221,7 @@ fn a_library_album_with_songs_missing_plays_and_shows_as_apples_whole_one() {
     s.settings.vinyl_mode = true;
     // Once something is added the count may be wrong: gone until the library's album is read again.
     s.apply_msg(Msg::AddedToLibrary { what: "“A”".into(), result: Err("offline".into()) });
-    assert_eq!(s.songs_owned(&whole), Some(3));
+    assert_eq!(s.songs_owned(&whole), Some((3, 10)));
     s.apply_msg(Msg::AddedToLibrary { what: "“A”".into(), result: Ok(()) });
     assert_eq!(s.songs_owned(&whole), None);
     assert_eq!(s.route, Route::Collection { kind: CollectionKind::Album, id: "77".into() });
@@ -635,4 +636,265 @@ fn switched_off_again_during_the_same_song_up_next_is_back() {
     s.play_collection(&album("1", "A", 6), 0);
     s.set_vinyl_mode(false);
     assert_eq!((title(&s), s.queue.up_next_len()), ("A-0", 5), "put on again since: not the old queue");
+}
+
+fn open(id: &str) -> Route {
+    Route::Collection { kind: CollectionKind::Album, id: id.into() }
+}
+
+fn landed(s: &mut State, c: Collection) {
+    s.apply_msg(Msg::Collection { id: c.id.clone(), result: Ok((c, None)) });
+}
+
+fn known(s: &mut State, id: &str, whole: Option<(&str, u32)>) {
+    s.apply_msg(Msg::WholeAlbum { id: id.into(), result: Ok(whole.map(|(id, n)| (id.to_string(), n))) });
+}
+
+fn asked(s: &State, path: &str) -> usize {
+    s.sent.borrow().iter().filter(|r| r.contains(path)).count()
+}
+
+/// Vinyl mode with the library album l.1 "A" in the library's list, by 3 songs.
+fn with_part() -> State {
+    let mut s = vinyl();
+    let mut listed = album("l.1", "A", 3);
+    listed.tracks.clear();
+    (s.library_albums.items, s.library_albums.load) = (vec![listed], Load::Ready(()));
+    s.sent.borrow_mut().clear();
+    s
+}
+
+#[test]
+fn the_part_in_the_library_doesnt_flash_by_before_the_whole_album() {
+    let cover = |url: &str| Some(Artwork { template: url.into(), bg: None });
+    let shown = |s: &State| crate::ui::page_songs(s).len();
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    // Both are asked for at once, and the header shows from the library's list.
+    assert_eq!((asked(&s, "/library/albums/l.1/catalog"), asked(&s, "/library/albums/l.1 ")), (1, 1), "{:?}", s.sent.borrow());
+    assert!(s.page_held("l.1"));
+    assert_eq!(s.page_collection("l.1").map(|c| c.title.as_str()), Some("A"));
+    // The answer comes first: the whole album is asked for without waiting for the library's songs.
+    known(&mut s, "l.1", Some(("77", 10)));
+    assert_eq!(asked(&s, "/albums/77"), 1);
+    assert_eq!(s.songs_owned(s.page_collection("l.1").unwrap()), Some((3, 10)));
+    landed(&mut s, Collection { artwork: cover("library"), ..album("l.1", "A", 3) });
+    assert_eq!((s.page_held("l.1"), shown(&s), &s.route), (true, 0, &open("l.1")), "not the three songs");
+    assert_eq!(asked(&s, "/albums/77"), 1, "once");
+    let key = s.page_key("l.1").to_string();
+    landed(&mut s, Collection { artwork: cover("catalog"), ..album("77", "A", 10) });
+    assert_eq!((&s.route, shown(&s), s.hold_left()), (&open("77"), 10, None));
+    // The same page to the view, with the cover it had.
+    let whole = s.page_collection("77").unwrap();
+    assert_eq!((s.page_key("77"), s.cover_of(whole)), (key.as_str(), cover("library").as_ref()));
+    // Opened by itself later (from search), it is its own page with its own cover.
+    s.navigate(Route::Search);
+    s.navigate(open("77"));
+    let whole = s.page_collection("77").unwrap();
+    assert_eq!((s.page_key("77"), s.cover_of(whole)), ("77", cover("catalog").as_ref()));
+    assert_eq!(s.songs_owned(whole), Some((3, 10)));
+}
+
+#[test]
+fn a_play_pressed_before_the_songs_are_in_plays_the_whole_album() {
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    let c = s.page_collection("l.1").cloned().unwrap();
+    s.play_collection(&c, 0);
+    landed(&mut s, album("l.1", "A", 3));
+    known(&mut s, "l.1", Some(("77", 10)));
+    assert_eq!(title(&s), "");
+    landed(&mut s, album("77", "A", 10));
+    assert_eq!((title(&s), s.queue.context.len(), &s.route), ("A-0", 10, &open("77")));
+}
+
+#[test]
+fn a_page_that_is_whole_or_whose_whole_album_doesnt_come_shows_the_librarys_songs() {
+    let shown = |s: &State| crate::ui::page_songs(s).len();
+    // All of it is in the library, Apple has none, or the question failed.
+    for result in [Ok(Some(("77".to_string(), 3))), Ok(None), Err("offline".to_string())] {
+        let mut s = with_part();
+        s.navigate(open("l.1"));
+        landed(&mut s, album("l.1", "A", 3));
+        assert_eq!((s.page_held("l.1"), shown(&s)), (true, 0));
+        s.apply_msg(Msg::WholeAlbum { id: "l.1".into(), result });
+        assert_eq!((s.page_held("l.1"), shown(&s), &s.route), (false, 3, &open("l.1")));
+        s.load_route_data(); // after a failure it is asked again, without hiding them
+        assert_eq!((s.page_held("l.1"), shown(&s)), (false, 3));
+    }
+    // The whole album failed, or the library's copy did (its page then says so).
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    landed(&mut s, album("l.1", "A", 3));
+    known(&mut s, "l.1", Some(("77", 10)));
+    s.apply_msg(Msg::Collection { id: "77".into(), result: Err("offline".into()) });
+    assert_eq!((s.page_held("l.1"), shown(&s)), (false, 3));
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    s.apply_msg(Msg::Collection { id: "l.1".into(), result: Err("offline".into()) });
+    assert!(!s.page_held("l.1"));
+    // Apple can't be asked: nothing to wait for.
+    let mut s = with_part();
+    s.session.bridge_up = false;
+    s.collections.insert("l.1".into(), Load::Ready(album("l.1", "A", 3)));
+    s.navigate(open("l.1"));
+    assert_eq!((s.page_held("l.1"), shown(&s)), (false, 3));
+}
+
+#[test]
+fn a_page_waits_for_the_whole_album_only_so_long() {
+    crate::clock::freeze();
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    crate::clock::advance(HOLD * 2);
+    assert_eq!((s.hold_left(), s.page_held("l.1")), (None, true), "nothing else to show yet");
+    landed(&mut s, album("l.1", "A", 3));
+    assert_eq!(s.hold_left(), Some(HOLD));
+    crate::clock::advance(HOLD);
+    assert_eq!(s.hold_left(), Some(Duration::ZERO));
+    s.show_part(); // as the next frame does
+    assert_eq!((s.hold_left(), crate::ui::page_songs(&s).len()), (None, 3));
+    known(&mut s, "l.1", Some(("77", 10)));
+    assert!(!s.page_held("l.1"), "what shows isn't taken away again");
+    landed(&mut s, album("77", "A", 10));
+    assert_eq!(s.route, open("77"));
+}
+
+#[test]
+fn switching_it_on_doesnt_hide_the_songs_of_the_page_showing() {
+    let mut s = with_part();
+    s.set_vinyl_mode(false);
+    s.navigate(open("l.1"));
+    landed(&mut s, album("l.1", "A", 3));
+    s.set_vinyl_mode(true);
+    assert_eq!((asked(&s, "/l.1/catalog"), s.page_held("l.1"), crate::ui::page_songs(&s).len()), (1, false, 3));
+    known(&mut s, "l.1", Some(("77", 10)));
+    assert!(!s.page_held("l.1"));
+    landed(&mut s, album("77", "A", 10));
+    assert_eq!(s.route, open("77"));
+}
+
+#[test]
+fn an_answer_from_an_earlier_session_opens_the_whole_album_at_once() {
+    let saved = |whole: Whole| Cached { authorized: true, whole_albums: HashMap::from([("l.1".to_string(), whole)]), ..Default::default() };
+    let ten = Some(("77".to_string(), 10));
+    // From the disk: both pages are there before the bridge is.
+    let mut s = State::offline();
+    s.settings.vinyl_mode = true;
+    s.apply_cached(saved(ten.clone()));
+    s.navigate(open("l.1"));
+    s.apply_cached_collection("l.1".into(), Some(Stored { saved_at: cache::now_secs(), data: album("l.1", "A", 3) }));
+    assert!(!s.page_held("l.1"), "offline without the whole album: the library's songs");
+    let mut s = State::offline();
+    s.settings.vinyl_mode = true;
+    s.apply_cached(saved(ten.clone()));
+    s.collections.insert("77".into(), Load::Ready(album("77", "A", 10)));
+    s.navigate(open("l.1"));
+    assert!(s.page_held("l.1"));
+    s.apply_cached_collection("l.1".into(), Some(Stored { saved_at: 0, data: album("l.1", "A", 3) }));
+    assert_eq!((&s.route, s.songs_owned(&album("77", "A", 10))), (&open("77"), Some((3, 10))));
+    assert!(s.sent.borrow().is_empty());
+    // Once Apple can be asked, the library's old copy is checked behind the page, once.
+    s.session.bridge_up = true;
+    s.load_route_data();
+    s.load_route_data();
+    assert_eq!(asked(&s, "/library/albums/l.1 "), 1, "{:?}", s.sent.borrow());
+    landed(&mut s, album("l.1", "A", 5));
+    assert_eq!(s.songs_owned(&album("77", "A", 10)), Some((5, 10)));
+
+    // Signed in: the whole album is asked for at once, and the answer checked beside it, once.
+    let mut s = vinyl();
+    s.apply_cached(saved(ten));
+    s.sent.borrow_mut().clear();
+    s.navigate(open("l.1"));
+    assert_eq!((asked(&s, "/l.1/catalog"), asked(&s, "/albums/77")), (1, 1), "{:?}", s.sent.borrow());
+    landed(&mut s, album("77", "A", 10));
+    landed(&mut s, album("l.1", "A", 3));
+    assert_eq!(s.route, open("77"));
+    known(&mut s, "l.1", Some(("77", 10)));
+    s.back();
+    s.navigate(open("l.1"));
+    assert_eq!((&s.route, asked(&s, "/l.1/catalog")), (&open("77"), 1));
+    // Another account's answers go.
+    s.drop_account();
+    assert!(s.vinyl_state.whole.is_empty() && s.vinyl_state.asked.is_empty());
+}
+
+#[test]
+fn an_album_has_one_pin_whichever_copy_it_was_pinned_from() {
+    let pins = |s: &State| s.settings.pins.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    let whole = album("77", "A", 10);
+    // From the whole album's page, the library's copy is pinned: it opens there again, and in the
+    // normal mode the user's own songs do.
+    let mut s = with_part();
+    known(&mut s, "l.1", Some(("77", 10)));
+    s.pin_collection(&whole);
+    assert_eq!(pins(&s), ["l.1"]);
+    assert!(s.is_pinned("l.1") && s.is_pinned("77") && !s.is_pinned("78"));
+    s.pin_collection(&whole);
+    s.pin_collection(&album("l.1", "A", 3));
+    assert_eq!(pins(&s), ["l.1"], "once");
+    s.unpin("77");
+    assert!(pins(&s).is_empty());
+    // Pinned before the mode knew: both pins are the one album, and go together.
+    s.set_vinyl_mode(false);
+    s.pin_collection(&whole);
+    s.pin_collection(&album("l.1", "A", 3));
+    s.pin_collection(&album("78", "B", 4));
+    assert_eq!(pins(&s), ["78", "l.1", "77"], "the normal mode has a page for each");
+    s.unpin("77");
+    assert_eq!(pins(&s), ["78", "l.1"]);
+    s.pin_collection(&whole);
+    s.set_vinyl_mode(true);
+    s.unpin("l.1");
+    assert_eq!(pins(&s), ["78"]);
+    // An album the library doesn't have is pinned as it is.
+    s.pin_collection(&album("79", "C", 4));
+    assert_eq!(pins(&s), ["79", "78"]);
+}
+
+#[test]
+fn a_pin_of_an_album_removed_from_the_library_leads_to_apples() {
+    let mut s = with_part();
+    known(&mut s, "l.1", Some(("77", 10)));
+    s.pin_collection(&album("l.1", "A", 3));
+    s.apply_msg(Msg::RemovedFromLibrary { kind: "albums", id: "l.1".into(), title: "A".into(), result: Ok(()) });
+    assert_eq!(s.settings.pins.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["77"]);
+}
+
+/// The library's copy is looked for on disk for the count on Apple's page, and isn't there: a Play
+/// of its card later asks Apple for it, once.
+#[test]
+fn an_album_that_isnt_on_disk_can_still_be_played() {
+    let mut s = with_part();
+    s.collections.insert("l.1".into(), Load::Loading);
+    s.coll_cache.insert("l.1".into(), CollCache::Reading);
+    s.apply_cached_collection("l.1".into(), None);
+    let card = s.library_albums.items[0].clone();
+    s.play_collection(&card, 0);
+    s.play_collection(&card, 0);
+    assert_eq!(asked(&s, "/library/albums/l.1 "), 1, "{:?}", s.sent.borrow());
+    landed(&mut s, album("l.1", "A", 3));
+    known(&mut s, "l.1", None);
+    assert_eq!((title(&s), s.queue.context.len()), ("A-0", 3));
+}
+
+/// Back at an album's page, and through the disk: the whole album there is shown without asking.
+#[test]
+fn the_whole_album_is_read_from_disk_before_apple_is_asked() {
+    let mut s = with_part();
+    s.navigate(open("l.1"));
+    landed(&mut s, album("l.1", "A", 3));
+    // As `lookup_cache` leaves it while the file is being read.
+    s.collections.insert("77".into(), Load::Loading);
+    s.coll_cache.insert("77".into(), CollCache::Reading);
+    known(&mut s, "l.1", Some(("77", 10)));
+    assert_eq!((s.page_held("l.1"), asked(&s, "/albums/77")), (true, 0));
+    s.apply_cached_collection("77".into(), None);
+    assert_eq!((s.page_held("l.1"), asked(&s, "/albums/77")), (true, 1), "not there");
+    s.coll_cache.insert("77".into(), CollCache::Reading);
+    let mut found = album("77", "A", 10);
+    found.artists = vec![Artist { id: "5".into(), name: "Artist".into() }];
+    s.apply_cached_collection("77".into(), Some(Stored { saved_at: cache::now_secs(), data: found }));
+    assert_eq!((&s.route, asked(&s, "/albums/77")), (&open("77"), 1), "recent enough");
 }

@@ -309,6 +309,7 @@ impl State {
             "albums" => {
                 self.library_albums.items.retain(|c| c.id != id);
                 self.save(cache::ALBUMS, self.library_albums.items.clone());
+                self.forget_record(&id);
             }
             _ => {
                 self.library_playlists.items.retain(|c| c.id != id);

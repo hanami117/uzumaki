@@ -353,6 +353,9 @@ impl State {
         if !id.starts_with("l.") {
             return None; // a local album
         }
+        if self.page_held(id) {
+            return None; // vinyl mode: maybe another album's page in a moment
+        }
         let id = id.clone();
         if !self.motion.page_albums.contains_key(&id) {
             self.resolve_page_album(&id); // known at once from loaded songs, or asked

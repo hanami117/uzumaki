@@ -154,8 +154,13 @@ impl State {
             self.set_shuffle(true); // the button shows it at once
         }
         self.pending_play = Some(PendingPlay { id: c.id.clone(), title: c.title.clone(), start });
-        // Already on its way (its page is loading it): wait for that.
-        if !matches!(self.collections.get(&c.id), Some(Load::Loading)) {
+        // Already on its way (its page is loading it): wait for that. Looked for on disk and not
+        // there, for a page that was left before Apple was asked: nothing is on its way.
+        let missing = self.coll_cache.get(&c.id) == Some(&CollCache::Missing);
+        if missing || !matches!(self.collections.get(&c.id), Some(Load::Loading)) {
+            if missing {
+                self.coll_cache.insert(c.id.clone(), CollCache::Verified);
+            }
             self.fetch_collection(c.kind, &c.id);
         }
     }
@@ -921,7 +926,7 @@ impl State {
     }
 
     pub fn is_pinned(&self, id: &str) -> bool {
-        self.settings.is_pinned(id)
+        self.settings.pins.iter().any(|p| self.same_record(&p.id, id))
     }
 
     pub fn pin_collection(&mut self, c: &Collection) {
@@ -929,6 +934,7 @@ impl State {
             CollectionKind::Album => PinKind::Album,
             CollectionKind::Playlist => PinKind::Playlist,
         };
+        let c = self.record_to_pin(c);
         self.pin(Pin { kind, id: c.id.clone(), title: c.title.clone(), artwork: c.artwork.clone() });
     }
 
@@ -941,7 +947,7 @@ impl State {
     }
 
     fn pin(&mut self, pin: Pin) {
-        if !self.settings.is_pinned(&pin.id) {
+        if !self.is_pinned(&pin.id) {
             self.toast = Some(format!("Pinned “{}”", pin.title));
             self.settings.pins.insert(0, pin); // newest pin on top
             self.save_settings();
@@ -949,7 +955,9 @@ impl State {
     }
 
     pub fn unpin(&mut self, id: &str) {
-        self.settings.pins.retain(|p| p.id != id);
+        let mut pins = std::mem::take(&mut self.settings.pins);
+        pins.retain(|p| !self.same_record(&p.id, id));
+        self.settings.pins = pins;
         self.save_settings();
     }
 

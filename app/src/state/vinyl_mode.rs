@@ -5,8 +5,11 @@
 //! (`Route::has_records`), and singles aren't listed (`State::is_record`).
 //!
 //! A library album may hold only the songs the user added. In vinyl mode its catalog album is
-//! asked for once a session, and when that one has more songs its page and Play use it instead.
-//! That only reads: nothing is added to the library, and the page says how much of it is there.
+//! asked for, and when that one has more songs its page and Play use it instead. That only reads:
+//! nothing is added to the library, and the page says how much of it is there. The answers are
+//! kept between sessions (`cache::WHOLE_ALBUMS`) and asked for again once in each. A page opened
+//! before the answer, or before the whole album, has its header only (`page_held`), so the part
+//! in the library doesn't flash by. For the pins both copies are one album (`same_record`).
 //!
 //! "Turn the record over yourself": the players are given the songs up to the end of the side
 //! only (`PlayQueue::hold_at`), and the music stops there until Play.
@@ -16,6 +19,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::*;
+use crate::models::Artwork;
 
 /// Why a skip, a seek, or a change of the play order is refused.
 pub const NO_SKIPPING: &str = "Vinyl mode plays an album from its first song to its last.";
@@ -32,13 +36,39 @@ const SINGLE_SECS: f64 = 20.0 * 60.0;
 /// A library album this large isn't compared with Apple's album: its later pages may still be coming.
 const PAGE: usize = 100;
 
+/// The longest a page that was just opened waits for the whole album once the library's songs are
+/// in. They show then, and the whole album takes their place when it comes.
+const HOLD: Duration = Duration::from_secs(3);
+
 /// The catalog album of a library album: its id and how many songs it has. None: Apple has none.
-type Whole = Option<(String, u32)>;
+pub type Whole = Option<(String, u32)>;
+
+/// The album page showing.
+struct RecordPage {
+    id: String,
+    /// Its songs don't show yet: the library's may be only a part of the album.
+    held: bool,
+    /// When the library's songs were in.
+    landed: Option<Instant>,
+    /// A catalog album's page: the library's copy was looked up (`read_parts`).
+    parts: bool,
+}
+
+/// The library album whose page the one showing took the place of.
+struct Replaced {
+    whole: String,
+    part: String,
+    artwork: Option<Artwork>,
+}
 
 #[derive(Default)]
 pub struct VinylMode {
-    /// Library album id → its catalog album. Asked once a session.
-    whole: HashMap<String, Load<Whole>>,
+    /// Library album id → its catalog album, from this session or an earlier one.
+    whole: HashMap<String, Whole>,
+    /// The library albums asked about in this session; true: the answer is still to come.
+    asked: HashMap<String, bool>,
+    page: Option<RecordPage>,
+    replaced: Option<Replaced>,
     /// The side is over and the record waits to be turned over.
     pub side_over: bool,
     singles: RefCell<Option<(SinglesKey, Rc<HashSet<String>>)>>,
@@ -110,6 +140,13 @@ impl State {
         self.ui.close_menus();
         self.ui.sel.clear();
         self.playback.seek_preview = None;
+        // The songs of the page showing stay until the whole album takes their place.
+        self.vinyl_state.page = match &self.route {
+            Route::Collection { id, .. } if on && matches!(self.collections.get(id), Some(Load::Ready(_))) => {
+                Some(RecordPage { id: id.clone(), held: false, landed: None, parts: false })
+            }
+            _ => None,
+        };
         self.vinyl_state.before = match &self.playback.song {
             Some(_) if on && self.queue.station.is_none() => Some(self.queue.clone()),
             _ if on => None,
@@ -236,14 +273,17 @@ impl State {
             self.toast = Some(format!("“{}” is a single. {WHOLE_ALBUMS}", c.title));
             return;
         }
-        match self.whole_of(c) {
+        match self.whole_of(&c.id, c.tracks.len()) {
             Asked::Waiting => {
                 self.pending_play = Some(PendingPlay { id: c.id.clone(), title: c.title.clone(), start: Start::At(0) });
                 return;
             }
             Asked::Other(id) => {
                 let tracks = self.collections.get(&id).and_then(Load::ready).map(|x| x.tracks.clone()).unwrap_or_default();
-                return self.play_collection(&Collection { id, tracks, ..c.clone() }, 0);
+                // Not loaded, and Apple can't be asked yet: the library's copy serves.
+                if !tracks.is_empty() || self.can_ask() {
+                    return self.play_collection(&Collection { id, tracks, ..c.clone() }, 0);
+                }
             }
             Asked::Same => {}
         }
@@ -421,39 +461,42 @@ impl State {
         set
     }
 
-    /// Whether Apple's album has songs the library album `c` (with its songs) lacks; asks when
-    /// that isn't known yet.
-    fn whole_of(&mut self, c: &Collection) -> Asked {
-        if !c.id.starts_with("l.") || c.tracks.len() >= PAGE {
+    /// Whether Apple's album has songs that the library album `id`, with `songs` of them, lacks.
+    /// Asks when that wasn't asked in this session; an earlier answer serves meanwhile.
+    fn whole_of(&mut self, id: &str, songs: usize) -> Asked {
+        if !id.starts_with("l.") || songs >= PAGE {
             return Asked::Same;
         }
-        match self.vinyl_state.whole.get(&c.id) {
-            Some(Load::Ready(Some((id, n)))) if *n as usize > c.tracks.len() => match self.collections.get(id) {
+        if self.can_ask() && self.session.authorized && !self.vinyl_state.asked.contains_key(id) {
+            self.vinyl_state.asked.insert(id.to_string(), true);
+            let (path, id) = (format!("/v1/me/library/albums/{id}/catalog"), id.to_string());
+            self.request((path, serde_json::json!({})), whole_reply, move |r| Msg::WholeAlbum { id, result: r.and_then(|x| x) });
+        }
+        match self.vinyl_state.whole.get(id) {
+            Some(Some((whole, n))) if *n as usize > songs => match self.collections.get(whole) {
                 Some(Load::Failed(_)) => Asked::Same, // the library's copy serves
-                _ => Asked::Other(id.clone()),
+                _ => Asked::Other(whole.clone()),
             },
-            Some(Load::Ready(_)) => Asked::Same,
-            Some(Load::Loading) => Asked::Waiting,
-            _ if !self.session.bridge_up || !self.session.authorized => Asked::Same,
-            _ => {
-                let id = c.id.clone();
-                self.vinyl_state.whole.insert(id.clone(), Load::Loading);
-                let path = format!("/v1/me/library/albums/{id}/catalog");
-                self.request((path, serde_json::json!({})), whole_reply, move |r| Msg::WholeAlbum { id, result: r.and_then(|x| x) });
-                Asked::Waiting
-            }
+            None if self.vinyl_state.asked.get(id) == Some(&true) => Asked::Waiting,
+            _ => Asked::Same,
         }
     }
 
     /// Apple's answer about the library album `id`: a Play waiting for it goes on, and its page
-    /// shows the whole album. After a failure the library's copy serves, and it is asked again
-    /// next time. True when the view changes.
+    /// shows the whole album. After a failure what was known before serves, or the library's copy,
+    /// and it is asked again next time. True when the view changes.
     pub(super) fn whole_album_known(&mut self, id: String, result: Result<Whole, String>) -> bool {
         let failed = result.is_err();
-        if let Err(e) = &result {
-            eprintln!("uzumaki: vinyl mode: the whole album of {id}: {e}");
+        self.vinyl_state.asked.insert(id.clone(), false);
+        match result {
+            Ok(whole) => {
+                if self.vinyl_state.whole.get(&id) != Some(&whole) {
+                    self.vinyl_state.whole.insert(id.clone(), whole);
+                    self.save_whole();
+                }
+            }
+            Err(e) => eprintln!("uzumaki: vinyl mode: the whole album of {id}: {e}"),
         }
-        self.vinyl_state.whole.insert(id.clone(), Load::Ready(result.unwrap_or(None)));
         if self.vinyl_mode() {
             // Without its songs yet, the album's own landing plays it.
             let songs = self.collections.get(&id).and_then(Load::ready).filter(|c| !c.tracks.is_empty()).cloned();
@@ -467,22 +510,41 @@ impl State {
             }
         }
         if failed {
-            self.vinyl_state.whole.remove(&id);
+            self.vinyl_state.asked.remove(&id);
         }
         true
     }
 
-    /// How many songs of the catalog album `c` are in the library, when its page took the place of
-    /// the library's album because that one has fewer.
-    pub fn songs_owned(&self, c: &Collection) -> Option<usize> {
+    /// The answers of earlier sessions, read at startup.
+    pub(super) fn seed_whole(&mut self, saved: HashMap<String, Whole>) {
+        for (id, whole) in saved {
+            self.vinyl_state.whole.entry(id).or_insert(whole);
+        }
+    }
+
+    fn save_whole(&self) {
+        self.save(cache::WHOLE_ALBUMS, self.vinyl_state.whole.clone());
+    }
+
+    /// The library albums known to be (a part of) the catalog album `whole`.
+    fn parts_of<'a>(&'a self, whole: &'a str) -> impl Iterator<Item = &'a String> {
+        self.vinyl_state.whole.iter().filter(move |(_, w)| w.as_ref().is_some_and(|(w, _)| w == whole)).map(|(id, _)| id)
+    }
+
+    /// How many songs of the album whose page shows are in the library, and how many it has: when
+    /// Apple's whole album took the place of the library's (or is about to, `page_held`).
+    pub fn songs_owned(&self, c: &Collection) -> Option<(usize, usize)> {
         if !self.vinyl_mode() {
             return None;
         }
-        let part = |(id, known): (&String, &Load<Whole>)| match known {
-            Load::Ready(Some((whole, _))) if *whole == c.id => Some(self.collections.get(id)?.ready()?.tracks.len()),
-            _ => None,
+        let (own, all) = if self.page_held(&c.id) {
+            let own = if c.tracks.is_empty() { c.track_count? as usize } else { c.tracks.len() };
+            (own, self.vinyl_state.whole.get(&c.id)?.as_ref()?.1 as usize)
+        } else {
+            let own = self.parts_of(&c.id).filter_map(|id| Some(self.collections.get(id)?.ready()?.tracks.len())).max()?;
+            (own, c.tracks.len())
         };
-        self.vinyl_state.whole.iter().filter_map(part).max().filter(|n| (1..c.tracks.len()).contains(n))
+        (1..all).contains(&own).then_some((own, all))
     }
 
     /// Something was added to the library: the albums it had only a part of may have more now, so
@@ -491,7 +553,7 @@ impl State {
         let shown = |id: &str| matches!(&self.route, Route::Collection { id: page, .. } if page == id);
         let part = |id: &str, n: u32| self.collections.get(id).and_then(Load::ready).is_some_and(|c| c.tracks.len() < n as usize);
         let ids: Vec<String> = self.vinyl_state.whole.iter()
-            .filter(|(id, known)| matches!(known, Load::Ready(Some((_, n))) if part(id, *n)) && !shown(id))
+            .filter(|(id, whole)| matches!(whole, Some((_, n)) if part(id, *n)) && !shown(id))
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
@@ -503,32 +565,180 @@ impl State {
         }
     }
 
+    /// The library album `id` was removed from the library: a pin of it leads to Apple's from now on.
+    pub(super) fn forget_record(&mut self, id: &str) {
+        let Some(whole) = self.vinyl_state.whole.remove(id) else { return };
+        self.save_whole();
+        let Some((whole, _)) = whole else { return };
+        let Some(i) = self.settings.pins.iter().position(|p| p.id == id) else { return };
+        if self.settings.is_pinned(&whole) {
+            self.settings.pins.remove(i);
+        } else {
+            self.settings.pins[i].id = whole;
+        }
+        self.save_settings();
+    }
+
     /// The bridge was stopped: a question it had won't be answered. `account`: signed in or out,
     /// so the answers were another library's too.
     pub(super) fn forget_whole(&mut self, account: bool) {
-        self.vinyl_state.whole.retain(|_, l| !account && !matches!(l, Load::Loading));
+        self.vinyl_state.asked.retain(|_, waiting| !account && !*waiting);
+        if account {
+            self.vinyl_state.whole.clear();
+        }
     }
 
+    // ---------------------------------------------------------------- the page of an album
+
     /// A library album's page, when Apple's album has more songs: that one takes its place once
-    /// it has loaded (Back skips the page it replaced). True when it just did.
+    /// both have loaded (Back skips the page it replaced). True when it just did.
     pub(super) fn show_whole(&mut self) -> bool {
-        if !self.vinyl_mode() {
+        let album = match &self.route {
+            Route::Collection { kind: CollectionKind::Album, id } => Some(id.clone()),
+            _ => None,
+        };
+        if self.vinyl_state.replaced.as_ref().is_some_and(|r| Some(&r.whole) != album.as_ref()) {
+            self.vinyl_state.replaced = None;
+        }
+        let Some(id) = album.filter(|_| self.vinyl_mode()) else {
+            self.vinyl_state.page = None;
+            return false;
+        };
+        let library = id.starts_with("l.");
+        if self.vinyl_state.page.as_ref().is_none_or(|p| p.id != id) {
+            self.vinyl_state.page = Some(RecordPage { id: id.clone(), held: library, landed: None, parts: false });
+        }
+        if !library {
+            self.read_parts(&id);
             return false;
         }
-        let Route::Collection { kind: CollectionKind::Album, id } = &self.route else { return false };
-        let Some(c) = self.collections.get(id).and_then(Load::ready).filter(|c| !c.tracks.is_empty()).cloned() else { return false };
-        let Asked::Other(whole) = self.whole_of(&c) else { return false };
-        match self.collections.get(&whole) {
-            Some(Load::Ready(_)) => {
-                self.route = Route::Collection { kind: CollectionKind::Album, id: whole };
-                self.ui.route_changed();
-                self.remember_route();
-                return true;
+        let landed = match self.collections.get(&id) {
+            Some(Load::Ready(c)) if !c.tracks.is_empty() => Some((c.tracks.len(), c.artwork.clone())),
+            Some(Load::Ready(_) | Load::Failed(_)) => {
+                self.show_part();
+                return false;
             }
-            None | Some(Load::Idle) => self.fetch_collection(CollectionKind::Album, &whole),
-            Some(Load::Loading | Load::Failed(_)) => {} // its landing comes back here; a failure keeps this page
+            _ => None,
+        };
+        // Until its songs are in, the library's list knows how many there are.
+        let listed = || self.library_albums.items.iter().find(|c| c.id == id)?.track_count;
+        let songs = landed.as_ref().map_or_else(|| listed().unwrap_or(0) as usize, |(n, _)| *n);
+        let waits = match self.whole_of(&id, songs) {
+            Asked::Same => false,
+            Asked::Waiting => true,
+            Asked::Other(whole) => {
+                self.check_page(CollectionKind::Album, &whole);
+                match (self.collections.get(&whole), &landed) {
+                    (Some(Load::Ready(_)), Some((_, artwork))) => {
+                        self.vinyl_state.replaced = Some(Replaced { whole: whole.clone(), part: id, artwork: artwork.clone() });
+                        self.route = Route::Collection { kind: CollectionKind::Album, id: whole };
+                        self.ui.route_changed();
+                        self.remember_route();
+                        return true;
+                    }
+                    (Some(Load::Ready(_)), None) => true,
+                    // Its landing comes back here; a failure leaves this page.
+                    (Some(Load::Loading), _) => self.can_ask() || self.coll_cache.get(&whole) == Some(&CollCache::Reading),
+                    _ => false,
+                }
+            }
+        };
+        if landed.is_some() {
+            if let Some(p) = &mut self.vinyl_state.page {
+                p.landed.get_or_insert_with(crate::clock::now);
+            }
+            if !waits || self.hold_left() == Some(Duration::ZERO) {
+                self.show_part();
+            }
         }
         false
+    }
+
+    /// The library's songs show on the page: they are the whole album, or that one isn't coming (yet).
+    pub fn show_part(&mut self) {
+        if let Some(p) = &mut self.vinyl_state.page {
+            p.held = false;
+        }
+    }
+
+    /// The album page `id` was just opened, and whether its songs are all of the album isn't known
+    /// yet, or the whole album is still loading: the header shows, without the songs.
+    pub fn page_held(&self, id: &str) -> bool {
+        self.vinyl_state.page.as_ref().is_some_and(|p| p.held && p.id == id)
+    }
+
+    /// How much longer the library's songs are kept off the page showing. None: they aren't.
+    pub fn hold_left(&self) -> Option<Duration> {
+        let p = self.vinyl_state.page.as_ref().filter(|p| p.held)?;
+        Some(HOLD.saturating_sub(crate::clock::since(p.landed?)))
+    }
+
+    /// The album or playlist the page `id` shows. While an album's page is held and nothing of it
+    /// has loaded, that is the library list's entry, which has no songs.
+    pub fn page_collection(&self, id: &str) -> Option<&Collection> {
+        let listed = || self.library_albums.items.iter().chain(&self.recently_added.items).find(|c| c.id == id);
+        self.collections.get(id).and_then(Load::ready).or_else(|| listed().filter(|_| self.page_held(id)))
+    }
+
+    /// What the page `id` is called in the view: it stays the same page when the whole album takes
+    /// the place of the library's.
+    pub fn page_key<'a>(&'a self, id: &'a str) -> &'a str {
+        self.vinyl_state.replaced.as_ref().filter(|r| r.whole == id).map_or(id, |r| &r.part)
+    }
+
+    /// The cover of the library's copy, on the page of the whole album that took its place: Apple
+    /// gives the same picture another address there, and it would load again.
+    pub(super) fn replaced_cover(&self, id: &str) -> Option<&Artwork> {
+        self.vinyl_state.replaced.as_ref().filter(|r| r.whole == id)?.artwork.as_ref()
+    }
+
+    /// The page of the catalog album `whole` was opened: the library's part of it, for its count
+    /// (`songs_owned`), if it is on disk, checked against Apple as its own page would.
+    fn read_parts(&mut self, whole: &str) {
+        if self.vinyl_state.page.as_ref().is_none_or(|p| p.parts) {
+            return;
+        }
+        let ids: Vec<String> = self.parts_of(whole).cloned().collect();
+        let ask = self.can_ask() && self.session.authorized;
+        for id in &ids {
+            self.lookup_cache(id);
+            if ask && matches!(self.coll_cache.get(id), Some(CollCache::Cached(_))) {
+                self.load_collection(CollectionKind::Album, id);
+            }
+        }
+        let reading = ids.iter().any(|id| self.coll_cache.get(id) == Some(&CollCache::Reading));
+        if let Some(p) = &mut self.vinyl_state.page {
+            p.parts = ask && !reading;
+        }
+    }
+
+    // ---------------------------------------------------------------- pins
+
+    /// Two ids of one album: vinyl mode shows a library album as its catalog album.
+    pub fn same_record(&self, a: &str, b: &str) -> bool {
+        a == b || self.vinyl_mode() && self.record_id(a) == self.record_id(b)
+    }
+
+    fn record_id<'a>(&'a self, id: &'a str) -> &'a str {
+        match self.vinyl_state.whole.get(id) {
+            Some(Some((whole, _))) => whole,
+            _ => id,
+        }
+    }
+
+    /// What pinning the album `c` pins: the library's copy when there is one, which opens the
+    /// user's own songs in the normal mode and the whole album in vinyl mode.
+    pub(super) fn record_to_pin<'a>(&'a self, c: &'a Collection) -> &'a Collection {
+        if !self.vinyl_mode() || c.kind != CollectionKind::Album {
+            return c;
+        }
+        self.library_albums.items.iter().find(|a| a.id != c.id && self.record_id(&a.id) == c.id).unwrap_or(c)
+    }
+
+    /// Scenes: the library album `id` was just opened, and the whole one is loading.
+    pub fn scene_page_held(&mut self, id: &str) {
+        self.route = Route::Collection { kind: CollectionKind::Album, id: id.into() };
+        self.vinyl_state.page = Some(RecordPage { id: id.into(), held: true, landed: None, parts: false });
     }
 }
 

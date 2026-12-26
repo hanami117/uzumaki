@@ -58,7 +58,7 @@ impl State {
 
     /// The cover to draw for an album or playlist: the user's picture, else Apple's.
     pub fn cover_of<'a>(&'a self, c: &'a Collection) -> Option<&'a Artwork> {
-        self.custom_art(&c.id).or(c.artwork.as_ref())
+        self.custom_art(&c.id).or_else(|| self.replaced_cover(&c.id)).or(c.artwork.as_ref())
     }
 
     /// The picture of a pinned item. A pinned library playlist whose picture was uploaded keeps a

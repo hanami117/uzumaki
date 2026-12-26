@@ -111,10 +111,15 @@ fn a_save_from_before_signing_out_is_not_written_after_it() {
     c.write(&Cache::collection_name("1440"), &collection("1440")).unwrap();
     c.save(PLAYLISTS, vec![collection("p.1")]);
     c.save(Cache::collection_name("p.1"), collection("p.1"));
+    let whole = std::collections::HashMap::from([("l.1".to_string(), Some(("77".to_string(), 10))), ("l.2".to_string(), None)]);
+    c.write(WHOLE_ALBUMS, &whole).unwrap();
+    assert_eq!(c.load_all().whole_albums, whole);
+    c.save(WHOLE_ALBUMS, whole);
     c.forget_personal();
     wait();
     assert!(c.read::<Vec<Collection>>(PLAYLISTS).is_none(), "the old account's list came back");
     assert!(c.read_collection("p.1").is_none());
+    assert!(c.load_all().whole_albums.is_empty());
     assert!(c.read_collection("1440").is_some(), "catalog pages stay");
     c.save(PLAYLISTS, vec![collection("p.2")]);
     wait();

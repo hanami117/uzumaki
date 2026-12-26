@@ -94,10 +94,13 @@ fn favourites(s: &State) -> Option<&Collection> {
     s.favourites_card().filter(|_| !s.vinyl_mode())
 }
 
-/// The pins that show, by their index in the settings: vinyl mode's are albums and artists.
+/// The pins that show, by their index in the settings: vinyl mode's are albums and artists, and an
+/// album pinned from the library and from Apple Music, the same one there, shows once.
 fn pin_indices(s: &State) -> impl Iterator<Item = usize> {
-    let shows = |p: &Pin| !s.vinyl_mode() || matches!(p.kind, PinKind::Album | PinKind::Artist);
-    s.settings.pins.iter().enumerate().filter(move |(_, p)| shows(p)).map(|(i, _)| i)
+    let pins = &s.settings.pins;
+    let again = |i: usize| pins[..i].iter().any(|p| s.same_record(&p.id, &pins[i].id));
+    let shows = move |i: usize| !s.vinyl_mode() || matches!(pins[i].kind, PinKind::Album | PinKind::Artist) && !again(i);
+    (0..pins.len()).filter(move |&i| shows(i))
 }
 
 /// The `k`-th pin that shows, with its index in the settings.
@@ -247,8 +250,8 @@ fn cover(held: Option<&(rune::Image, bool)>, title: &str, size: f32) -> El {
     held_art(held, title, size, 5.0, size * 0.4)
 }
 
-fn pin_active(pin: &Pin, route: &Route) -> bool {
-    matches!(route, Route::Collection { id, .. } | Route::Artist { id, .. } if *id == pin.id)
+pub(super) fn pin_active(s: &State, pin: &Pin) -> bool {
+    matches!(&s.route, Route::Collection { id, .. } | Route::Artist { id, .. } if s.same_record(id, &pin.id))
 }
 
 fn pin_handlers(e: El, pin: &Pin) -> El {
@@ -263,7 +266,7 @@ fn pin_handlers(e: El, pin: &Pin) -> El {
 }
 
 fn pin_item(s: &State, pin: &Pin, k: usize) -> El {
-    let (bg, fg) = pill(pin_active(pin, &s.route));
+    let (bg, fg) = pill(pin_active(s, pin));
     let e = row().key(format!("pin-{}", pin.id)).role("button").label(pin.title.clone()).focusable(true).w_full().h(ROW_H)
         .pl(10.0).pr(10.0).gap(12.0).center_y().radius(8.0).fill(bg).hover(crate::theme::ov(0.05))
         .press(crate::theme::ov(0.08)).cursor(Cursor::Pointer)
@@ -722,7 +725,7 @@ fn build_rail_row(s: &State, r: &RailRows, i: usize) -> El {
         },
         RailRow::Pin(k) => match pin_at(s, k) {
             Some((k, p)) => {
-                let item = rail_item(format!("pin-{}", p.id), &p.title, pin_active(p, &s.route), thumb(s, p, 28.0));
+                let item = rail_item(format!("pin-{}", p.id), &p.title, pin_active(s, p), thumb(s, p, 28.0));
                 let item = if dnd::is_pin_playlist(p) { dnd::playlist_target(s, item, &p.id) } else { item };
                 // Drag to reorder, as in the full sidebar. The rows are the item and its padding apart.
                 pin_wrap(s, row().w_full().py(1.0).justify_center(), pin_handlers(item, p), k, p, RAIL_ITEM_H + 2.0)

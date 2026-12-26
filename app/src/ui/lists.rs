@@ -98,7 +98,7 @@ pub fn list_id(s: &State) -> Option<String> {
 /// Key of the page's scroll view, for Home/End in its song list.
 pub fn scroll_key(s: &State) -> Option<String> {
     match &s.route {
-        Route::Collection { id, .. } => Some(format!("coll-{id}")),
+        Route::Collection { id, .. } => Some(format!("coll-{}", s.page_key(id))),
         Route::Library(LibraryTab::Songs) => Some("lib-songs".into()),
         Route::LocalFiles => Some("local-songs".into()),
         Route::Subsonic(SubsonicTab::Songs) => Some("subsonic-songs".into()),
@@ -159,6 +159,7 @@ impl std::ops::Deref for Songs<'_> {
 /// The page's songs, in the list's own order.
 pub fn songs(s: &State) -> Songs<'_> {
     Songs::Slice(match &s.route {
+        Route::Collection { id, .. } if s.page_held(id) => &[], // vinyl mode: the whole album comes first
         Route::Collection { id, .. } => match s.collections.get(id).and_then(Load::ready) {
             Some(c) if s.has_local_rows(c) => return Songs::Merged(s.merged(c)),
             Some(c) => &c.tracks,

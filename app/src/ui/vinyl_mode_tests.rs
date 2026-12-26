@@ -185,3 +185,59 @@ fn the_number_keys_open_its_pages() {
     let pages: Vec<String> = (1..=9).filter_map(|n| super::slot_target(&s, n)).collect();
     assert_eq!(pages, ["Albums", "Recently Added", "Artists"]);
 }
+
+#[test]
+fn an_album_that_opens_keeps_its_header_in_place_when_its_songs_come() {
+    let mut rt = window("vinyl-mode-album-opening", (1360.0, 860.0));
+    let at = |rt: &mut Runtime<State>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} isn't shown")).0;
+    let (cover, buttons) = (at(&mut rt, "coll-art"), at(&mut rt, "coll-buttons"));
+    assert!(rt.presented("coll-owned").is_some(), "known already");
+    assert_eq!(see(&mut rt, |s| crate::ui::page_songs(s).len()), 0);
+    rt.update(|s, _| s.load_route_data());
+    rt.frame(1.0 / 60.0);
+    assert_eq!(see(&mut rt, |s| s.route.clone()), Route::Collection { kind: crate::models::CollectionKind::Album, id: "1700000077".into() });
+    assert!(see(&mut rt, |s| crate::ui::page_songs(s).len()) > 3);
+    assert_eq!((at(&mut rt, "coll-art"), at(&mut rt, "coll-buttons")), (cover, buttons), "from the first frame on");
+    assert!(rt.presented("coll-art").unwrap().1 > 0.99, "it doesn't fade in again");
+}
+
+#[test]
+fn a_page_whose_whole_album_doesnt_come_shows_the_librarys_songs_by_itself() {
+    crate::clock::freeze();
+    let mut rt = window("vinyl-mode-album-opening", (1360.0, 860.0));
+    // The whole album is gone again: it is still loading.
+    rt.update(|s, _| {
+        s.session.bridge_up = true;
+        s.collections.insert("1700000077".into(), crate::state::Load::Loading);
+        s.load_route_data();
+    });
+    let poll = |rt: &mut Runtime<State>| {
+        rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
+        rt.frame(1.0 / 60.0);
+        see(rt, |s| crate::ui::page_songs(s).len())
+    };
+    assert_eq!(poll(&mut rt), 0);
+    crate::clock::advance(std::time::Duration::from_secs(10));
+    assert_eq!(poll(&mut rt), 3);
+}
+
+#[test]
+fn the_pin_of_an_album_the_library_has_a_part_of_is_lit_on_its_page_and_shows_once() {
+    use crate::settings::{Pin, PinKind};
+    let mut rt = window("vinyl-mode-album-part", (1360.0, 860.0));
+    let pin = |id: &str| Pin { kind: PinKind::Album, id: id.into(), title: "Night Bus Hymns".into(), artwork: None };
+    rt.update(|s, _| {
+        s.settings.pins = vec![pin("l.part"), pin("1700000077")];
+        s.settings.pins_open = true;
+    });
+    frames(&mut rt, 30);
+    assert!(rt.presented("pin-l.part").is_some() && rt.presented("pin-1700000077").is_none());
+    assert!(see(&mut rt, |s| super::sidebar::pin_active(s, &s.settings.pins[0])));
+    // The page's menu offers to unpin it.
+    tap(&mut rt, "coll-more");
+    let labels = see(&mut rt, super::ctx_menu::labels);
+    assert!(labels.iter().any(|l| l == "Unpin from Sidebar"), "{labels:?}");
+    rt.update(|s, _| s.set_vinyl_mode(false));
+    frames(&mut rt, 30);
+    assert!(rt.presented("pin-l.part").is_some() && rt.presented("pin-1700000077").is_some(), "two pages in the normal mode");
+}

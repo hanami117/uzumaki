@@ -12,8 +12,7 @@ use crate::state::{Load, State};
 use crate::theme::*;
 
 fn play_at(s: &mut State, id: &str, index: usize) {
-    let c = s.collections.get(id).and_then(|l| l.ready()).cloned();
-    if let Some(c) = c {
+    if let Some(c) = s.page_collection(id).cloned() {
         s.play_collection(&c, index);
     }
 }
@@ -135,6 +134,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.motion.covered && s.motion.page.is_some() {
         tx.wake_after(std::time::Duration::from_secs(1));
     }
+    // Vinyl mode: how long an album's page waits for the whole album.
+    let mut changed = changed;
+    match s.hold_left() {
+        Some(left) if left.is_zero() => {
+            s.show_part();
+            changed = true;
+        }
+        Some(left) => tx.wake_after(left),
+        None => {}
+    }
     if s.motion.page.as_ref().is_some_and(|p| p.warming()) {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
@@ -181,13 +190,14 @@ fn header(s: &State, c: &Collection, fit: Fit) -> El {
     let mut meta: Vec<String> = Vec::new();
     meta.extend(c.year.clone());
     meta.extend(c.genre.clone());
-    if count > 0 {
+    let held = s.page_held(&c.id); // how many songs, and how long, isn't known yet
+    if count > 0 && !held {
         meta.push(format!("{count} song{}", if count == 1 { "" } else { "s" }));
     }
     if locals > 0 {
         meta.push(format!("{locals} on this computer only"));
     }
-    if total > 0.0 {
+    if total > 0.0 && !held {
         meta.push(fmt_total(total));
     }
     let sub_color = if c.kind == CollectionKind::Album { PAL.accent } else { PAL.muted };
@@ -212,14 +222,14 @@ fn header(s: &State, c: &Collection, fit: Fit) -> El {
     if has_star(s, c) {
         let id_star = c.id.clone();
         buttons = buttons.child(star_button(s.is_favourite_collection(c)).on_press(move |s: &mut State| {
-            if let Some(c) = s.collections.get(&id_star).and_then(|l| l.ready()).cloned() {
+            if let Some(c) = s.page_collection(&id_star).cloned() {
                 s.toggle_favourite_collection(&c);
             }
         }));
     }
     let id_more = c.id.clone();
     buttons = buttons.child(super::ctx_menu::more_button("coll-more", 44.0, move |s: &State| {
-        s.collections.get(&id_more).and_then(|l| l.ready()).map(|c| super::ctx_menu::collection_items(s, c)).unwrap_or_default()
+        s.page_collection(&id_more).map(|c| super::ctx_menu::collection_items(s, c)).unwrap_or_default()
     }));
     if c.kind == CollectionKind::Playlist {
         // Pushed to the right edge, so it never sits on a line of its own.
@@ -237,7 +247,7 @@ fn header(s: &State, c: &Collection, fit: Fit) -> El {
         ))
         .child(text(meta.join(" \u{b7} ")).font(SMALL13).color(PAL.muted).mt(4.0))
         // Vinyl mode shows Apple's whole album for one the library has only a part of.
-        .children(s.songs_owned(c).map(|n| text(format!("{n} of {count} songs in your library")).key("coll-owned").font(SMALL13).color(PAL.muted).mt(4.0)));
+        .children(s.songs_owned(c).map(|(n, all)| text(format!("{n} of {all} songs in your library")).key("coll-owned").font(SMALL13).color(PAL.muted).mt(4.0)));
     if let Some(d) = c.description.as_ref().filter(|d| !d.trim().is_empty()) {
         info = info.child(text(d.clone()).font(SMALL13).color(PAL.dim).wrap().max_lines(2).max_w(680.0).mt(10.0));
     }
@@ -480,16 +490,19 @@ fn track_row(s: &State, c: &Collection, i: usize, t: &Song, list: &str) -> El {
 }
 
 pub fn page(s: &State, id: &str, avail: f32) -> El {
-    let key = format!("coll-{id}");
+    let key = format!("coll-{}", s.page_key(id));
     let scroller = |inner: El| super::widgets::scroll_bar(col().key(key.clone()).grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false })
         .on_scroll_offset(track_scroll(s.app_handle().cloned(), id.to_string())).child(inner));
     let c = match s.collections.get(id) {
-        Some(Load::Ready(c)) => c,
         Some(Load::Failed(e)) => {
             return scroller(col().w_full().px(PAGE_PX).pt(28.0).child(status(format!("Could not load this page: {e}"), true)));
         }
-        _ => return scroller(col().w_full().px(PAGE_PX).pt(28.0).child(status("Loading\u{2026}", false))),
+        _ => match s.page_collection(id) {
+            Some(c) => c,
+            None => return scroller(col().w_full().px(PAGE_PX).pt(28.0).child(status("Loading\u{2026}", false))),
+        },
     };
+    let held = s.page_held(id);
 
     let order = lists::order(s);
     let m = order.len();
@@ -500,18 +513,18 @@ pub fn page(s: &State, id: &str, avail: f32) -> El {
     let query = lists::query(s);
     let list = lists::list_id(s).unwrap_or_default();
     let cur_id = s.playback.song.as_ref().map(|x| x.id.clone());
-    let cid = c.id.clone();
+    let row_key = s.page_key(&c.id).to_string();
     let fit = fit(avail, c.kind == CollectionKind::Playlist, has_star(s, c));
     let body = scroller(
         col().key("rows").growth(GrowthSpec::default())
             .virtual_rows(
                 m + 3,
                 50.0,
-                move |_: &State, i| format!("{cid}/{i}").into(),
+                move |_: &State, i| format!("{row_key}/{i}").into(),
                 {
                     let (cid, list) = (c.id.clone(), list.clone());
                     move |s: &State, i: usize| {
-                        let Some(c) = s.collections.get(&cid).and_then(|l| l.ready()) else { return col() };
+                        let Some(c) = s.page_collection(&cid) else { return col() };
                         if i == 0 {
                             return header(s, c, fit);
                         }
@@ -533,6 +546,7 @@ pub fn page(s: &State, id: &str, avail: f32) -> El {
                                 };
                                 row().w_full().px(PAGE_PX - 12.0).py(1.0).child(r)
                             }
+                            None if i == 2 && s.page_held(&cid) => col().w_full().px(PAGE_PX).child(status("Loading\u{2026}", false)),
                             None if i == 2 && !tracks.is_empty() => {
                                 col().w_full().px(PAGE_PX).child(status("No songs match your filter.", false))
                             }
@@ -541,7 +555,7 @@ pub fn page(s: &State, id: &str, avail: f32) -> El {
                     }
                 },
             )
-            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), (s.mixed.rev, s.vinyl_mode(), on_now(s, c), s.songs_owned(c)))),
+            .virtual_rows_version((c.id.clone(), m, songs_view, sort, cols, query, s.ui.sel.rev, cur_id, fit, s.favourites_rev(), s.motion.page_rev(), (s.mixed.rev, s.vinyl_mode(), on_now(s, c), s.songs_owned(c), held.then_some(c.tracks.is_empty())))),
     );
     let mut page = col().grow(1.0).min_h(0.0).w_full();
     if let Some(bar) = filter::bar(s, m, lists::songs(s).len()) {

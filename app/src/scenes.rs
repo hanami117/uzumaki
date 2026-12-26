@@ -136,6 +136,7 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("vinyl-mode-album", |s| vinyl_mode(s, vinyl_album)),
     ("vinyl-mode-album-other", |s| vinyl_mode(s, album)),
     ("vinyl-mode-album-part", vinyl_album_part),
+    ("vinyl-mode-album-opening", vinyl_album_opening),
     ("vinyl-mode-rail", |s| { vinyl_mode(s, vinyl_album); s.settings.sidebar_collapsed = true }),
     ("vinyl-mode-floating", |s| { vinyl_mode(s, vinyl_album); s.settings.player_style = crate::settings::PlayerStyle::Floating }),
     ("vinyl-mode-recently-added", |s| vinyl_mode(s, recently_added)),
@@ -1047,6 +1048,12 @@ fn vinyl_album_part(s: &mut State) {
     s.collections.insert("l.part".into(), Load::Ready(Collection { id: "l.part".into(), tracks: c.tracks[..3].to_vec(), ..c }));
     s.route = Route::Collection { kind: CollectionKind::Album, id: "l.part".into() };
     s.apply_msg(crate::state::Msg::WholeAlbum { id: "l.part".into(), result: Ok(Some(("1700000077".into(), n))) });
+}
+
+/// The page of a library album that was just opened: the whole album is still loading.
+fn vinyl_album_opening(s: &mut State) {
+    vinyl_album_part(s);
+    s.scene_page_held("l.part");
 }
 
 /// The needle on song `pos` of the album, `at` seconds in.

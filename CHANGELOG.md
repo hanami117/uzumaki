@@ -20,7 +20,7 @@ takes each release's notes from its section here.
   keys, media keys, the tray or `uzu` either. Pause works, and the album's page has a Start Over button. The sidebar
   keeps Search, Recently Added, Artists and Albums (and your music folders' and Subsonic server's albums); search finds
   albums only, and singles aren't listed. An album you have only some songs of opens as Apple Music's whole album, and
-  says how many of them are in your library; nothing is added to it.
+  says how many of them are in your library; nothing is added to it, and it is one album to the sidebar's pins.
   Full-screen Now Playing is the turntable. The system's media controls (MPRIS, Control Center, the Windows overlay)
   and the tray grey out what it doesn't do. A switch at the bottom of the sidebar turns it on and off
   (right-click hides it); switched off, everything is back as it was: your shuffle and repeat, and Up Next too while
