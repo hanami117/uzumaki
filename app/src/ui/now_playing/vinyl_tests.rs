@@ -288,12 +288,20 @@ fn a_paused_record_costs_nothing() {
     assert!(!d.rt.frame(DT as f64), "at rest");
 }
 
-/// The sleeve and the label have the still cover: no video loop runs behind the page.
+/// The cover's loop plays on the sleeve, and goes on through the album's next song.
 #[test]
-fn no_animated_artwork_on_the_turntable() {
+fn animated_artwork_plays_on_the_sleeve() {
     let mut d = Deckhand::new("now-playing-motion", (1360.0, 860.0), |s| s.settings.now_playing_style = NowPlayingStyle::Vinyl);
-    d.turns(30);
-    assert!(d.rt.presented("np-table").is_some());
-    assert!(d.rt.presented("np-motion").is_none());
-    assert!(d.see(|s| s.motion.playback.is_none()));
+    d.set(|s| {
+        s.motion.playback.as_mut().expect("it started").first_frame();
+    });
+    d.turns(40);
+    let (clip, sleeve) = (d.rt.presented("np-motion").expect("shown").0, d.rt.presented("np-sleeve").unwrap().0);
+    assert_eq!(clip, sleeve, "it fills the sleeve");
+    #[cfg(not(target_os = "macos"))]
+    assert!(d.rt.presented("np-label-motion").is_some(), "and the label");
+    assert!(steady(&d.turns(60)), "the record turns as before");
+    d.set(|s| s.set_animated_artwork(crate::settings::AnimatedArtwork::Off));
+    d.turns(40); // it fades out over the still
+    assert!(d.rt.presented("np-motion").is_none() && d.rt.presented("np-label-motion").is_none());
 }

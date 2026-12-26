@@ -12,7 +12,8 @@ takes each release's notes from its section here.
   one for its name), and albums longer than 25 minutes have sides: at the end of side A the arm lifts and the record is
   turned over, while the music plays on. The track list shows the sides as on the back of a sleeve. Playlists, shuffled
   lists and stations put each song on as a single. It fills the window, however large; with Reduce Motion the record
-  stands still. Settings → Now Playing → Style → Vinyl; the record is black, or pressed in the cover's colour.
+  stands still. Animated covers play on the sleeve, and (Linux, Windows) on the turning label too. Settings →
+  Now Playing → Style → Vinyl; the record is black, or pressed in the cover's colour.
 
 ## [0.5.0] - 2026-12-09
 

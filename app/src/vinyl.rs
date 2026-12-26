@@ -30,7 +30,7 @@ pub const OUTER: f32 = 0.955;
 /// Where the last one is.
 pub const INNER: f32 = 0.43;
 pub const LABEL: f32 = 0.335;
-const HOLE: f32 = 0.0225;
+pub const HOLE: f32 = 0.0225;
 
 /// One song on a record.
 #[derive(Clone, Debug, PartialEq)]

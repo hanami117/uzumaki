@@ -277,6 +277,16 @@ impl Playback {
             Backend::Frames(f) => e.pixels_fit(f.pixels(), rune::SurfaceFit::Fill),
         }
     }
+
+    /// The clip in a second place at the same time. Only for the ffmpeg path, whose frames are
+    /// a picture like any other: None for the Mac's player, which feeds one element.
+    pub fn copy(&self) -> Option<rune::El> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Native(_) => None,
+            Backend::Frames(_) => Some(self.layer()),
+        }
+    }
 }
 
 #[cfg(test)]

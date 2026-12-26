@@ -124,6 +124,12 @@ impl MotionState {
         (Some(p.album.as_str()) == album && p.shown()).then(|| p.layer())
     }
 
+    /// The same clip again for the label of the record (`Playback::copy`), once it shows.
+    pub fn copy_for(&self, album: Option<&str>) -> Option<rune::El> {
+        let p = self.playback.as_ref()?;
+        if Some(p.album.as_str()) == album && p.shown() { p.copy() } else { None }
+    }
+
     /// The album page's clip before its first frame is drawn (`Playback::warm_layer`).
     pub fn page_warm_layer_for(&self, album: Option<&str>) -> Option<rune::El> {
         let p = self.page.as_ref()?;
@@ -246,15 +252,9 @@ impl State {
         self.session.bridge_up && self.motion.may_ask(key)
     }
 
-    /// Now Playing may play a cover's loop: with the setting on, and in its cover style (the
-    /// vinyl page has the still cover on the sleeve and the label).
-    fn motion_in_now_playing(&self) -> bool {
-        self.settings.animated_artwork.in_now_playing() && self.settings.now_playing_style == crate::settings::NowPlayingStyle::Cover
-    }
-
     fn motion_facts(&self) -> Facts {
         Facts {
-            enabled: self.motion_in_now_playing(),
+            enabled: self.settings.animated_artwork.in_now_playing(),
             reduced_motion: self.motion.reduced_motion,
             now_playing: self.ui.now_playing,
             // Closing to the tray also closes Now Playing (`hide_on_close`); this catches the rest.
@@ -442,7 +442,7 @@ impl State {
     /// setting or Reduce Motion, and for local files (`album_of`).
     fn prefetch_motion(&mut self) {
         let playing = matches!(self.playback.state, PlayState::Playing);
-        if !playing || !self.motion_in_now_playing() || self.motion.reduced_motion {
+        if !playing || !self.settings.animated_artwork.in_now_playing() || self.motion.reduced_motion {
             return;
         }
         self.resolve_motion_album();

@@ -126,6 +126,12 @@ pub const SCENES: &[(&str, fn(&mut State))] = &[
     ("now-playing-vinyl-paused", |s| { now_playing_vinyl(s); s.playback.state = crate::bridge::PlayState::Paused }),
     ("now-playing-vinyl-queue", |s| { now_playing_vinyl(s); s.settings.now_playing_queue = true }),
     ("now-playing-vinyl-single", |s| { now_playing_vinyl(s); s.queue = PlayQueue::default(); }),
+    // Animated artwork on the sleeve and the label (see `now-playing-motion` for `--at`).
+    ("now-playing-vinyl-motion", |s| {
+        now_playing_vinyl(s);
+        for song in s.queue.context.iter_mut().chain(s.playback.song.as_mut()) { song.album_id = Some("1440857781".into()); }
+        crate::ui::scene_clip(s, "1440857781");
+    }),
     ("now-playing-vinyl-no-art", |s| { now_playing_vinyl(s); if let Some(now) = s.playback.song.as_mut() { now.artwork = None } }),
     ("now-playing-no-art-lyrics", now_playing_no_art_lyrics),
     ("player-bar-no-art", player_bar_no_art),

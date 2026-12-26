@@ -8,12 +8,12 @@
 //! of pace first pins the record where it is (one frame), then starts the new one.
 
 use std::cell::Cell;
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::time::{Duration, Instant};
 
 use rune::{Anim, Curve, Cx, Easing, El, Live, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, icon, row, text};
 
-use super::{TIME_GAP, cover_stack, cover_tint, lines, meta, queue_panel, secondary_buttons, volume, volume_row};
+use super::{TIME_GAP, cover_stack, cover_tint, lines, meta, motion_layer, motion_transition, queue_panel, secondary_buttons, volume, volume_row};
 use crate::models::Song;
 use crate::settings::{NowPlayingStyle, VinylColour};
 use crate::state::State;
@@ -356,6 +356,21 @@ fn ring(key: &'static str, d: f32, outer: f32, inner: f32, color: rune::Color) -
         .border((d * (outer - inner) / 2.0).max(0.0), color)
 }
 
+/// The cover's loop on the label too, turning with it, with the hole and the spindle over it as
+/// in the drawn record (`crate::vinyl`).
+fn label_motion(s: &State, song: &Song, d: f32) -> Option<El> {
+    song.artwork.as_ref()?;
+    let clip = s.motion.copy_for(s.motion_album(song))?;
+    let middle = |size: f32| at((d - size) / 2.0, (d - size) / 2.0, size, size).radius(size / 2.0);
+    let (label, hole) = (d * vinyl::LABEL, (d * vinyl::HOLE).max(4.0));
+    Some(el().key("np-label-motion").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).transition(motion_transition())
+        .child(middle(label).key("clip").clip_rounded(label / 2.0).child(clip))
+        .child(middle(hole + 3.0).key("hole").fill(rune::Color::BLACK.alpha(0.55)))
+        .child(middle(hole).key("spindle").fill(PAL.muted).linear_gradient(FRAC_PI_4 * 3.0, [
+            (0.0, rune::Color::WHITE.alpha(0.55)), (1.0, rune::Color::BLACK.alpha(0.1)),
+        ])))
+}
+
 fn disc_of(s: &State, song: &Song, rec: &Record, side: usize, px: u32) -> Disc {
     let tint = tint(s, song);
     Disc {
@@ -392,6 +407,7 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
     let sleeve = at(0.0, SLEEVE_TOP * k, SLEEVE * k, SLEEVE * k).key("np-sleeve").radius(sleeve_r).clip_rounded(sleeve_r)
         .shadow(14.0 * k, 40.0 * k, crate::theme::shadow(0.45)).fill(PAL.card_hover)
         .child(cover_stack(s, song, SLEEVE * k))
+        .children(motion_layer(s, song, SLEEVE * k).filter(|_| song.artwork.is_some()))
         // The spine catches the light; the far side lies in the record's shadow.
         .child(el().key("np-sleeve-light").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).linear_gradient(FRAC_PI_2, [
             (0.0, rune::Color::WHITE.alpha(0.18)), (0.015, rune::Color::WHITE.alpha(0.0)),
@@ -414,7 +430,7 @@ fn table(s: &State, cx: &Cx<State>, song: &Song, rec: &Record, k: f32) -> El {
                 .shadow(16.0 * k, 44.0 * k, crate::theme::shadow(0.55)))
             .child(el().key("np-turn").size(d, d).rotate(angle).rotate_motion(motion).child(
                 full().key(format!("np-disc-{}-{side}", rec.id)).pixels(&pixels).transition(Transition::opacity()),
-            ))
+            ).children(label_motion(s, song, d)))
             .child(ring("np-played", d, OUTER, rec.needle(), rune_rgb(tint(s, song)).alpha(if settled { 0.13 } else { 0.0 })))
             .children(rec.is_album().then(|| {
                 let ends = rec.ends(rec.side);
