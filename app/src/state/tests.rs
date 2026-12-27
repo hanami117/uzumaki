@@ -3843,7 +3843,8 @@ fn an_album_or_playlist_is_what_its_songs_are_played_from() {
     // The Shuffle button, and a library playlist.
     s.shuffle_collection(&c);
     assert_eq!(from(&s), is("albums", "1440857781"));
-    let mix = Collection { kind: CollectionKind::Playlist, id: "p.mix".into(), ..c.clone() };
+    // Songs of its own: a song that is still starting (Shuffle picked one) isn't started again.
+    let mix = Collection { kind: CollectionKind::Playlist, id: "p.mix".into(), tracks: vec![song("6"), song("7")], ..c.clone() };
     s.play_collection(&mix, 1);
     assert_eq!(from(&s), is("library-playlists", "p.mix"));
     // Something else played after it leaves nothing behind.
