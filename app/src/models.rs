@@ -315,6 +315,47 @@ impl Collection {
     }
 }
 
+/// The Apple album or playlist songs are played from. MusicKit puts it in its reports to Apple
+/// (its items' `container`), and that is what moves the album or playlist to the top of Recently
+/// Played: without one only the songs count as played.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    pub id: String,
+    /// Apple's resource type: "albums", "library-playlists", …
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A library playlist's catalog id ("pl.…"), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_id: Option<String>,
+}
+
+impl Container {
+    /// None for anything that isn't Apple's (local, Subsonic and Uzumaki playlists and albums).
+    pub fn of(c: &Collection) -> Option<Self> {
+        let catalog_number = !c.id.is_empty() && c.id.bytes().all(|b| b.is_ascii_digit());
+        let kind = match c.kind {
+            CollectionKind::Album if catalog_number => "albums",
+            CollectionKind::Album if c.id.starts_with("l.") => "library-albums",
+            CollectionKind::Playlist if c.id.starts_with("pl.") => "playlists",
+            CollectionKind::Playlist if c.id.starts_with("p.") => "library-playlists",
+            _ => return None,
+        };
+        let global_id = if kind == "library-playlists" { crate::share::playlist_twin(&c.id) } else { None };
+        Some(Self { id: c.id.clone(), kind: kind.into(), global_id })
+    }
+
+    /// As MusicKit's `container`, with the fields it reads itself from a library playlist's
+    /// `playParams`. No `attributes`: MusicKit would name its items after the playlist.
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({"id": self.id, "type": self.kind});
+        if let Some(g) = &self.global_id {
+            v["globalId"] = json!(g);
+            v["isLibrary"] = json!(true);
+        }
+        v
+    }
+}
+
 /// One page of a paginated list, with the API's `next` path when there is more.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page<T> {
@@ -822,5 +863,25 @@ mod tests {
         assert!(Collection::parse(&reply(&[])).unwrap().lacks_artists());
         let pl = json!({"id": "p.1", "type": "library-playlists", "attributes": {"name": "P"}});
         assert!(!Collection::parse(&pl).unwrap().lacks_artists(), "playlists never link a curator");
+    }
+
+    #[test]
+    fn only_apples_albums_and_playlists_are_containers() {
+        let of = |kind: &str, id: &str| Container::of(&Collection::parse(&json!({"id": id, "type": kind, "attributes": {"name": "N"}})).unwrap());
+        let kind = |c: Option<Container>| c.map(|c| c.kind);
+        assert_eq!(kind(of("albums", "1440857781")).as_deref(), Some("albums"));
+        assert_eq!(kind(of("library-albums", "l.QvD")).as_deref(), Some("library-albums"));
+        assert_eq!(kind(of("playlists", "pl.f4d1")).as_deref(), Some("playlists"));
+        assert_eq!(of("library-playlists", "p.mine").unwrap().to_json(), json!({"id": "p.mine", "type": "library-playlists"}));
+        // Uzumaki's own, Subsonic's and the music folders'.
+        for (k, id) in [("playlists", "u.1"), ("playlists", "subsonic-playlist:1"), ("albums", "local-album:x"), ("albums", "subsonic-album:1"), ("albums", "")] {
+            assert_eq!(of(k, id), None, "{id}");
+        }
+        // A library playlist that is also in the catalog says so, as MusicKit's own containers do.
+        let v = json!({"id": "p.container1", "type": "library-playlists", "attributes": {"name": "N", "playParams": {"id": "p.container1", "globalId": "pl.u-container1"}}});
+        assert_eq!(
+            Container::of(&Collection::parse(&v).unwrap()).unwrap().to_json(),
+            json!({"id": "p.container1", "type": "library-playlists", "globalId": "pl.u-container1", "isLibrary": true})
+        );
     }
 }

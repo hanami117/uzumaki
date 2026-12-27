@@ -71,7 +71,7 @@ impl State {
 
     /// A Shuffle button: turns shuffle on and plays `songs` from a random playable song (not
     /// always the first, as in Apple Music), the rest shuffled behind it.
-    pub fn shuffle_play(&mut self, songs: &[Song], source: &str) {
+    pub fn shuffle_play(&mut self, songs: &[Song], source: impl Into<Source>) {
         if self.fixed(super::vinyl_mode::NO_SKIPPING) {
             return;
         }
@@ -137,8 +137,8 @@ impl State {
         }
         let tracks = self.playlist_songs(c);
         match start {
-            Start::At(i) => self.play_list(&tracks, i, &c.title),
-            Start::Shuffle => self.shuffle_play(&tracks, &c.title),
+            Start::At(i) => self.play_list(&tracks, i, c),
+            Start::Shuffle => self.shuffle_play(&tracks, c),
         }
     }
 
@@ -223,14 +223,14 @@ impl State {
     /// Plays `songs[index]` and makes the list the play order ("Continue playing from `source`").
     /// With shuffle on, the rest of the list follows in random order. Vinyl mode plays albums only
     /// (`play_record`), so it refuses.
-    pub fn play_list(&mut self, songs: &[Song], index: usize, source: &str) {
+    pub fn play_list(&mut self, songs: &[Song], index: usize, source: impl Into<Source>) {
         if !self.fixed(super::vinyl_mode::WHOLE_ALBUMS) {
             self.start_list(songs, index, source);
         }
     }
 
     /// `play_list`, also in vinyl mode.
-    pub(super) fn start_list(&mut self, songs: &[Song], index: usize, source: &str) {
+    pub(super) fn start_list(&mut self, songs: &[Song], index: usize, source: impl Into<Source>) {
         let Some(first) = songs.get(index) else { return };
         if !first.playable {
             self.toast = Some(self.unavailable_toast(first));
@@ -320,7 +320,7 @@ impl State {
         if let Some(b) = &self.bridge {
             let mut ids = vec![first.clone()];
             ids.extend(self.queue.upcoming_ids());
-            b.play_queue(&ids, self.bridge_cycle().as_deref(), at, move |error| Some(Msg::QueueFailed { first, error }));
+            b.play_queue(&ids, self.bridge_cycle().as_deref(), self.queue.origin().as_ref(), at, move |error| Some(Msg::QueueFailed { first, error }));
         }
     }
 
@@ -418,7 +418,7 @@ impl State {
             return;
         }
         if let Some(b) = &self.bridge {
-            b.set_upcoming(&self.queue.upcoming_ids(), self.bridge_cycle().as_deref());
+            b.set_upcoming(&self.queue.upcoming_ids(), self.bridge_cycle().as_deref(), self.queue.origin().as_ref());
         }
     }
 

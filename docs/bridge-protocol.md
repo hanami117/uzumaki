@@ -41,11 +41,11 @@ Commands (stdin), each with an optional numeric `id` that is echoed in the reply
 | `play` `pause` `next` `previous` | | transport                         |
 | `seek`     | `time` (seconds)           |                                         |
 | `volume`   | `value` (0..1)             |                                         |
-| `setQueue` | one of `songIds` [string], `album`, `playlist` (catalog or library id); `startWith` (index), `startPlaying` (default true) | |
+| `setQueue` | `songIds` [string] (the first one starts) or `station`; optional `startPlaying` (default true), `startTime` (seconds), `loop` (as in `setUpcoming`), `container` and `loose` | `container`: `{id, type}` of the album or playlist the songs are played from (`type` as in Apple's API: `albums`, `library-playlists`, …), which MusicKit reports to Apple, so it moves up in Recently Played; `loose`: ids in `songIds` and `loop` that aren't from it |
 | `search`   | `term`, `limit`            | → `{songs: [{id,title,artist,album,duration}]}` |
 | `api`      | `path`, `params`, optional `method`/`body` | Apple Music API via the page; `{{storefrontId}}` is substituted; a `body` makes it a write (e.g. add to playlist) |
 | `status`   |                            | → `{authorized, storefront, state, nowPlaying, current, duration, queueLength, volume}` |
-| `setUpcoming` | `songIds`, `loop` (repeat all: the next lap's order, as Up Next shows it, or null) | what plays after the current song; the app owns the order |
+| `setUpcoming` | `songIds`, `loop` (repeat all: the next lap's order, as Up Next shows it, or null), `container` and `loose` as in `setQueue` | what plays after the current song; the app owns the order |
 | `setRepeat` | `mode`: `off` / `one` / `all` | |
 | `timeRate` | `hz` (1–10) | time events per second (4 while synced lyrics show) |
 | `widevine` |                            | → `{available}` (EME check)             |

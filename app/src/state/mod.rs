@@ -58,7 +58,7 @@ pub mod vinyl_mode;
 pub use self::edits::in_library;
 pub use self::local::{LocalLibrary, LocalWhat};
 pub use self::prefs::{CacheKind, CacheSizes};
-pub use self::queue::{PlayQueue, Repeat, StationRun};
+pub use self::queue::{PlayQueue, Repeat, Source, StationRun};
 pub use self::source::local_only_answer;
 
 use self::library::append_page;

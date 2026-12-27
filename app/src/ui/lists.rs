@@ -10,7 +10,7 @@ use rune::TextEdit;
 use super::search::Tab as SearchTab;
 use super::songs_table::{Sort, Which, fold};
 use crate::models::{CollectionKind, Song};
-use crate::state::{LibraryTab, Load, Route, State, SubsonicTab};
+use crate::state::{LibraryTab, Load, Route, Source, State, SubsonicTab};
 
 /// The Ctrl+F filter field. Only applies on the list it was opened for (`list`).
 #[derive(Default)]
@@ -201,6 +201,14 @@ pub fn name(s: &State) -> String {
         Route::Search if s.ui.search_tab == SearchTab::Local => "Local Files".into(),
         Route::Search if s.ui.search_tab == SearchTab::Subsonic => super::subsonic::server_name(s),
         _ => String::new(),
+    }
+}
+
+/// What the page's list is played from: an album or playlist page is that album or playlist.
+pub fn source(s: &State) -> Source {
+    match &s.route {
+        Route::Collection { id, .. } => s.collections.get(id).and_then(Load::ready).map(Source::from).unwrap_or_default(),
+        _ => name(s).as_str().into(),
     }
 }
 

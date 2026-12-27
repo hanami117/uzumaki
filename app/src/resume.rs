@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::Song;
+use crate::models::{Container, Song};
 
 /// While playing, the snapshot is written at least this often.
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -52,6 +52,12 @@ pub struct Snapshot {
     pub user_playing: bool,
     /// "Continue playing from …".
     pub source: String,
+    /// The Apple album or playlist the list is.
+    #[serde(default)]
+    pub container: Option<Container>,
+    /// AutoPlay songs in the list (`PlayQueue::suggested`).
+    #[serde(default)]
+    pub suggested: Vec<String>,
     pub shuffled: bool,
     /// The session History, oldest first.
     pub history: Vec<Song>,
@@ -95,7 +101,7 @@ impl Snapshot {
         };
         let mut user = user;
         user.truncate(MAX_LIST);
-        Snapshot { version: VERSION, song, position: position.max(0.0), original, context, pos, user, user_playing, source, shuffled, history, side_over: false }
+        Snapshot { version: VERSION, song, position: position.max(0.0), original, context, pos, user, user_playing, source, container: None, suggested: Vec::new(), shuffled, history, side_over: false }
     }
 
     /// Ready to show at start, or None when nothing of it can play here. Drops songs Apple said

@@ -148,7 +148,7 @@ pub fn local_items(what: LocalWhat, source: String) -> Vec<CtxItem> {
                 return;
             }
             let songs = s.local_songs(&w);
-            s.play_list(&songs, 0, &src);
+            s.play_list(&songs, 0, src.as_str());
         }
     };
     let album = matches!(&*what, LocalWhat::Album(_));
@@ -156,7 +156,7 @@ pub fn local_items(what: LocalWhat, source: String) -> Vec<CtxItem> {
         let (w, src) = (what.clone(), source.clone());
         move |s: &mut State| {
             let songs = s.local_songs(&w);
-            s.shuffle_play(&songs, &src);
+            s.shuffle_play(&songs, src.as_str());
         }
     };
     let (w3, w4) = (what.clone(), what.clone());

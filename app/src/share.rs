@@ -92,6 +92,14 @@ pub fn note(kind: Kind, v: &Value) {
     }
 }
 
+/// The catalog id ("pl.…") behind library playlist `id`, when Apple sent one this session.
+pub fn playlist_twin(id: &str) -> Option<String> {
+    match get(Kind::Playlist, id)? {
+        Known::Catalog(c) => Some(c),
+        Known::Url(_) => None,
+    }
+}
+
 fn is_apple_url(u: &str) -> bool {
     u.starts_with("https://music.apple.com/")
 }

@@ -644,7 +644,7 @@ function pageBridge() {
   // still pending (and the older call returns `superseded`).
   let queueGen = 0; // bumps on every setQueue; older work checks it and stops
   let chain = Promise.resolve();
-  let pending = []; // song ids after the end of MusicKit's queue, in play order
+  let pending = []; // songs after the end of MusicKit's queue, in play order (see `queued`)
   let loop = null; // repeat all: the next lap in the order the app shows it, refilled into `pending` when it runs out
   // queueGen when setUpcoming last replaced `pending`. A Play Next / Add to Queue sent while
   // mk.setQueue is still working is newer than the list setQueue arrived with, so it must win.
@@ -656,6 +656,42 @@ function pageBridge() {
   // One song at a time, ~30 s before the current one ends: then at most one song is already
   // fixed in MusicKit's queue, so a new upcoming order (shuffle) applies from the next song.
   const BATCH = 1;
+
+  // ---- container:start (tested on its own: container.test.js)
+  // The album or playlist a song is played from goes to MusicKit with it, as its `container`:
+  // MusicKit reports it to Apple with each play, and without it Recently Played shows only the
+  // songs, not the album (issue #6). It is kept per song, because songs added by hand and AutoPlay's
+  // (`loose`, their ids) play in between and aren't from it.
+  const queued = (ids, { container, loose } = {}) => {
+    const out = new Set((loose || []).map(String));
+    return (ids || []).map(String).map((id) => ({ id, container: container && !out.has(id) ? container : null }));
+  };
+  // One song as options for mk.setQueue or mk.playLater.
+  const songOptions = ({ id, container }) => (container ? { songs: [id], container } : { songs: [id] });
+  // A library album as the catalog album its songs are from, for a MusicKit item; null when there is
+  // nothing to change. Apple lists both kinds in Recently Played, as two entries for one album when it
+  // gets both, and leaves library albums out of the list it gives by default (the one Home shows). Its
+  // own history has the catalog album wherever there is one. That album's id is in the song's address;
+  // a song without one (an upload) keeps the library album.
+  const catalogAlbum = ({ container, attributes }) => {
+    if (container?.type !== 'library-albums') return null;
+    const id = /^https:\/\/music\.apple\.com\/[^?#]*\/album\/(?:[^/?#]+\/)?(\d+)(?:[?#]|$)/.exec(attributes?.url ?? '')?.[1];
+    return id ? { ...container, id, type: 'albums' } : null;
+  };
+  // ---- container:end
+
+  // After every mk.setQueue and mk.playLater: MusicKit has loaded the songs by then, so this asks
+  // Apple nothing, and they haven't started yet.
+  function nameCatalogAlbums() {
+    try {
+      for (const item of mk.queue?.items ?? []) {
+        const album = catalogAlbum(item);
+        if (album) item.container = album;
+      }
+    } catch (e) {
+      emit({ event: 'log', message: `catalog album: ${e?.message ?? e}` });
+    }
+  }
 
   // Never let one stuck MusicKit call wedge the chain.
   const timeout = (promise, ms, what) =>
@@ -681,7 +717,8 @@ function pageBridge() {
     const batch = pending.splice(0, BATCH);
     topping = serial(async () => {
       if (gen !== queueGen) return;
-      await timeout(mk.playLater({ songs: batch }), 15000, 'append');
+      for (const song of batch) await timeout(mk.playLater(songOptions(song)), 15000, 'append');
+      nameCatalogAlbums();
     })
       .catch((e) => {
         if (gen === queueGen) emit({ event: 'error', message: `couldn't queue some songs: ${e?.message ?? e}` });
@@ -710,15 +747,16 @@ function pageBridge() {
       const opts = {};
       let rest = [];
       if (Array.isArray(songIds) && songIds.length > 0) {
-        const ids = songIds.map(String);
-        opts.songs = ids.slice(0, 1);
-        rest = ids.slice(1);
+        const [first, ...after] = queued(songIds, args);
+        Object.assign(opts, songOptions(first));
+        rest = after;
       } else if (station) opts.station = String(station);
       else throw new Error('setQueue needs songIds or station');
       if (at !== null) opts.startTime = at;
 
       forgetStartTimes();
       await timeout(mk.setQueue(opts), 15000, 'setQueue');
+      nameCatalogAlbums();
       if (gen !== queueGen) {
         mark(`#${id} superseded`);
         return null;
@@ -818,10 +856,11 @@ function pageBridge() {
     // What plays after what MusicKit already has (the app owns the order: shuffle, play next,
     // add to queue). `loop`: the whole cycle for repeat all, or null. Returns how many songs are
     // already fixed in MusicKit's queue ahead of the current one (0 or 1).
-    setUpcoming: async ({ songIds, loop: cycle }) => {
-      pending = (songIds || []).map(String);
+    setUpcoming: async (args) => {
+      const { songIds, loop: cycle } = args;
+      pending = queued(songIds, args);
       upcomingGen = queueGen;
-      loop = Array.isArray(cycle) && cycle.length > 0 ? cycle.map(String) : null;
+      loop = Array.isArray(cycle) && cycle.length > 0 ? queued(cycle, args) : null;
       return { ahead: ahead() };
     },
     // Sends the current song, state and time again as events. After a failed start the app's
@@ -887,7 +926,7 @@ function pageBridge() {
       ensureStorefront();
       const gen = ++queueGen;
       pending = [];
-      if (args.loop !== undefined) loop = Array.isArray(args.loop) && args.loop.length ? args.loop.map(String) : null;
+      if (args.loop !== undefined) loop = Array.isArray(args.loop) && args.loop.length ? queued(args.loop, args) : null;
       return startQueue(args, gen, arrived);
     },
     search: async ({ term, limit = 10 }) => {

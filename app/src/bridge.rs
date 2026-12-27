@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::models::Song;
+use crate::models::{Container, Song};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PlayState {
@@ -514,8 +514,9 @@ impl<M: From<Event> + Send + 'static> Bridge<M> {
     /// refuses (e.g. `[mk-007] NOT_FOUND` for a song gone from the catalog); a request replaced
     /// by a newer one isn't a failure.
     /// `start`: seconds into the first song (a resumed song), else 0.
-    pub fn play_queue(&self, ids: &[String], cycle: Option<&[String]>, start: f64, on_fail: impl FnOnce(String) -> Option<M> + Send + 'static) {
-        let mut cmd = json!({"cmd": "setQueue", "songIds": ids, "loop": cycle});
+    /// `origin`: the album or playlist the songs are played from.
+    pub fn play_queue(&self, ids: &[String], cycle: Option<&[String]>, origin: Option<&Origin>, start: f64, on_fail: impl FnOnce(String) -> Option<M> + Send + 'static) {
+        let mut cmd = queue_cmd("setQueue", ids, cycle, origin);
         if start > 0.0 {
             cmd["startTime"] = json!(start);
         }
@@ -523,8 +524,10 @@ impl<M: From<Event> + Send + 'static> Bridge<M> {
     }
     /// Like `play_queue`, but leaves the first song paused at `start` (Resume where you left
     /// off): `play_at` then starts it. `done` gets Ok once MusicKit holds it.
-    pub fn prime_queue(&self, ids: &[String], cycle: Option<&[String]>, start: f64, done: impl FnOnce(Result<(), String>) -> Option<M> + Send + 'static) {
-        let cmd = json!({"cmd": "setQueue", "songIds": ids, "loop": cycle, "startTime": start.max(0.0), "startPlaying": false});
+    pub fn prime_queue(&self, ids: &[String], cycle: Option<&[String]>, origin: Option<&Origin>, start: f64, done: impl FnOnce(Result<(), String>) -> Option<M> + Send + 'static) {
+        let mut cmd = queue_cmd("setQueue", ids, cycle, origin);
+        cmd["startTime"] = json!(start.max(0.0));
+        cmd["startPlaying"] = json!(false);
         self.call(cmd, move |r| match r {
             Ok(v) if v.get("superseded").and_then(Value::as_bool) == Some(true) => None,
             Ok(_) => done(Ok(())),
@@ -536,8 +539,8 @@ impl<M: From<Event> + Send + 'static> Bridge<M> {
         self.send(json!({"cmd": "announce"}));
     }
     /// Replaces what plays after the current song (shuffle, play next, add to queue).
-    pub fn set_upcoming(&self, ids: &[String], cycle: Option<&[String]>) {
-        self.send(json!({"cmd": "setUpcoming", "songIds": ids, "loop": cycle}));
+    pub fn set_upcoming(&self, ids: &[String], cycle: Option<&[String]>, origin: Option<&Origin>) {
+        self.send(queue_cmd("setUpcoming", ids, cycle, origin));
     }
     /// "off" | "one" | "all"
     pub fn set_repeat(&self, mode: &str) {
@@ -784,6 +787,24 @@ fn parse_event(name: &str, msg: &Value) -> Option<Event> {
     })
 }
 
+/// The album or playlist a queue is played from, for MusicKit's reports to Apple.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Origin {
+    pub container: Container,
+    /// Ids in the queue that aren't from it: songs added by hand, AutoPlay's.
+    pub loose: Vec<String>,
+}
+
+/// `setQueue` and `setUpcoming`: the songs, the next lap (repeat all) and where they are from.
+fn queue_cmd(cmd: &str, ids: &[String], cycle: Option<&[String]>, origin: Option<&Origin>) -> Value {
+    let mut v = json!({"cmd": cmd, "songIds": ids, "loop": cycle});
+    if let Some(o) = origin {
+        v["container"] = o.container.to_json();
+        v["loose"] = json!(o.loose);
+    }
+    v
+}
+
 /// `{"cmd":"signIn","near":{x,y,w,h}}`, `near` left out when unknown (Linux).
 /// `setStorefront`. The id goes as `storefront`: `id` is the message's own (`call` sets it).
 fn set_storefront_cmd(storefront: &str) -> Value {
@@ -852,5 +873,16 @@ mod protocol_tests {
         );
         assert_eq!(sign_in_cmd(Some([0.0, 0.0, 0.0, 0.0])), json!({"cmd": "signIn"}));
         assert_eq!(sign_in_cmd(Some([f32::NAN, 0.0, 10.0, 10.0])), json!({"cmd": "signIn"}));
+    }
+
+    #[test]
+    fn a_queue_says_which_album_it_is_played_from() {
+        let ids = ["1".to_string(), "9".to_string()];
+        assert_eq!(queue_cmd("setUpcoming", &ids, None, None), json!({"cmd": "setUpcoming", "songIds": ["1", "9"], "loop": null}));
+        let origin = Origin { container: Container { id: "1440857781".into(), kind: "albums".into(), global_id: None }, loose: vec!["9".into()] };
+        assert_eq!(
+            queue_cmd("setQueue", &ids, Some(&ids[..1]), Some(&origin)),
+            json!({"cmd": "setQueue", "songIds": ["1", "9"], "loop": ["1"], "container": {"id": "1440857781", "type": "albums"}, "loose": ["9"]})
+        );
     }
 }

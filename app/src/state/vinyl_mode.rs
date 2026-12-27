@@ -241,8 +241,8 @@ impl State {
             q.original = q.context.clone();
             return;
         }
-        let (run, source, blocked) = (q.run, std::mem::take(&mut q.source), q.block_explicit);
-        *q = PlayQueue::start(std::slice::from_ref(&song), 0, false, &source, Default::default());
+        let (run, source, blocked) = (q.run, q.source(), q.block_explicit);
+        *q = PlayQueue::start(std::slice::from_ref(&song), 0, false, source, Default::default());
         (q.run, q.block_explicit) = (run, blocked);
         if station {
             // MusicKit picks a station's next song itself: it is stopped, and Play goes on with
@@ -300,7 +300,7 @@ impl State {
             return;
         }
         self.queue.user.clear();
-        self.start_list(&c.tracks, first_playable(&c.tracks), &c.title);
+        self.start_list(&c.tracks, first_playable(&c.tracks), c);
     }
 
     /// The record `c` is the one on the turntable (also when paused or over): all of it, not one
@@ -320,14 +320,14 @@ impl State {
     /// The needle back to the first song.
     pub fn restart_record(&mut self) {
         let songs = self.queue.original.clone();
-        let source = self.queue.source.clone();
+        let source = self.queue.source();
         self.last_play = None; // also when it was only just put on
         if self.playback.song.as_ref().zip(songs.first()).is_some_and(|(cur, first)| cur.same_track(first)) {
             // `start_list` leaves a song that is still loading alone; this one starts again.
             self.starting = None;
             self.playback.state = PlayState::Stopped;
         }
-        self.start_list(&songs, first_playable(&songs), &source);
+        self.start_list(&songs, first_playable(&songs), source);
     }
 
     /// The last song of the record is over (not paused in its last seconds): Play starts it again.

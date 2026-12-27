@@ -488,7 +488,7 @@ impl State {
         if !song.playable {
             return Err(format!("“{}” isn't available on Apple Music", song.title));
         }
-        self.play_list(tracks, index, &c.title);
+        self.play_list(tracks, index, c);
         Ok(())
     }
 

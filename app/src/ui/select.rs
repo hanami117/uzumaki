@@ -182,8 +182,8 @@ pub fn play_row(s: &mut State, list: &str, key: &str) {
         songs = songs.split_off(i).into_iter().take(500).collect();
         i = 0;
     }
-    let name = lists::name(s);
-    s.play_list(&songs, i, &name);
+    let source = lists::source(s);
+    s.play_list(&songs, i, source);
 }
 
 /// Plays from the first selected row (Enter).
@@ -267,6 +267,7 @@ pub fn play_button(el: El, list: &str, key: &str) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{LibraryTab, Load, Route};
 
     fn playlist_state() -> State {
         let mut s = State::offline();
@@ -289,6 +290,27 @@ mod tests {
     fn sorted(mut v: Vec<String>) -> Vec<String> {
         v.sort();
         v
+    }
+
+    #[test]
+    fn a_row_of_an_album_plays_from_the_album_and_a_library_row_from_nothing() {
+        let mut s = playlist_state();
+        let songs: Vec<Song> = lists::visible(&s).into_iter().take(3).collect();
+        let mut c = match &s.route {
+            Route::Collection { id, .. } => s.collections[id].ready().unwrap().clone(),
+            r => panic!("{r:?}"),
+        };
+        (c.kind, c.id, c.tracks) = (crate::models::CollectionKind::Album, "1440857781".into(), songs.clone());
+        s.collections.insert(c.id.clone(), Load::Ready(c.clone()));
+        s.navigate(Route::Collection { kind: c.kind, id: c.id.clone() });
+        play_row(&mut s, "coll:1440857781", &songs[1].id);
+        assert_eq!((s.queue.pos, s.queue.source.as_str()), (1, c.title.as_str()));
+        assert_eq!(s.queue.container.as_ref().map(|c| (c.kind.as_str(), c.id.as_str())), Some(("albums", "1440857781")));
+        // The library's songs are many albums'.
+        s.library_songs.items = songs.clone();
+        s.navigate(Route::Library(LibraryTab::Songs));
+        play_row(&mut s, "lib-songs", &songs[2].id);
+        assert_eq!((s.queue.source.as_str(), &s.queue.container), ("Library", &None));
     }
 
     #[test]

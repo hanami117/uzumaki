@@ -3829,3 +3829,30 @@ fn stats_and_the_recap_count_apple_local_and_subsonic_alike() {
     }
     assert_eq!(s.listening.recap_years(), [2026]);
 }
+
+#[test]
+fn an_album_or_playlist_is_what_its_songs_are_played_from() {
+    let from = |s: &State| s.queue.origin().map(|o| (o.container.kind, o.container.id));
+    let is = |kind: &str, id: &str| Some((kind.to_string(), id.to_string()));
+    let mut s = State::offline();
+    let c = Collection { tracks: vec![song("1"), song("2"), song("3")], ..album("1440857781") };
+    s.play_collection(&c, 0);
+    assert_eq!(from(&s), is("albums", "1440857781"));
+    s.play_songs(&[song("9")], 0);
+    assert_eq!(from(&s), None, "a song on its own");
+    // The Shuffle button, and a library playlist.
+    s.shuffle_collection(&c);
+    assert_eq!(from(&s), is("albums", "1440857781"));
+    let mix = Collection { kind: CollectionKind::Playlist, id: "p.mix".into(), ..c.clone() };
+    s.play_collection(&mix, 1);
+    assert_eq!(from(&s), is("library-playlists", "p.mix"));
+    // Something else played after it leaves nothing behind.
+    s.play_list(&[song("4"), song("5")], 0, "Search");
+    assert_eq!(from(&s), None);
+    // Vinyl mode's record, and the needle back to its start.
+    s.set_vinyl_mode(true);
+    s.play_collection(&c, 0);
+    assert_eq!(from(&s), is("albums", "1440857781"));
+    s.restart_record();
+    assert_eq!(from(&s), is("albums", "1440857781"));
+}

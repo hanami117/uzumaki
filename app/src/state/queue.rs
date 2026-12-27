@@ -4,10 +4,11 @@
 //! Two parts, as in Apple Music: songs the user added (Play Next / Add to Queue), which play
 //! first, then the rest of the list playback was started from ("context"), shuffled or not.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::models::Song;
+use crate::bridge::Origin;
+use crate::models::{Collection, Container, Song};
 
 /// Numbers each queue started (`PlayQueue::run`): AutoPlay's station belongs to one.
 static RUNS: AtomicU64 = AtomicU64::new(1);
@@ -73,6 +74,33 @@ impl History {
     }
 }
 
+/// What a list of songs is played from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    /// For "Continue playing from …".
+    pub name: String,
+    /// The Apple album or playlist it is.
+    pub container: Option<Container>,
+}
+
+impl From<&str> for Source {
+    fn from(name: &str) -> Self {
+        Self { name: name.into(), container: None }
+    }
+}
+
+impl From<&String> for Source {
+    fn from(name: &String) -> Self {
+        name.as_str().into()
+    }
+}
+
+impl From<&Collection> for Source {
+    fn from(c: &Collection) -> Self {
+        Self { name: c.title.clone(), container: Container::of(c) }
+    }
+}
+
 /// How many played songs a station session remembers.
 pub const STATION_HISTORY: usize = 50;
 
@@ -106,6 +134,10 @@ pub struct PlayQueue {
     pub user: VecDeque<Song>,
     /// Name of the list, for "Continue playing from …".
     pub source: String,
+    /// The Apple album or playlist the list is, when it is one (`origin`).
+    pub container: Option<Container>,
+    /// The play ids of AutoPlay songs that joined the list as they started: not from `container`.
+    pub suggested: Vec<String>,
     /// Whether `context` is a shuffled order (so a new lap gets a fresh shuffle).
     pub shuffled: bool,
     /// The next lap's order under shuffle + repeat all, decided as soon as the current lap is
@@ -235,7 +267,8 @@ impl PlayQueue {
     }
 
     /// Starts at `list[index]`. With shuffle, the rest of the list follows in random order.
-    pub fn start(list: &[Song], index: usize, shuffle: bool, source: &str, user: VecDeque<Song>) -> Self {
+    pub fn start(list: &[Song], index: usize, shuffle: bool, source: impl Into<Source>, user: VecDeque<Song>) -> Self {
+        let Source { name, container } = source.into();
         let original: Vec<Song> = list.to_vec();
         let (context, pos) = if shuffle {
             let mut rest: Vec<Song> = list.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, s)| s.clone()).collect();
@@ -253,7 +286,9 @@ impl PlayQueue {
             pos,
             base: pos,
             user,
-            source: source.to_string(),
+            source: name,
+            container,
+            suggested: Vec::new(),
             shuffled: shuffle,
             next_lap: None,
             looping: false,
@@ -310,6 +345,28 @@ impl PlayQueue {
             return None;
         }
         Some(self.lap().unwrap_or(&self.context).iter().filter(|s| self.can_bridge(s)).map(|s| s.play_id().to_string()).collect())
+    }
+
+    /// The album or playlist the list is, and which of the queue's songs aren't from it. A song
+    /// added by hand that is in the list too counts as the list's.
+    pub fn origin(&self) -> Option<Origin> {
+        let container = self.container.clone()?;
+        let suggested: HashSet<&str> = self.suggested.iter().map(String::as_str).collect();
+        let listed: HashSet<&str> = self.original.iter().map(Song::play_id).filter(|id| !suggested.contains(id)).collect();
+        let queued = self.user_playing.iter().chain(&self.user).chain(&self.context).chain(&self.autoplay);
+        let mut loose: Vec<String> = Vec::new();
+        for s in queued.filter(|s| !s.is_local() && !listed.contains(s.play_id())) {
+            loose.push(s.play_id().to_string());
+            if s.id != s.play_id() {
+                loose.push(s.id.clone()); // tried when Apple can't find the other (`queue_failed`)
+            }
+        }
+        Some(Origin { container, loose })
+    }
+
+    /// The list's name and container, to start it again.
+    pub fn source(&self) -> Source {
+        Source { name: self.source.clone(), container: self.container.clone() }
     }
 
     /// Whether MusicKit may get `s`: playable, and not explicit when the account refuses those.
@@ -682,6 +739,9 @@ impl PlayQueue {
     fn enter_autoplay(&mut self, k: usize) {
         let Some(song) = self.autoplay.drain(..=k).next_back() else { return };
         self.user_playing = None;
+        if !self.original.iter().any(|s| s.play_id() == song.play_id()) {
+            self.suggested.push(song.play_id().to_string());
+        }
         self.original.push(song.clone());
         self.context.push(song);
         self.pos = self.context.len() - 1;
@@ -1441,5 +1501,55 @@ mod tests {
         assert!(!plain.station_skipped_queue(&song("z")));
         assert_eq!(plain.station_take_user(), None);
         assert_eq!(plain.upcoming_ids(), ["u", "1"]);
+    }
+
+    fn from_album(n: usize) -> PlayQueue {
+        let container = Some(Container { id: "1440857781".into(), kind: "albums".into(), global_id: None });
+        PlayQueue::start(&list(n), 0, false, Source { name: "L".into(), container }, VecDeque::new())
+    }
+
+    fn loose(q: &PlayQueue) -> Vec<String> {
+        q.origin().expect("played from an album").loose
+    }
+
+    #[test]
+    fn songs_queued_by_hand_are_not_from_the_album() {
+        assert_eq!(PlayQueue::start(&list(3), 0, false, "Search", VecDeque::new()).origin(), None);
+        let mut q = from_album(3);
+        assert_eq!(q.origin().unwrap().container.id, "1440857781");
+        assert!(loose(&q).is_empty());
+        let library = Song { catalog_id: Some("77".into()), ..song("i.77") };
+        q.play_next(&[song("u"), library]);
+        assert_eq!(loose(&q), ["u", "77", "i.77"], "by both ids it can be queued with");
+        q.advance(Repeat::Off);
+        assert_eq!(q.user_playing.as_ref().unwrap().id, "u");
+        assert_eq!(loose(&q), ["u", "77", "i.77"], "also while it plays");
+        // Dragged down into the list, it still isn't the album's.
+        let end = q.up_next_len() - 1;
+        q.move_up_next(0, end);
+        q.move_up_next(end, end - 1);
+        assert!(loose(&q).contains(&"77".to_string()));
+        // A song the album has counts as the album's, however it was queued.
+        let mut q = from_album(3);
+        q.play_next(&[song("2")]);
+        assert!(loose(&q).is_empty());
+    }
+
+    #[test]
+    fn autoplays_songs_are_not_from_the_album_even_once_they_played() {
+        let mut q = from_album(2);
+        q.add_autoplay(vec![song("a1"), song("a2")]);
+        assert_eq!(loose(&q), ["a1", "a2"]);
+        q.advance(Repeat::Off);
+        q.advance(Repeat::Off);
+        assert_eq!(q.current().unwrap().id, "a1");
+        assert_eq!(loose(&q), ["a1", "a2"]);
+        q.set_shuffle(true);
+        q.set_shuffle(false);
+        assert_eq!(loose(&q), ["a1", "a2"]);
+        // More of the list landing late is the album's.
+        let mut q = from_album(2);
+        q.extend(&[song("7")]);
+        assert!(loose(&q).is_empty());
     }
 }

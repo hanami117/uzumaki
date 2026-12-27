@@ -51,7 +51,7 @@ impl State {
         let pos = q.pos.min(q.context.len() - 1);
         let user_playing = q.user_playing.is_some() || !q.context[pos].same_track(&song);
         let snap = Snapshot::new(song, position, &q.original, &q.context, pos, user, user_playing, q.source.clone(), q.shuffled, history);
-        Some(Snapshot { side_over: self.side_over(), ..snap })
+        Some(Snapshot { side_over: self.side_over(), container: q.container.clone(), suggested: q.suggested.clone(), ..snap })
     }
 
     /// Shows a saved playback (already `prepare`d), paused. Not when a song was started
@@ -67,6 +67,8 @@ impl State {
             pos: snap.pos,
             user: snap.user.into(),
             source: snap.source,
+            container: snap.container,
+            suggested: snap.suggested,
             shuffled: snap.shuffled,
             ..PlayQueue::default()
         };
@@ -125,7 +127,7 @@ impl State {
         let Some(b) = &self.bridge else { return };
         let mut ids = vec![first.clone()];
         ids.extend(self.queue.upcoming_ids());
-        b.prime_queue(&ids, self.bridge_cycle().as_deref(), at, move |r| {
+        b.prime_queue(&ids, self.bridge_cycle().as_deref(), self.queue.origin().as_ref(), at, move |r| {
             Some(match r {
                 Ok(()) => Msg::ResumePrimed { first, at },
                 Err(error) => Msg::QueueFailed { first, error },
@@ -507,5 +509,26 @@ mod tests {
     fn on_by_default_and_old_settings_files_get_it_on() {
         assert!(crate::settings::Settings::default().resume_playback);
         assert!(crate::settings::Settings::from_json(br#"{"onboarded": 3}"#).resume_playback);
+    }
+
+    #[test]
+    fn a_resumed_album_is_still_played_from_the_album() {
+        let mut from = playing(&["a", "b"], 0, &[]);
+        assert_eq!(round_trip(&from, false, |_| true).queue.origin(), None);
+        from.queue.container = Some(crate::models::Container { id: "1440857781".into(), kind: "albums".into(), global_id: None });
+        from.queue.add_autoplay(vec![song("auto")]);
+        from.queue.jump(1);
+        assert_eq!(from.queue.current().unwrap().id, "auto");
+        from.playback.song = from.queue.current().cloned();
+        let s = round_trip(&from, false, |_| true);
+        assert_eq!(s.queue.container, from.queue.container);
+        assert_eq!(s.queue.origin().unwrap().loose, ["auto"]);
+        // A file saved before this was kept.
+        let mut old = serde_json::to_value(from.resume_snapshot().unwrap()).unwrap();
+        for key in ["container", "suggested"] {
+            assert!(old.as_object_mut().unwrap().remove(key).is_some());
+        }
+        let old: Snapshot = serde_json::from_value(old).unwrap();
+        assert_eq!((old.container, old.suggested.len()), (None, 0));
     }
 }
