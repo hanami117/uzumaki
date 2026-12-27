@@ -172,11 +172,15 @@ fn the_reported_artist_renders_on_macos() {
 /// Finding and cutting the fonts stays cheap: files are mapped, only their cmaps touched.
 #[test]
 fn loading_is_quick() {
-    let fonts = load();
-    log(&fonts);
-    // A shared build machine is slower: Windows on GitHub took 605 ms once.
+    // The quickest of three: the first one also waits for the disk, which took a shared Windows
+    // machine on GitHub 605 ms once and 2.2 s another time.
+    let took = [(); 3].map(|()| {
+        let fonts = load();
+        log(&fonts);
+        fonts.took
+    });
     let limit = if std::env::var_os("CI").is_some() { 2000 } else { 500 };
-    assert!(fonts.took.as_millis() < limit, "{:?}", fonts.took);
+    assert!(took.iter().min().unwrap().as_millis() < limit, "{took:?}");
 }
 
 /// A cmap too tight to cut in place: the copy has the cut table appended and its record moved;
