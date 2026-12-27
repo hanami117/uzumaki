@@ -64,6 +64,9 @@
   <url type="donation">https://ko-fi.com/hanami117</url>
 
   <releases>
+    <release version="0.6.1" date="2026-12-27">
+      <url type="details">https://github.com/hanami117/uzumaki/releases/tag/v0.6.1</url>
+    </release>
     <release version="0.6.0" date="2026-12-26">
       <url type="details">https://github.com/hanami117/uzumaki/releases/tag/v0.6.0</url>
     </release>

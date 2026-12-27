@@ -5,6 +5,10 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-27
+
+Albums and playlists you play in Uzumaki now move to the top of Apple Music's Recently Played, and on Linux the System theme is dark only when your desktop asks for dark. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
+
 ### Added
 - **The AppImage describes itself.** It carries AppStream metadata, so app catalogs can show what Uzumaki is, with
   screenshots of the app.
