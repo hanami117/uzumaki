@@ -22,6 +22,8 @@ mod clock;
 mod backdrop;
 mod bridge;
 mod cast;
+#[cfg(target_os = "linux")]
+mod bus;
 mod cache;
 mod ctl;
 mod desktop;
@@ -441,7 +443,8 @@ fn main() {
     }
 
     // `uzu` talks to this socket; it goes away with `_ctl` when the app ends.
-    let _ctl = ctl::start(handle.clone());
+    let answers = ctl::answers(handle.clone());
+    let _ctl = ctl::start(answers.clone());
     // The socket (on Windows the pipe's name) is also the lock against a second copy. Two copies
     // started in the same moment (a double-click, a login start while the icon is clicked) both
     // pass the check above; the one that didn't get the socket leaves here, before it starts a
@@ -449,6 +452,12 @@ fn main() {
     if _ctl.is_none() && !test_instance && ctl::other_copy_running(!hidden) {
         eprintln!("uzumaki: already running{}", if hidden { "" } else { "; showed its window" });
         return;
+    }
+
+    // Desktop widgets find it on D-Bus; a test copy leaves the name to the user's own.
+    #[cfg(target_os = "linux")]
+    if !test_instance {
+        bus::start(answers);
     }
 
     // No library on disk (first start, or the library cache was cleared): the intro waits for it.

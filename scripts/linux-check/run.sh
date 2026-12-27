@@ -2,7 +2,7 @@
 # Usage: scripts/linux-check/run.sh [SOURCE_DIR] [STEP...]
 #   SOURCE_DIR  a checkout of the repo (default: the one this script is in)
 #   STEP        build test clippy node snap bus  (default: all)
-#               bus: the D-Bus tests (tray) on a private session bus of their own (dbus-run-session).
+#               bus: the D-Bus tests (tray, and the service for widgets) on a private session bus of their own (dbus-run-session).
 # The source is mounted read-only and copied (no .git, target, node_modules) into the container. Cargo's
 # registry and the target dir live in docker volumes (uzu-linux-cargo, uzu-linux-target; another prefix with
 # LINUX_CHECK_VOLUMES=<prefix>, e.g. for a parallel session), never on the Mac.
@@ -33,7 +33,7 @@ for s in $STEPS; do
     clippy) cmd="cargo clippy --workspace --all-targets" ;;
     node)   cmd="node --test bridge/*.test.js" ;;
     snap)   cmd="sh -c \"for sc in album-motion up-next-autoplay; do WGPU_BACKEND=${WGPU_BACKEND:-gl} UZUMAKI_MOTION=ffmpeg cargo run -q -p uzumaki -- --snap /out/\\\$sc.png --scene \\\$sc --size 1360x860 --scale 1 || exit 1; done\"" ;;
-    bus)    cmd="dbus-run-session -- env UZUMAKI_PRIVATE_BUS=1 cargo test -p uzumaki tray:: -- --nocapture" ;;
+    bus)    cmd="dbus-run-session -- env UZUMAKI_PRIVATE_BUS=1 cargo test -p uzumaki -- --nocapture tray:: bus::tests" ;;
     *) echo "unknown step $s"; continue ;;
   esac
   echo "== $s: $cmd"

@@ -9,7 +9,7 @@
 //! Music then answer so (`needs_apple`).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -34,10 +34,18 @@ const API_TIMEOUT: Duration = Duration::from_secs(20);
 /// it shows even after other clients searched (a second `uzu`, a script).
 const SEARCHES_KEPT: usize = 16;
 
-/// Starts listening. The socket file goes away when the returned server is dropped.
-pub fn start(handle: Handle) -> Option<Server> {
+/// Answers a request; on the thread that asks, which may wait.
+pub type Answer = Arc<dyn Fn(Request) -> Reply + Send + Sync>;
+
+/// The answers of this app, for the socket and the session bus (`bus.rs`) alike.
+pub fn answers(handle: Handle) -> Answer {
     let ctl = Ctl { handle, cache: Cache::default_location(), searches: Mutex::default(), disk_counts: Mutex::default() };
-    match uzumaki_ctl::serve(&uzumaki_ctl::socket_path(), move |req| ctl.answer(req)) {
+    Arc::new(move |req| ctl.answer(req))
+}
+
+/// Starts listening. The socket file goes away when the returned server is dropped.
+pub fn start(answer: Answer) -> Option<Server> {
+    match uzumaki_ctl::serve(&uzumaki_ctl::socket_path(), move |req| answer(req)) {
         Ok(server) => Some(server),
         Err(e) => {
             eprintln!("uzumaki: no control socket, so uzu won't work: {e}");
@@ -137,6 +145,7 @@ impl Ctl {
             })?,
             R::Vinyl { on } => self.act(move |s| s.set_vinyl_mode(on.unwrap_or(!s.vinyl_mode()))),
             R::Flip => self.try_act(|s| s.ctl_flip()),
+            R::Favourite { on, id } => self.try_act(move |s| s.ctl_favourite(on, id.as_deref())),
             R::Playlists => {
                 let entries = self.on_ui(false, |s| s.ctl_playlist_entries())?;
                 let mut memo = self.disk_counts.lock().unwrap_or_else(|e| e.into_inner());
@@ -264,6 +273,10 @@ impl Ctl {
         let (tx, rx) = mpsc::sync_channel(1);
         self.handle.update_if(move |s, _| {
             let _ = tx.send(f(s));
+            #[cfg(target_os = "linux")]
+            if redraw {
+                crate::bus::sync(s); // with the window closed no frame does it
+            }
             redraw
         });
         rx.recv_timeout(UI_TIMEOUT).map_err(|_| "Uzumaki didn't answer in time".to_string())

@@ -1211,6 +1211,28 @@ mod uzu {
         assert_eq!(s.ctl_status().index, Some(2), "the list's own number, not the shuffled order");
     }
 
+    /// The star of the playing song, for a widget: only where one can be set, and never on a song
+    /// that only just came on.
+    #[test]
+    fn a_client_stars_the_song_it_shows() {
+        let mut s = State::offline();
+        assert_eq!(s.ctl_status().favourite, None);
+        assert_eq!(s.ctl_favourite(None, None), Err("nothing is playing".into()));
+        s.play_list(&[song("1"), song("2")], 0, "Mix");
+        assert_eq!(s.ctl_status().favourite, None, "signed out");
+        assert!(s.ctl_favourite(Some(true), None).unwrap_err().contains("sign in"));
+        s.session.authorized = true;
+        assert_eq!(s.ctl_status().favourite, Some(false));
+        assert_eq!(s.ctl_favourite(Some(true), Some("2")), Err("another song plays now".into()));
+        assert_eq!(s.ctl_status().favourite, Some(false));
+        s.ctl_favourite(Some(true), Some("1")).unwrap();
+        assert_eq!(s.ctl_status().favourite, Some(true));
+        s.ctl_favourite(Some(true), Some("1")).unwrap();
+        assert_eq!(s.ctl_status().favourite, Some(true), "already so");
+        s.ctl_favourite(None, None).unwrap();
+        assert_eq!(s.ctl_status().favourite, Some(false));
+    }
+
     /// `uzu`'s queue screen fetches the queue when `queue_rev` changes: every change of what
     /// `Queue` answers moves it, and nothing else does (the clock, the same answer twice).
     #[test]

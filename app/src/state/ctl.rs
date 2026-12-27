@@ -59,7 +59,7 @@ fn kind_word(c: &Collection) -> &'static str {
     }
 }
 
-fn play_state(p: PlayState) -> ctl::PlayState {
+pub fn play_state(p: PlayState) -> ctl::PlayState {
     match p {
         PlayState::Playing => ctl::PlayState::Playing,
         PlayState::Paused => ctl::PlayState::Paused,
@@ -188,6 +188,7 @@ impl State {
                 .and_then(crate::art::cached_file)
                 .map(|p| p.to_string_lossy().into_owned()),
             autoplay: self.autoplay_offered().then_some(self.settings.autoplay),
+            favourite: song.filter(|s| self.can_favourite(s)).map(|s| self.is_favourite(s)),
             airplay: self.ctl_airplay_now(),
             // The whole answer to `Queue`, so every change of it shows (a client's polls cost a
             // fingerprint, not the list).
@@ -202,6 +203,20 @@ impl State {
                 }),
             }),
         }
+    }
+
+    /// The star on the playing song. `id`: the one the client means.
+    pub fn ctl_favourite(&mut self, on: Option<bool>, id: Option<&str>) -> Result<(), String> {
+        let song = self.playback.song.clone().ok_or("nothing is playing")?;
+        if id.is_some_and(|id| id != song.id) {
+            return Err("another song plays now".into());
+        }
+        if !self.can_favourite(&song) {
+            return Err("this song can't be a favourite here (sign in to Apple Music for that)".into());
+        }
+        let on = on.unwrap_or(!self.is_favourite(&song));
+        self.set_favourite_songs(&[song], on);
+        Ok(())
     }
 
     /// What is on, as a record.
@@ -246,7 +261,7 @@ impl State {
         })
     }
 
-    fn ctl_airplay_now(&self) -> Option<ctl::AirPlayNow> {
+    pub fn ctl_airplay_now(&self) -> Option<ctl::AirPlayNow> {
         use uzumaki_airplay::Cast;
         match &self.airplay.cast {
             Cast::Off => None,

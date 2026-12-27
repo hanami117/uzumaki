@@ -223,6 +223,8 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let j = caret::poll(s, t, tx);
     let k = collection::poll(s, tx);
     playlist_file::poll(s, tx);
+    #[cfg(target_os = "linux")]
+    crate::bus::sync(s);
     a || b || c || d || e || f || g || h || i || j || k || l
 }
 

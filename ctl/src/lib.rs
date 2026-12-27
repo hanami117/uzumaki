@@ -236,6 +236,15 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         song_id: Option<String>,
     },
+    /// The star on the song playing (Apple's Favourites, the Subsonic server's, or a local file's
+    /// own): `on`, or `None` to toggle. `id`: the song the client shows; when another one plays by
+    /// now, nothing changes and the answer is an error. Replies `Status`, whose `favourite` is how
+    /// it is now (Apple is told in the background). An app older than this answers "bad request".
+    Favourite {
+        on: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
     /// Now playing and Up Next. Replies `Queue`.
     Queue,
     /// Plays entry `index` (0-based) of `Queue::up_next`, then of `Queue::next_lap`, then of
@@ -631,6 +640,10 @@ pub struct Status {
     /// only mode and while a station plays (AutoPlay doesn't apply there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autoplay: Option<bool>,
+    /// The playing song's star, as far as the app knows. `None`: nothing plays, or a song that
+    /// can't have one (signed out), and apps older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favourite: Option<bool>,
     /// The AirPlay speaker the sound goes to. `None`: this computer (and apps older than this
     /// field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -940,6 +953,17 @@ pub fn serve(path: &Path, handler: impl Fn(Request) -> Reply + Send + Sync + 'st
     Ok(Server { path: path.to_path_buf(), pipe })
 }
 
+/// One request as JSON in, its reply as JSON out: what a line on the socket gets, and what the
+/// app's D-Bus method takes and returns.
+pub fn answer_line(line: &str, handler: &(dyn Fn(Request) -> Reply + Send + Sync)) -> String {
+    let reply = match serde_json::from_str::<Request>(line) {
+        Ok(req) => handler(req),
+        Err(e) => Reply::Error { message: format!("bad request: {e}") },
+    };
+    // The replies are plain data: writing one can't fail.
+    serde_json::to_string(&reply).unwrap_or_default()
+}
+
 fn connection(stream: Stream, handler: &(dyn Fn(Request) -> Reply + Send + Sync)) {
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines() {
@@ -947,11 +971,7 @@ fn connection(stream: Stream, handler: &(dyn Fn(Request) -> Reply + Send + Sync)
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(req) => handler(req),
-            Err(e) => Reply::Error { message: format!("bad request: {e}") },
-        };
-        let Ok(mut out) = serde_json::to_string(&reply) else { return };
+        let mut out = answer_line(&line, handler);
         out.push('\n');
         if writer.write_all(out.as_bytes()).and_then(|_| writer.flush()).is_err() {
             return;
@@ -1068,6 +1088,23 @@ mod tests {
         let text = serde_json::to_string(&with).unwrap();
         assert!(text.contains(r#""autoplay":true"#), "{text}");
         assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), with);
+    }
+
+    /// The star is an addition: an old app's status has none, and it is not sent when unknown.
+    #[test]
+    fn favourite_command_and_status_field() {
+        for (req, json) in [
+            (Request::Favourite { on: None, id: None }, r#"{"cmd":"favourite","on":null}"#),
+            (Request::Favourite { on: Some(true), id: Some("1".into()) }, r#"{"cmd":"favourite","on":true,"id":"1"}"#),
+        ] {
+            assert_eq!(serde_json::to_string(&req).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Request>(json).unwrap(), req);
+        }
+        let text = serde_json::to_string(&Status::default()).unwrap();
+        assert!(!text.contains("favourite"));
+        assert_eq!(serde_json::from_str::<Status>(&text).unwrap().favourite, None);
+        let st = Status { favourite: Some(false), ..Default::default() };
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&st).unwrap()).unwrap(), st);
     }
 
     /// Vinyl mode's commands and fields are additions: nothing of them is sent outside it, and an

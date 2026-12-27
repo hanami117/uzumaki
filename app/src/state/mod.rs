@@ -902,6 +902,8 @@ impl State {
         self.resume_changed(false);
         self.discord_sync();
         self.media_sync(time);
+        #[cfg(target_os = "linux")]
+        crate::bus::sync(self);
         if time {
             // A frame for `ui::poll`, which moves the seek bars to the clock: a report that
             // changes it without changing the second (a small jump, or while paused) re-runs no

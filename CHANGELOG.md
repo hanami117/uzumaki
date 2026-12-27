@@ -5,6 +5,14 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+### Added
+- **A KDE Plasma widget** (`packaging/kde`). In the panel: the cover, the song, and Previous, Play and Next; scroll on
+  it for the volume. Its popup has the seek bar, shuffle, repeat and the favourite star, Up Next (play a song or take
+  it out), the lyrics following the song (with romaji and translation as set in Uzumaki), and your playlists, or your
+  albums in vinyl mode. It hides while Uzumaki is closed.
+- **Uzumaki on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.uzumaki` takes the requests `uzu` sends and
+  signals each change. Nothing leaves your session.
+
 ## [0.6.1] - 2026-12-27
 
 Albums and playlists you play in Uzumaki now move to the top of Apple Music's Recently Played, and on Linux the System theme is dark only when your desktop asks for dark. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.

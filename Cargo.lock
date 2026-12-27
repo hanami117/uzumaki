@@ -5102,6 +5102,7 @@ version = "0.6.1"
 dependencies = [
  "apple-native-keyring-store",
  "block2 0.6.2",
+ "blocking",
  "dispatch2",
  "getrandom 0.3.4",
  "image",
