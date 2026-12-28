@@ -41,9 +41,6 @@ pub fn bar(s: &State, shown: usize, total: usize) -> Option<El> {
                 .on_submit(|_s: &mut State, tx: &mut Tx| tx.blur())
                 // The field would swallow Esc (it just drops focus), so close from here.
                 .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-                    if super::keys::track_focus(s, ev, tx) {
-                        return true; // the marker after a Tab (`keys::track_focus`)
-                    }
                     if ev.key == Key::Escape {
                         close(s);
                         tx.blur();

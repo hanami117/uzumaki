@@ -145,8 +145,8 @@ pub struct UiState {
     pub win_w: f32,
     /// Short shakes for what a narrow window can't open (`narrow.rs`).
     pub shakes: narrow::Shakes,
-    /// Whether the focus came from Tab (Enter presses it) or a click (`keys::KbdFocus`).
-    pub kbd: keys::KbdFocus,
+    /// Enter sent a Space to press the focused control: `keys::control_key` lets it through.
+    pub enter_press: bool,
     /// The AirPlay picker (`airplay.rs`).
     pub airplay: airplay::Picker,
     /// A `.m3u8` save or open dialog asked for by a menu (`playlist_file.rs`).
@@ -382,13 +382,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The intro sits beside the app, not in it, since it folds and twists the whole app root;
     // and under it, so the app twists out in front of the swirl (it is clear until then).
     // Space (play/pause) beats the focused control's own press, and Enter presses it only after
-    // Tab: see `keys::control_key`. Clicks end keyboard focus (`keys::pointer`).
+    // Tab: see `keys::control_key`.
     let mut window = el().key("window").w_full().h_full()
-        .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| keys::control_key(s, ev, tx))
-        .on_pointer_move_local(|s: &mut State, p, tx: &mut Tx| {
-            keys::pointer(s, p.window_x, p.window_y);
-            tx.live_only();
-        });
+        .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| keys::control_key(s, ev, tx));
     // The onboarding takes the intro's place while it is up (it starts with none).
     if onboarding::active(s) {
         window = window.children(onboarding::overlay(s, cx, win));
@@ -608,9 +604,6 @@ fn escape(s: &mut State) -> bool {
 }
 
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if keys::track_focus(s, ev, tx) {
-        return true;
-    }
     // The onboarding is a Rune modal: the app's shortcuts wait; its tour has its own keys.
     if onboarding::active(s) {
         return onboarding::key(s, ev, tx);

@@ -441,17 +441,13 @@ fn on_key(s: &mut Ui, ev: &KeyEvent, tx: &mut Tx) -> bool {
   (Shuffle shuffles again): an `El::on_key` on an ancestor sees the key first whenever the focus is not a text field
   (`element_key`, before `focus_key` presses), so Uzumaki's window root runs the play/pause chord there
   (`keys::control_key`). Space never presses buttons, rows or menu items; Enter still picks rows and highlighted menu items.
-- **Focus origin (`:focus-visible`)**: Rune keeps `keyboard_focus` (set by Tab and the arrows, cleared by any pointer
-  press) and draws its focus ring only then (`Cx::focus_ring(w, offset, color)` sets the default ring; Uzumaki: 2 pt coral,
-  2 pt out), but **handlers can't read it** and there is no focus-change or global pointer-down hook. Return presses only
-  rows, links and the `default_button`, never a plain button; Space presses any focused control. So Uzumaki tracks it
-  itself (`keys::KbdFocus`): a Tab (seen by the root `on_key`, the app `on_key` when nothing is focused, or a field's
-  `on_input_key`) sends a marker key (`tx.send_key(F24 + every modifier)`, queued after the Tab, so it arrives with
-  `tx.focused()` = where Tab landed); Enter on that element sends a plain Space marked to get past play/pause, which
-  Rune's `focus_key` turns into the press (and takes even with no `on_press`). Clicks: the root's
-  `on_pointer_move_local` (+ `tx.live_only()`, no view run) sees every release as a "move" to the point the pointer
-  already was, which forgets the record. Esc with nothing to close blurs. `App::tab_visits_controls(true)`: without it
-  macOS Tab visits only fields and lists unless the user turned on Keyboard navigation.
+- **Focus origin (`:focus-visible`)**: Rune draws its focus ring only while the keyboard brought the focus (Tab and the
+  arrows, until any pointer press; `Cx::focus_ring(w, offset, color)` sets the default ring; Uzumaki: 2 pt coral, 2 pt
+  out). A handler reads it with `tx.focus_visible()`. Return presses only rows, links and the `default_button`, never a
+  plain button; Space presses any focused control. So in Uzumaki Enter on an element that shows the ring sends a plain
+  Space marked to get past play/pause (`ui.enter_press`), which Rune turns into the press (and takes even with no
+  `on_press`). Esc with nothing to close blurs. `App::tab_visits_controls(true)`: without it macOS Tab visits only
+  fields and lists unless the user turned on Keyboard navigation.
 - Portable chords: `Chord::parse("mod+shift+t")?`, `chord.matches_tx(ev, tx)`; `mod` = Ctrl on Linux.
 - Per-element: `El::on_key(|s, ev, tx| bool)`, `on_key_up`. Global (system-wide) shortcuts exist
   (`App::global_shortcut` / `register_shortcut`; X11 and the Wayland GlobalShortcuts portal) but whether XF86Audio media

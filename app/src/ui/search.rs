@@ -62,8 +62,6 @@ fn field(s: &State) -> El {
             text_input(&s.ui.search, TextStyle::new(18.0, 400.0))
                 .key("search").grow(1.0).single_line().color(PAL.text).placeholder(ph, PAL.dim)
                 .on_edit(|s: &mut State| &mut s.ui.search)
-                // Tab out of the field: note where it lands (`keys::track_focus`).
-                .on_input_key(|s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx| super::keys::track_focus(s, ev, tx))
                 .on_submit(|s: &mut State, tx: &mut Tx| {
                     if s.ui.search_tab == Tab::Apple {
                         let q = s.ui.search.text.clone();

@@ -2,7 +2,7 @@
 //! artist's page, and Settings → Subsonic. Everything comes from the saved snapshot
 //! (`State::subsonic.lib`), so it browses offline; albums and playlists open on the album page.
 
-use rune::{Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
 
 use super::grids::{self, GridSrc};
 use super::songs_table::{self as table, Which};
@@ -299,8 +299,7 @@ fn field(key: &'static str, label: &'static str, edit: &TextEdit, placeholder: &
         .on_submit(|s: &mut State, tx: &mut Tx| {
             s.subsonic_save();
             tx.blur();
-        })
-        .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| super::keys::track_focus(s, ev, tx));
+        });
     if secure {
         input = input.secure();
     }

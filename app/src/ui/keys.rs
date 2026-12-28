@@ -278,68 +278,8 @@ fn allowed_in_modal(a: Action) -> bool {
     matches!(a, Action::Close | Action::Settings | Action::Quit | Action::PlayPause | Action::Next | Action::Previous | Action::VolumeUp | Action::VolumeDown)
 }
 
-/// Where the keyboard focus came from, so Enter presses only what Tab reached (as
-/// `:focus-visible`). Rune knows (it draws its focus ring only for keyboard focus) but doesn't
-/// tell handlers, and has no focus-change callback, so the app keeps its own record: Tab and
-/// Shift+Tab send `MARKER` after themselves, which arrives once the focus has moved and names
-/// the element Tab reached; a mouse click (`pointer`) forgets it. The view never reads it.
-#[derive(Default)]
-pub struct KbdFocus {
-    /// A Tab went by; the marker that follows it records where it landed.
-    pending: bool,
-    /// `Tx::focused` of the element Tab or Shift+Tab focused, until a click or Escape.
-    key: Option<String>,
-    /// Enter sent a Space to press the focused control: let it through to Rune.
-    press: bool,
-    /// The pointer's last position, to tell a button release from a move (`pointer`).
-    ptr: Option<(f32, f32)>,
-}
-
-/// Sent after Tab to learn where the focus went. No keyboard sends F24 with every modifier,
-/// and nothing binds it.
-fn marker() -> KeyEvent {
-    KeyEvent { key: Key::Function(24), mods: rune::Mods { shift: true, cmd: true, alt: true, ctrl: true, logo: true } }
-}
-
 fn plain(ev: &KeyEvent) -> bool {
     !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo)
-}
-
-/// Every key handler calls this first: notes a Tab (it goes on, so Rune moves the focus) and
-/// takes the marker that follows it, recording the element Tab reached. True for the marker.
-pub fn track_focus(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if *ev == marker() {
-        if std::mem::take(&mut s.ui.kbd.pending) {
-            s.ui.kbd.key = tx.focused().map(str::to_string);
-        }
-        return true;
-    }
-    if ev.key == Key::Tab && plain(ev) && !s.ui.kbd.pending {
-        s.ui.kbd.pending = true;
-        tx.send_key(marker());
-    }
-    false
-}
-
-/// The focused element got its focus from Tab or Shift+Tab, not from a click.
-pub fn keyboard_focused(s: &State, tx: &Tx) -> bool {
-    s.ui.kbd.key.is_some() && s.ui.kbd.key.as_deref() == tx.focused()
-}
-
-/// Forget the keyboard focus (a click, Escape).
-pub fn forget_focus(s: &mut State) {
-    s.ui.kbd.key = None;
-    s.ui.kbd.press = false;
-}
-
-/// The window root's `on_pointer_move`. Rune reports moves, and every button release as a
-/// move to where the pointer already is: that release is a click, after which the focus
-/// (if any) is the mouse's. Changes nothing the view reads, so it never rebuilds the view.
-pub fn pointer(s: &mut State, x: f32, y: f32) {
-    if s.ui.kbd.ptr == Some((x, y)) {
-        forget_focus(s);
-    }
-    s.ui.kbd.ptr = Some((x, y));
 }
 
 /// A key while a control has focus (a button, a song row, a menu item, a switch: anything but
@@ -347,22 +287,20 @@ pub fn pointer(s: &mut State, x: f32, y: f32) {
 /// before it presses the focused control (a song row's own `on_key` comes first, so Enter on a
 /// row still plays it); a clicked control keeps the focus, so without this Space after a click
 /// on Shuffle would shuffle again instead of pausing. The play/pause shortcut runs instead of
-/// the press. Enter (and keypad Enter) presses the control only when Tab brought the focus
-/// there: Rune presses a focused button on Space alone, so Enter sends one, marked to get
-/// through. After a click Enter does nothing here, as before. Every other key goes on as
-/// before (Tab moves focus, Enter picks a song row or the highlighted menu item). While a
-/// shortcut is being recorded, Space is recorded rather than pressing the focused Record button.
+/// the press. Enter (and keypad Enter) presses the control only while it shows its focus ring
+/// (`Tx::focus_visible`: the keyboard brought the focus there, not a click): Rune presses a
+/// focused button on Space alone, so Enter sends one, marked to get through. After a click Enter
+/// does nothing here, as before. Every other key goes on as before (Tab moves focus, Enter picks
+/// a song row or the highlighted menu item). While a shortcut is being recorded, Space is
+/// recorded rather than pressing the focused Record button.
 pub fn control_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if track_focus(s, ev, tx) {
-        return true;
-    }
     let space = matches!(&ev.key, Key::Text(t) if t == " ") && plain(ev);
-    if std::mem::take(&mut s.ui.kbd.press) && space && ev.mods == rune::Mods::default() {
+    if std::mem::take(&mut s.ui.enter_press) && space && ev.mods == rune::Mods::default() {
         return false; // Enter's Space: Rune presses the focused control
     }
-    if ev.key == Key::Enter && ev.mods == rune::Mods::default() && s.ui.recording.is_none() && keyboard_focused(s, tx) {
+    if ev.key == Key::Enter && ev.mods == rune::Mods::default() && s.ui.recording.is_none() && tx.focused().is_some() && tx.focus_visible() {
         if !tx.key_repeat() {
-            s.ui.kbd.press = true;
+            s.ui.enter_press = true;
             tx.send_key(KeyEvent { key: Key::Text(" ".into()), mods: rune::Mods::default() });
         }
         return true;
@@ -503,7 +441,7 @@ pub fn perform(s: &mut State, action: Action, tx: &mut Tx) -> bool {
             if tx.focused().is_none() {
                 return false;
             }
-            forget_focus(s);
+            s.ui.enter_press = false;
             tx.blur();
         }
         Action::Quit => tx.quit(),
@@ -900,9 +838,6 @@ mod tests {
         press(&mut rt, Key::Tab);
         let (key, ring) = focus(&rt).expect("Tab moved the focus");
         assert!(ring, "ring on {key}");
-        let mut known = None;
-        rt.update(|s, _| known = s.ui.kbd.key.clone());
-        assert_eq!(known, Some(key), "the app knows where Tab landed");
     }
 
     /// In a text field Space is a space.

@@ -1383,9 +1383,6 @@ fn search_box(s: &State) -> El {
         .on_submit(jump_first)
         // The field would take Esc for itself (it only drops focus).
         .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-            if super::keys::track_focus(s, ev, tx) {
-                return true; // the marker after a Tab (`keys::track_focus`)
-            }
             if ev.key != Key::Escape {
                 return false;
             }

@@ -319,9 +319,6 @@ fn ask_rows(s: &State, ask: &Ask) -> El {
         .on_submit(|s: &mut State, _tx: &mut Tx| submit(s))
         // The field would swallow Esc (it just drops focus), so close from here.
         .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-            if super::keys::track_focus(s, ev, tx) {
-                return true;
-            }
             if ev.key == Key::Escape {
                 close(s);
                 tx.blur();
