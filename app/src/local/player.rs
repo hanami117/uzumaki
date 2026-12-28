@@ -1568,7 +1568,9 @@ mod tests {
         assert_eq!(events_of(&log, 1), ["now Remote", "Loading", "Paused"], "no Playing while paused");
         e.handle(Cmd::Resume);
         assert_eq!(events_of(&log, 1).last().map(String::as_str), Some("Playing"));
-        // Some audio from 12 s on.
+        // Some audio from 12 s on, decoded first: a feed that runs dry plays silence.
+        let feed = e.session.as_ref().unwrap().feed.clone().unwrap();
+        feed.wait_ready(1.2, Duration::from_secs(20)).unwrap();
         pull(&out, 8000);
         assert!((e.session.as_ref().unwrap().position() - 13.0).abs() < 0.01);
     }
