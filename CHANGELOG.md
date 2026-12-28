@@ -13,6 +13,10 @@ takes each release's notes from its section here.
 - **Uzumaki on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.uzumaki` takes the requests `uzu` sends and
   signals each change. Nothing leaves your session.
 
+### Fixed
+- **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
+  arrow key on a Mac), or uncovering the window, it stood still while the music played.
+
 ## [0.6.1] - 2026-12-27
 
 Albums and playlists you play in Uzumaki now move to the top of Apple Music's Recently Played, and on Linux the System theme is dark only when your desktop asks for dark. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.

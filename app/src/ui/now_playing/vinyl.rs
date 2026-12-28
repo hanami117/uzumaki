@@ -8,13 +8,15 @@
 //! Motion: `Deck` only decides when the record starts, slows, turns over or changes. The turning
 //! itself is one long tween Rune runs by itself, so nothing is rebuilt per frame; the turn-over
 //! is a live rect `poll` moves. Rune adds a new tween to the one still running, so every change
-//! of pace first pins the record where it is (one frame), then starts the new one.
+//! of pace first pins the record where it is (one frame), then starts the new one. Rune also ends
+//! every tween at once when the window is back from another desktop or from under another window:
+//! `drawn` notices, and the record turns on.
 
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::time::{Duration, Instant};
 
-use rune::{Anim, Cursor, Curve, Cx, Drag, Easing, El, Live, Phase, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, icon, row, text};
+use rune::{Anim, Cursor, Curve, Cx, Drag, Easing, El, Live, Phase, Runtime, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, icon, row, text};
 
 use super::{
     TIME_GAP, cover, cover_stack, cover_tint, lines, meta, motion_layer, motion_transition, queue_panel, secondary_buttons, seek_row, transport, volume,
@@ -183,11 +185,13 @@ pub struct Deck {
     run_out: bool,
     /// The last view had no room for the turntable.
     away: Cell<bool>,
+    /// The turn (its `at`) that Rune ended before its time (`check`).
+    stopped: Cell<Option<Instant>>,
 }
 
 impl Default for Deck {
     fn default() -> Self {
-        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]), grab: None, run_out: false, away: Cell::new(false) }
+        Self { on: None, turn: None, flip: None, rect: Live::new([0.0; 4]), size: Cell::new(0.0), hover: None, tip: Live::new([0.0; 2]), grab: None, run_out: false, away: Cell::new(false), stopped: Cell::new(None) }
     }
 }
 
@@ -198,6 +202,7 @@ impl Deck {
     fn step(&mut self, now: Instant, want: On, playing: bool, still: bool, landed: bool) -> (bool, Option<Duration>) {
         let mut changed = false;
         let mut turn = self.turn.unwrap_or(Turn::rest(now));
+        let stopped = self.stopped.take() == Some(turn.at);
         if still {
             changed = self.on != Some(want) || turn.pace != Pace::Rest || self.flip.is_some();
             (self.on, self.turn, self.flip) = (Some(want), Some(Turn::rest(now)), None);
@@ -276,6 +281,10 @@ impl Deck {
                 let secs = (DOWN_SECS * speed / FULL).max(0.05);
                 turn = pin(Pace::Down, turn.angle(now), speed * secs / 2.0, secs);
                 changed = true;
+            } else if moving && stopped {
+                // On from where it was put down: the end of the turn that Rune cut short.
+                turn = run(turn.from + turn.by);
+                changed = true;
             } else if turn.pace == Pace::Up && turn.progress(now) >= 1.0 {
                 // The finished tween left nothing running: the steady one follows on directly.
                 turn = Turn { pinned: false, from: turn.from + turn.by, ..run(0.0) };
@@ -303,6 +312,16 @@ impl Deck {
             }
         };
         (changed, due)
+    }
+
+    /// After a drawn frame, with the record's angle in it: whether its turn has just ended before
+    /// its time, so that it stands still. `step` starts it again.
+    fn check(&self, now: Instant, angle: impl FnOnce() -> Option<f32>) -> bool {
+        let Some(t) = self.turn.filter(|t| !t.pinned && matches!(t.pace, Pace::Up | Pace::Run)) else { return false };
+        let end = t.from + t.by;
+        // (Near its end it may well be there, a frame early.)
+        let stopped = end - t.angle(now) > 0.3 && angle().is_some_and(|a| (end - a).abs() < 0.01);
+        stopped && self.stopped.replace(Some(t.at)) != Some(t.at)
     }
 
     /// The arm, while it is lifted by hand.
@@ -369,6 +388,16 @@ pub fn poll(s: &mut State, landed: bool, tx: &mut Tx) -> bool {
         tx.wake_after(d);
     }
     std::mem::replace(&mut s.ui.vinyl.run_out, run_out.is_some()) != run_out.is_some() || changed
+}
+
+/// Runs after every drawn frame (`App::on_frame_drawn`). True when `poll` must run: a record
+/// stands still that should be turning, as Rune lands all motion in the frame that shows the
+/// window again.
+pub fn drawn(rt: &Runtime<State>) -> bool {
+    let now = crate::clock::now();
+    let check = |deck: &Deck, key: &str| deck.check(now, || rt.presented_pose(key).map(|p| p.rotation()));
+    let demo = crate::ui::onboarding::demo(&rt.state).is_some_and(|d| check(&d.deck, "demo-turn"));
+    check(&rt.state.ui.vinyl, "np-turn") || demo
 }
 
 // ---- the page -------------------------------------------------------------------------------

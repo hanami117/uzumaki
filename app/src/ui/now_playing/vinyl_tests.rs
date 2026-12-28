@@ -43,6 +43,7 @@ impl Deckhand {
             });
         }
         self.rt.frame(DT as f64);
+        drawn(&self.rt);
         clock::advance(Duration::from_secs_f32(DT));
     }
 
@@ -79,6 +80,13 @@ impl Deckhand {
         self.rt.pointer_move(x, y);
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
+        self.frame(false);
+    }
+
+    /// The window is covered for `away`, then shows again, as Rune's window does it.
+    fn cover(&mut self, away: Duration) {
+        clock::advance(away);
+        self.rt.settle_all();
         self.frame(false);
     }
 
@@ -139,6 +147,34 @@ fn paused_and_played_again_before_it_stands_still() {
     let turns = d.turns(240);
     assert!(turns.iter().all(|t| *t < STEP * 1.1), "{:?}", turns.iter().cloned().fold(0.0, f32::max));
     assert!(steady(&turns[180..]));
+}
+
+/// Back from another desktop, or from under another window, Rune lands every tween at its end
+/// (`Runtime::settle_all`): the record would stand still for the rest of its nine minutes.
+#[test]
+fn it_turns_on_when_the_window_is_back_from_another_desktop() {
+    let mut d = Deckhand::new("now-playing-vinyl", (1360.0, 860.0), |_| {});
+    d.turns(30);
+    for away in [Duration::from_millis(100), Duration::from_secs(5), Duration::from_secs(400)] {
+        d.cover(away);
+        d.run(4);
+        let turns = d.turns(120);
+        assert!(steady(&turns), "after {away:?}: {:?}", &turns[..8]);
+    }
+    // Covered again and again while it comes up to speed, and with the music stopped meanwhile.
+    d.state(PlayState::Paused);
+    d.run(120);
+    d.state(PlayState::Playing);
+    d.run(6);
+    d.cover(Duration::from_millis(50));
+    d.cover(Duration::from_millis(50));
+    d.run(4);
+    assert!(steady(&d.turns(120)));
+    d.state(PlayState::Paused);
+    d.run(2); // `poll` runs while covered too
+    d.cover(Duration::from_secs(5));
+    d.run(4);
+    assert!(steady_at(&d.turns(60), 0.0), "paused, it stays still");
 }
 
 #[test]

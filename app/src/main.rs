@@ -339,6 +339,13 @@ fn main() {
     // Animated artwork pauses while the window can't draw (minimised, covered).
     let frames_handle = app.handle();
     let app = app.on_frame_encoded(move |f| state::motion::frame_outcome(&frames_handle, f.outcome()));
+    // The record turns on when the window is back from another desktop.
+    let drawn_handle = app.handle();
+    let app = app.on_frame_drawn(move |rt| {
+        if ui::record_drawn(rt) {
+            drawn_handle.wake();
+        }
+    });
     #[cfg(target_os = "macos")]
     let app = app.on_reopen(on_reopen).on_window(on_window);
     #[cfg(windows)]

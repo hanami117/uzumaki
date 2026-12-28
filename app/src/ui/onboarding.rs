@@ -1167,6 +1167,11 @@ fn failed(e: &str, w: f32) -> El {
 /// Where the needle is down on the Vinyl step: near the start of the side.
 const DEMO_START: f32 = 0.9;
 
+/// The turntable of the tours, while they are open.
+pub fn demo(s: &State) -> Option<&Demo> {
+    s.ui.onboarding.as_ref().map(|o| &o.demo)
+}
+
 /// The turntable of the state, for its arm.
 fn demo_mut(s: &mut State) -> Option<&mut Demo> {
     s.ui.onboarding.as_mut().filter(|o| o.phase == Phase::In && o.step == Step::Turntable).map(|o| &mut o.demo)
@@ -2279,6 +2284,12 @@ mod tests {
         turns(&mut rt);
         assert!((turns(&mut rt) - std::f32::consts::TAU / 1.8).abs() < 0.1, "on: it plays, at 33\u{2153}");
         assert_eq!(needle(&mut rt), Some(DEMO_START));
+        // Back from another desktop, where Rune lands every tween, it turns on.
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        assert!(crate::ui::now_playing::vinyl::drawn(&rt));
+        run(&mut rt, 0.1);
+        assert!((turns(&mut rt) - std::f32::consts::TAU / 1.8).abs() < 0.1, "it still plays");
 
         key(&mut rt, rune::Key::Enter);
         assert_eq!(now(&mut rt).0, Some(Step::Turntable));
