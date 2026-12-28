@@ -27,3 +27,16 @@ lto = true
 panic = "abort"
 codegen-units = 1
 strip = true
+
+# Rune builds with its own patched copies of these crates (its root Cargo.toml says what each patch
+# does) and apps that build Rune must patch them too. Always the same rev as `rune` in app/Cargo.toml.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }

@@ -7,10 +7,12 @@ edition = "2024"
 description = "Uzumaki: a Rust, GPU-rendered frontend for Apple Music (Rune UI)"
 
 [dependencies]
-# Rune is pre-release: pin a rev of its dev branch.
-rune = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb", features = ["native-file-dialog"] }
+# Rune is pre-release: pin a rev of its dev branch (and the same rev in the root Cargo.toml's patches).
+# `tooling` keeps `--snap`, `--list-scenes` and the rest in release builds (debug builds always have
+# them): the recap's "Save as image" runs this program with `--snap`, and CI snaps the release exe.
+rune = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb", features = ["native-file-dialog", "tooling"] }
 # The overlay scroll bar of long lists (`ui::widgets::scroll_bar`); same rev as rune.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
@@ -47,7 +49,7 @@ keyring-core = "1"
 # Script hooks (hooks.rs): geteuid, killpg. On macOS also stderr into ~/Library/Logs/Uzumaki (logfile.rs): dup2.
 # Local time (update.rs): localtime_r, on Windows localtime_s.
 libc = "0.2"
-# Fonts for the scripts Rune has no fallback for (fonts.rs): the system files mapped copy-on-write,
+# Fonts for the scripts Rune has none of its own for (fonts.rs): the system files mapped copy-on-write,
 # their cmap read and cut. Both already in the tree through Rune (fontique, parley), same versions.
 memmap2 = "0.9"
 skrifa = { version = "0.44", default-features = false, features = ["std"] }

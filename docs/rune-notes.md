@@ -3,7 +3,11 @@
 > Notes taken while starting the app, when it was still called Cadence. The Rune API may have moved on since
 > this commit; the code in `app/src` is the working reference.
 
-**Rune commit: f3d04f3f2069d177d04c963b0ba9f6b2065e46eb** (branch `dev`, repo https://github.com/anomalyco/rune)
+**Rune commit: 2c23e0a197e7024dfa247111e3a484e9d9e5d1bb** (branch `dev`, 2026-12-08, repo https://github.com/anomalyco/rune)
+
+The notes were taken at `f3d04f3` (2026-11-07) and checked against `2c23e0a` where that bump changed something: fonts
+(§2), the tray (§9), features and patches (§11), element paths (§13). To choose a commit, take one whose macOS, Linux
+and Windows runs are all green on GitHub: the tip of `dev` often isn't.
 
 Everything below was read from `crates/rune/README.md`, `crates/rune-kit/README.md`, the examples and
 `crates/rune/src` at that commit. Snippets were **not compiled** (the clone is read-only); signatures were
@@ -128,15 +132,14 @@ Built-in token set if wanted: `rune::tok::theme(dark) -> tok::Theme` (`bg, card,
 - Bundle other/full fonts: `AppSpec { fonts: &[include_bytes!("../assets/Inter-Variable.ttf")], families: ("Inter", "Inter"), .. }`.
   A non-empty `fonts` **replaces** the built-in Inter. `families` takes CSS-style lists. Variable axes via
   `TextStyle::variations("'wght' 700")` (CSS syntax). Runtime swap: `tx.set_font_families(sans, mono)`.
-- **Scripts with no fallback:** besides CJK (Han, kana, Hangul, Bopomofo) Rune falls back to system fonts only for
-  Hebrew, Arabic, Devanagari, Bengali and Thai (`text/fallback.rs` `SCRIPT_FONTS`), plus its symbol/emoji families.
-  Yi, Armenian, Ethiopic, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala, Lao, Khmer, Myanmar,
-  Tibetan, Mongolian, Cherokee, Syllabics, Tifinagh, Thaana, N'Ko... draw as tofu (Georgian works on macOS through
-  the System Font). Its per-script fallback table is private. Uzumaki's workaround is `app/src/fonts.rs`: installed
-  fonts for those scripts, each mapped copy-on-write with its `cmap` cut to its own blocks, after Inter and the
-  symbol families in the sans/mono family list (a family list is tried before the per-script fallbacks, first font
-  with the glyph wins, so an uncut Noto Sans Yi would take Japanese 「」、。 from Hiragino). Passing `fonts` means
-  passing Inter too (`assets/fonts/`, Rune's files).
+- **Other scripts:** Rune asks the system (CoreText, fontconfig, DirectWrite) for a font for any character its own
+  fonts lack, so no script draws as tofu when a font for it is installed. But for scripts outside CJK, Hebrew, Arabic,
+  Devanagari, Bengali and Thai the font found joins the list every later text uses, whole: after one Yi or Mongolian
+  title, Japanese and Korean ones take 「」、。 from that font until the app quits. `app/src/fonts.rs` (written when Rune
+  had no such lookup) prevents it: installed fonts for those scripts, each mapped copy-on-write with its `cmap` cut
+  to its own blocks, after Inter and the symbol families in the sans/mono family list, which is tried first. Passing
+  `fonts` means passing Inter too (`assets/fonts/`, Rune's files). To see whether it can go: draw a Yi title and then a
+  Japanese one with brackets on one page, without `fonts.rs`, and compare with the Japanese one alone.
 - Text AA default on Linux is `FontSmoothing::Off` (greyscale, lighter). `App::font_smoothing(FontSmoothing::On)` thickens.
 
 ---------------------------------------------------------------------------------------------------
@@ -466,9 +469,8 @@ fn on_key(s: &mut Ui, ev: &KeyEvent, tx: &mut Tx) -> bool {
 - **Tray exists** (`rune::Tray`, `rune::tray::{TraySpec, TrayIcon, TrayItem}`, `TrayEvent::{Activate, Menu(id)}`): StatusNotifierItem
   + dbusmenu over zbus on Linux, needs the default `dbus` feature, runs on its own thread (callback must be `Send + Sync`
   and short: forward via `handle.update`), shows only where a tray host runs (GNOME needs an extension). Combine with
-  `keep_running()` for close-to-tray. Its menu has plain items and separators only (no checkmarks, radio items or
-  submenus) and its icon can't change once shown, so the app no longer uses it: `tray.rs` has its own trays
-  (ksni on Linux, Win32 on Windows, AppKit on macOS).
+  `keep_running()` for close-to-tray. The app doesn't use it: `tray.rs` has its own trays (ksni on Linux, Win32 on
+  Windows, AppKit on macOS), written when Rune's had no macOS, check items, submenus or icon changes. It has them now.
 - No MPRIS in Rune. Rune's `dbus` feature uses zbus internally for tray/portals, which does not give us an MPRIS service.
 
 ---------------------------------------------------------------------------------------------------
@@ -516,8 +518,8 @@ AppSpec { scenes: &[("album", scene_album), ("now-playing", scene_now_playing)],
 
 ```toml
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb" }   # optional
+rune = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }   # optional
 serde_json = "1"   # ours, for the bridge protocol
 ```
 (`rune` and `rune-kit` live under `crates/` in a workspace; cargo resolves git deps by package name.) The Rune repo is
@@ -529,10 +531,18 @@ only affects builds *inside* the Rune checkout; our crate uses our own toolchain
   software fallback `vulkan-swrast` for headless/CI). Windowed runs on X11 need `libxkbcommon-x11` (README: without it
   startup panics "libxkbcommon-x11.so could not be loaded"; Arch package names from memory). X11 and Wayland client libs are
   `dlopen`ed. Optional: `fontconfig` (`fc-list`/`fc-match` used for CJK/mono fallbacks), `ffmpeg` for `--video`.
-- **Features** of `rune` (default = `accessibility, dbus, embedded-fonts, metal-backend, ogg-audio, svg`; the Apple-only ones
-  are no-ops on Linux). Keep defaults: `dbus` = tray + system dark/light + portals; `svg` = SVG icons/images; `accessibility` = AT-SPI.
-  `native-file-dialog` (XDG portal file dialogs), `hot` (live patching), `frame-profile` are off and not needed. Trimming defaults
-  (`default-features = false, features = ["dbus","svg"]`) is plausible but unverified. `rune-kit` features: `markdown`, `mermaid`.
+- **Patches:** Rune builds with its own copies of wgpu-hal, naga, winit, sctk-adwaita, parley_engine and four accesskit
+  crates, and an app has to repeat that `[patch.crates-io]` in its root `Cargo.toml`, at the same rev. A patch applies
+  only when the lock file holds the version it patches: "patch was not used" in cargo's output means it was skipped
+  (`cargo update -p NAME --precise VERSION`).
+- **Windows:** `gpu-allocator` must use the same `windows` crate as `wgpu-hal`; cargo may give it the older one `cpal`
+  brings, which fails only when building for Windows. Look at its entry in `Cargo.lock` after a bump.
+- **Features** of `rune`: keep the defaults (`dbus` = tray + system dark/light + portals; `svg`, `png`; `accessibility`; `x11` and
+  `wayland-csd-*` = X11 windows and GNOME's window frame; the web ones do nothing here). We add `native-file-dialog` and
+  **`tooling`**: without it a **release** build ignores `--snap`, `--list-scenes` and the rest of §10, silently (debug builds always
+  have them). "Save as image" in the recap runs the app with `--snap`, and CI snaps the release exe. Rune turns parts that were
+  always in into features, so compare the list at every bump. `rune-kit` features: `markdown`, `mermaid`.
+- **No Vulkan driver on Linux:** Rune draws a window's first frame on the CPU, and stays there when it finds no GPU.
 - First build compiles wgpu, winit, taffy, parley, resvg, zbus, tokio: expect a long cold build; use `[profile.dev.package."*"] opt-level = 2`
   (Rune's own workspace sets `debug = false` for deps) if dev frame times are bad. Debug builds add extra perf warnings
   (`RUNE_PERF_WARN=0` silences; `RUNE_COMMIT_BUDGET_MS=8` reports slow commits in any build).
@@ -578,7 +588,8 @@ take `.build(&k, &mut layer)` and the view root must be `rune_kit::root(body, la
    capture the item id, not the index.
 6. **Keys:** siblings need unique `.key`s (duplicates become `key#dup1` with a warning). Keyed nodes retain layout caches, keys identify
    elements for the diff/animation, scripts, `--crop`, `tx.scroll_*`. rune-kit keys its parts (`label`, `value`, `icon`, ...), so scope
-   your own with a prefix or path (`"album/title"`).
+   your own with a prefix or path (`"album/title"`). In an element's `path` such a key reads `#!album%2Ftitle` (its slashes
+   escaped); finding it by key takes the key as written.
 7. Animation: layout/colour changes animate on springs by default; the first frame never animates. Use `tx.instant()` when data lands
    (artwork, search results, ticks) so lists don't swim; drag moves are instant by default.
 8. Paint hover/press with `.hover()/.press()/hover_group`, never with state set from `on_hover_change` (re-runs the view for each row
@@ -588,7 +599,7 @@ take `.build(&k, &mut layer)` and the view root must be `rune_kit::root(body, la
 11. `.border()` takes no layout space and replaces the fill beneath it (translucent border shows the backdrop).
 12. Images: keep `Image` handles alive (cache is weak), request sensible sizes, PNG/JPEG only, Rune cannot fetch URLs.
 13. Fonts: only Inter 400/500/600 bundled; system UI fonts are not used; custom fonts via `AppSpec::fonts` replace Inter.
-    Scripts outside CJK/Hebrew/Arabic/Devanagari/Bengali/Thai have no fallback (tofu): see §2 Fonts and `app/src/fonts.rs`.
+    Other scripts: see §2 Fonts and `app/src/fonts.rs`.
 14. `on_key` does not see keys a focused text field consumed (Space, letters); blur after submit. Plain Space is `Key::Text(" ")`,
     Ctrl+letter is `Key::Command('x')`.
 15. Handlers are queued and run between frames with `&mut S`; they cannot return values to the view synchronously.

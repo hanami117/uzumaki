@@ -13,6 +13,10 @@ takes each release's notes from its section here.
 - **Uzumaki on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.uzumaki` takes the requests `uzu` sends and
   signals each change. Nothing leaves your session.
 
+### Changed
+- **Rune, which draws Uzumaki, is a month newer.** A song title in any script your system has a font for shows,
+  where a few still came out as empty boxes.
+
 ### Fixed
 - **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
   arrow key on a Mac), or uncovering the window, it stood still while the music played.

@@ -1,12 +1,14 @@
-//! Fonts for the scripts Rune draws as empty boxes.
+//! Fonts for the scripts Rune has no fonts of its own for, kept to their own characters.
 //!
-//! Rune (rev f3d04f3) builds its font collection with no system fonts: Inter (bundled), the
+//! Rune (rev 2c23e0a) builds its font collection with no system fonts: Inter (bundled), the
 //! platform's symbol and emoji families, CJK fonts (Han, kana, Hangul, Bopomofo) and, on first
-//! use, one font each for Hebrew, Arabic, Devanagari, Bengali and Thai. Text in any other script
-//! Inter lacks has no font: Yi (Apple's name for Sheena Ringo & Daiki Tsuneta's duo is written in
-//! Yi syllables, `ꉈꀧ꒒꒒ꁄꍈꍈꀧ꒦ꉈ ꉣꅔꎡꅔꁕꁄ`), Armenian, Ethiopic, the South Indian scripts, Khmer, Lao,
-//! Myanmar, Tibetan, Mongolian and more. Its per-script fallbacks are private, so the app adds
-//! fonts the only way Rune offers: `AppSpec::fonts` and the sans/mono family lists.
+//! use, fonts for Hebrew, Arabic, Devanagari, Bengali and Thai. For any other script it asks the
+//! system for a font (until 2c23e0a it didn't, and they drew as empty boxes): Yi (Apple's name for
+//! Sheena Ringo & Daiki Tsuneta's duo is written in Yi syllables, `ꉈꀧ꒒꒒ꁄꍈꍈꀧ꒦ꉈ ꉣꅔꎡꅔꁕꁄ`),
+//! Armenian, Ethiopic, the South Indian scripts, Khmer, Lao, Myanmar, Tibetan, Mongolian and more.
+//! But the font it finds then serves every later text, whole, so after one Yi title the Japanese
+//! ones take their 「」、。 from the Yi font. So the app adds fonts for those scripts itself, cut
+//! down to them, and Rune has nothing left to ask for: `AppSpec::fonts` and the family lists.
 //!
 //! - **Inter stays first.** A non-empty `AppSpec::fonts` replaces Rune's built-in Inter, so the
 //!   same three faces (Regular, Medium, SemiBold; byte for byte Rune's) come first in the list.
@@ -23,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Inter as Rune bundles it (`crates/rune/assets` at f3d04f3).
+/// Inter as Rune bundles it (`crates/rune/assets`, the same files at 2c23e0a).
 const INTER: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
@@ -150,15 +152,15 @@ const SCRIPTS: &[Script] = &[
     Script { name: "N'Ko", blocks: NKO, files: &["notosansnko"] },
 ];
 
-/// Rune's symbol families (`text/system_fonts.rs` `SYMBOL_FAMILIES` at f3d04f3), which it puts
+/// Rune's symbol families (`rune-text`'s `SYMBOL_FAMILIES` at 2c23e0a), which it puts
 /// after the app's family list. Listed again before the added fonts, so a symbol one of them
 /// also has keeps the font it has today.
 #[cfg(target_vendor = "apple")]
-const SYMBOL_FAMILIES: &[&str] = &["System Font", ".SF NS", "Apple Symbols", ".SF NS Symbols", "Menlo", "Apple Color Emoji"];
+const SYMBOL_FAMILIES: &[&str] = &["System Font", ".SF NS", ".SF UI", "Apple Symbols", ".SF NS Symbols", "Menlo", "Apple Color Emoji"];
 #[cfg(windows)]
 const SYMBOL_FAMILIES: &[&str] = &["Segoe UI Symbol", "Segoe UI Emoji"];
 #[cfg(not(any(target_vendor = "apple", windows)))]
-const SYMBOL_FAMILIES: &[&str] = &["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans Symbols", "DejaVu Sans Mono", "Noto Color Emoji"];
+const SYMBOL_FAMILIES: &[&str] = &["DejaVu Sans", "Noto Sans", "Noto Sans Symbols 2", "Noto Sans Symbols2", "Noto Sans Symbols", "DejaVu Sans Mono", "Noto Color Emoji"];
 
 /// Families Rune loads itself on some platform (symbols, mono, CJK, its script fallbacks, math).
 /// An added font in one of these would join Rune's family; never used.

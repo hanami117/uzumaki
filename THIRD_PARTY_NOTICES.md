@@ -44,7 +44,7 @@ SOFTWARE.
 
 ## Rune (UI framework)
 
-https://github.com/anomalyco/rune, pinned at rev `f3d04f3`. Linked into the `uzumaki` binary.
+https://github.com/anomalyco/rune, pinned at rev `2c23e0a`. Linked into the `uzumaki` binary.
 
 ```
 MIT License

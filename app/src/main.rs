@@ -244,7 +244,7 @@ fn main() {
     // Wayland app_id / X11 WM_CLASS: the dock, taskbar and window switcher find the icon
     // through the desktop entry of the same name (assets/io.github.hanami117.uzumaki.desktop).
     rune::set_app_id(APP_ID);
-    // Installed fonts for the scripts Rune has no fallback for (Yi, Armenian, Ethiopic, the
+    // Installed fonts for the scripts Rune has none of its own for (Yi, Armenian, Ethiopic, the
     // South Indian scripts, Khmer, ...): see `fonts.rs`.
     let fonts = fonts::load();
     let spec = AppSpec::<State> {
