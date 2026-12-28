@@ -254,6 +254,9 @@ How you update depends on how you installed it. Quit Uzumaki first.
   hidden or behind other apps.
 - **Discord:** Settings → Notifications → Show on Discord shows the song you are playing on your Discord profile, like
   Spotify does (off by default; see [docs/DISCORD.md](docs/DISCORD.md)).
+- **From a launcher** (macOS): the link `uzumaki://search?q=night%20drive` opens Uzumaki on those words, in your library
+  or else on Apple Music. As a quicklink in Raycast or Tinycast: `uzumaki://search?q={argument}`. To play an album by
+  name, have the launcher run `uzu play -a "<name>"` ([below](#uzu-the-command-line)).
 - **Hooks:** put an executable named `on-song-change` or `on-state-change` in `~/.config/uzumaki/hooks/`.
   Uzumaki runs it and gives it the song's details in environment variables. See [docs/hooks.md](docs/hooks.md).
 

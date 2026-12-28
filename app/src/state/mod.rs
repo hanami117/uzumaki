@@ -31,6 +31,7 @@ mod edits;
 mod favourites;
 mod library;
 pub mod library_sync;
+mod links;
 pub mod listening;
 mod local;
 pub mod lrclib;
@@ -642,6 +643,8 @@ pub struct State {
     folders: library_sync::FolderWalk,
     /// The library in Spotlight (macOS): what was handed over, and to whom.
     spotlight: spotlight::Index,
+    /// The words of a link that came before Apple Music could be asked (`links`).
+    link_words: Option<String>,
     /// Bytes on disk per cache (Settings → Advanced); None until measured.
     pub cache_sizes: Option<CacheSizes>,
     /// Last non-fatal error, shown briefly.
@@ -856,6 +859,7 @@ impl State {
             lib_sync: Default::default(),
             folders: Default::default(),
             spotlight: Default::default(),
+            link_words: None,
             cache_sizes: None,
             queue: PlayQueue::default(),
             history: queue::History::default(),

@@ -262,7 +262,9 @@ fn main() {
     // navigation"): Tab, then Enter or the arrows, is how the app works without a mouse.
     let app = App::new(spec)
         .chrome(rune::Chrome { traffic_lights: Some(theme::TRAFFIC_LIGHTS), ..rune::Chrome::DEFAULT })
-        .tab_visits_controls(true);
+        .tab_visits_controls(true)
+        // `uzumaki://…`, from a launcher or a script (headless: `open_url` in a `--script`).
+        .on_open_url(|s: &mut State, url, _tx| s.open_link(url));
     // macOS: Rune's standard Edit (Undo … Select All, keys to text fields first) and Window
     // (Minimize, Close) menus; the app's own menus are `ui/menu_bar.rs`.
     #[cfg(target_os = "macos")]

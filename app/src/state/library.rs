@@ -604,6 +604,7 @@ impl State {
         if !self.can_ask() {
             return;
         }
+        self.link_again();
         let me = self.session.authorized;
         self.retry_failed();
         self.recheck_playlists();

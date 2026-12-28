@@ -265,11 +265,7 @@ impl State {
             eprintln!("uzumaki: Spotlight opened something this version doesn't know");
             return;
         };
-        if self.opens(&route) {
-            crate::ui::close_now_playing(self);
-            crate::ui::settings::close(self);
-            self.navigate(route);
-        }
+        self.show_page(route);
     }
 }
 

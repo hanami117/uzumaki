@@ -22,6 +22,16 @@ impl State {
         self.load_route_data();
     }
 
+    /// `navigate` for a page asked for outside the window (Spotlight, a link): it also closes what
+    /// would cover the page.
+    pub(super) fn show_page(&mut self, route: Route) {
+        if self.opens(&route) {
+            crate::ui::close_now_playing(self);
+            crate::ui::settings::close(self);
+            self.navigate(route);
+        }
+    }
+
     pub fn back(&mut self) {
         if self.local_only() {
             self.back_stack.retain(|r| !r.needs_apple());

@@ -478,6 +478,11 @@ identifier (`codesign -i`), not to the bundle's folder: another program in the s
 gets no error. `spotlight_replace_domain_then` may be called from any thread; 5000 items take under half a second. An
 identifier is unique in the whole app, not per domain.
 
+**Links** (`state/links.rs`): `App::on_open_url` takes a fn pointer and gets the string as it came, from any app or web
+page: a link only ever shows a page. macOS reads the scheme from the bundle's `CFBundleURLTypes`; Linux and Windows would
+need theirs registered at install, and don't have it. A link that starts the app comes before the first frame, so before
+the bridge is up.
+
 ## 10. Headless checking (no display, no network)
 
 Any app using `rune::run` or `App::run` accepts these flags automatically (parsed by `rune::tooling::Args`), and renders

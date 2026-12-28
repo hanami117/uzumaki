@@ -45,7 +45,7 @@ mod player_bar;
 pub mod playlist_file;
 mod right_panel;
 pub mod recap;
-mod search;
+pub(crate) mod search;
 mod select;
 pub mod settings;
 pub(crate) mod settings_search;

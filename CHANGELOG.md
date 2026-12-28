@@ -15,6 +15,9 @@ takes each release's notes from its section here.
 - **Your library in Spotlight** (macOS). Type an album, an artist or a playlist in Spotlight (⌘Space) and open it in
   Uzumaki, which starts if it isn't running. An album is found by its artist too. The list stays on your Mac and goes
   when you sign out; Settings → General → Find your library in Spotlight turns it off.
+- **A search link** (macOS): `uzumaki://search?q=night%20drive` opens Uzumaki on those words, in your library, or on
+  Apple Music when your library has nothing. Put `uzumaki://search?q={argument}` in your launcher (Raycast, Tinycast)
+  as a quicklink to search from there. A link only shows the page; it can't play or change anything.
 
 ### Changed
 - **Rune, which draws Uzumaki, is a month newer.** A song title in any script your system has a font for shows,

@@ -44,6 +44,15 @@ pub fn focus(s: &mut State) {
     s.ui.search.focused = true;
 }
 
+/// Whether the Library tab has something for the words in the field.
+pub fn in_library(s: &State) -> bool {
+    if s.vinyl_mode() {
+        let albums = GridSrc::Albums.items(s);
+        return lib_search::find_albums(s, albums).is_some_and(|f| f.iter().filter_map(|&i| albums.get(i)).any(|c| s.is_record(c)));
+    }
+    lib_search::find(s).is_some_and(|f| !f.is_empty())
+}
+
 fn field(s: &State) -> El {
     let ph = match s.ui.search_tab {
         Tab::Apple if s.vinyl_mode() => "Search albums on Apple Music",
