@@ -262,6 +262,12 @@ applies to them. All of it reaches AirPlay and Chromecast speakers.
 - Media keys and widgets: MPRIS on Linux, so media keys, the KDE and GNOME widgets and
   playerctl work; the system Now Playing controls on macOS; the media overlay (SMTC) on
   Windows. They always show what the window shows.
+- A KDE Plasma 6 widget: the cover, the song and its controls in the panel, with Up Next,
+  the lyrics and your playlists in its popup. It is added from the source for now (the
+  README's "KDE Plasma widget" section says how).
+- On macOS your albums, artists and playlists are in Spotlight. The list stays on the Mac;
+  Settings, General turns it off. The link uzumaki://search?q=<words> opens a search, for
+  launchers such as Raycast.
 - Tray menu: the song on top, then Play/Pause, Previous, Next, Shuffle and AutoPlay with
   checkmarks, Repeat as a submenu (Off, All, One), a Volume submenu, Show Uzumaki, Check
   for Updates and Quit. On Linux, scrolling over the tray icon changes the volume.
