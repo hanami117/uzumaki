@@ -176,11 +176,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// The field, for the caret's blink (`caret.rs`).
-pub(super) fn edit(p: &Picker) -> &TextEdit {
-    &p.field
-}
-
 /// The AirPlay button: coral while a speaker plays (or connects) and while the picker is open
 /// from it. `idle` is its colour otherwise (the bar's and Now Playing's differ). None when this
 /// install has no cliairplay helper (Linux for now): no dead button.
@@ -335,7 +330,7 @@ fn ask_rows(s: &State, ask: &Ask) -> El {
             false
         });
     let input = if ask.need == Need::Password { input.secure() } else { input };
-    let input = super::caret::ink(input, s);
+    let input = super::caret::ink(input);
     col().key("airplay-ask").w_full().pl(48.0).pr(10.0).pb(8.0).gap(8.0)
         .child(text(hint).font(SMALL12).color(if ask.wrong { PAL.danger_text } else { PAL.muted }).wrap())
         .child(

@@ -213,6 +213,8 @@ fn search_box(s: &Ui) -> El {
 - Focus: set `edit.focused = true` once to request focus (runtime clears it; do not force it every view build).
   `edit.clear()` / `edit.replace_text(..)` for programmatic changes (not direct assignment to `.text` if you care about
   history/secure wiping). `.on_input_key(..)` on the field intercepts keys before editing.
+- Rune blinks the caret of the focused field at the system's rate, without running the view: steady while typing, under
+  Reduce Motion and after 60 s idle. `El::caret(colour, selection)` colours it (`ui/caret.rs`); don't blink it yourself.
 - Editing keys (caret, selection, copy/paste, undo) and IME are built in. Press-anywhere-focus: put `.role("textbox")`
   on the wrapper and a press on it focuses the single editor inside.
 - **rune-kit alternative:** `TextInput::new(&s.query).placeholder("Search").leading_icon(&rune_kit::glyphs::SEARCH)

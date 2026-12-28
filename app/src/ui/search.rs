@@ -71,7 +71,6 @@ fn field(s: &State) -> El {
                     }
                     tx.blur();
                 }),
-            s,
         ));
     if !s.ui.search.text.is_empty() {
         r = r.child(

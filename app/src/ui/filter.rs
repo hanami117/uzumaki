@@ -51,7 +51,6 @@ pub fn bar(s: &State, shown: usize, total: usize) -> Option<El> {
                     }
                     false
                 }),
-            s,
         ))
         .child(text(counts).font(SMALL12).color(PAL.dim));
     let close_btn = el().key("filter-close").role("button").label("Close filter").focusable(true).size(28.0, 28.0).radius(14.0).center()

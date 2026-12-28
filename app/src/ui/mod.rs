@@ -147,8 +147,6 @@ pub struct UiState {
     pub shakes: narrow::Shakes,
     /// Whether the focus came from Tab (Enter presses it) or a click (`keys::KbdFocus`).
     pub kbd: keys::KbdFocus,
-    /// The focused text field's caret blink (`caret.rs`).
-    caret: caret::Blink,
     /// The AirPlay picker (`airplay.rs`).
     pub airplay: airplay::Picker,
     /// A `.m3u8` save or open dialog asked for by a menu (`playlist_file.rs`).
@@ -220,12 +218,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let h = onboarding::poll(s, t, tx);
     let i = settings::poll(s, t, tx);
     let l = airplay::poll(s, tx);
-    let j = caret::poll(s, t, tx);
     let k = collection::poll(s, tx);
     playlist_file::poll(s, tx);
     #[cfg(target_os = "linux")]
     crate::bus::sync(s);
-    a || b || c || d || e || f || g || h || i || j || k || l
+    a || b || c || d || e || f || g || h || i || k || l
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -262,7 +259,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     carousel::set_window(win);
     let rail = sidebar::is_rail(s, win[0]);
     let reduced = cx.is_reduced_motion();
-    caret::set_reduced(reduced);
     let compact = win[0] < COMPACT_W;
     // macOS draws the traffic lights over the window's top-left (Rune's full-size content), so the
     // sidebar keeps a band clear for them. None in full screen, and Linux draws its own frame.

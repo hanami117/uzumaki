@@ -292,7 +292,7 @@ pub fn artist_page(s: &State, id: &str, name: &str, g: Grid, avail: f32) -> El {
 
 // ---------------------------------------------------------------- Settings → Subsonic
 
-fn field(s: &State, key: &'static str, label: &'static str, edit: &TextEdit, placeholder: &'static str, get: fn(&mut State) -> &mut TextEdit, secure: bool) -> El {
+fn field(key: &'static str, label: &'static str, edit: &TextEdit, placeholder: &'static str, get: fn(&mut State) -> &mut TextEdit, secure: bool) -> El {
     let mut input = text_input(edit, TextStyle::new(14.0, 400.0))
         .key(key).grow(1.0).single_line().color(PAL.text).placeholder(placeholder, PAL.dim)
         .on_edit(get)
@@ -304,7 +304,7 @@ fn field(s: &State, key: &'static str, label: &'static str, edit: &TextEdit, pla
     if secure {
         input = input.secure();
     }
-    let input = super::caret::ink(input, s);
+    let input = super::caret::ink(input);
     col().w_full().gap(6.0)
         .child(text(label).font(SMALL12).color(PAL.dim))
         .child(
@@ -334,9 +334,9 @@ pub fn settings_block(s: &State, narrow: bool) -> El {
         .child(seg("settings/subsonic/auth-password", "Password", !api).on_press(|s: &mut State| s.subsonic_set_api_key(false)))
         .child(seg("settings/subsonic/auth-key", "API key", api).on_press(|s: &mut State| s.subsonic_set_api_key(true)));
     let secret_ph = if sub.has_secret { "Saved (type to replace)" } else if api { "API key" } else { "Password" };
-    let url = field(s, "settings/subsonic/url", "Server address", &sub.url, "https://music.example.org", |s| &mut s.subsonic.url, false);
-    let user = field(s, "settings/subsonic/user", "Username", &sub.user, "username", |s| &mut s.subsonic.user, false);
-    let secret = field(s, "settings/subsonic/secret", if api { "API key" } else { "Password" }, &sub.secret, secret_ph, |s| &mut s.subsonic.secret, true);
+    let url = field("settings/subsonic/url", "Server address", &sub.url, "https://music.example.org", |s| &mut s.subsonic.url, false);
+    let user = field("settings/subsonic/user", "Username", &sub.user, "username", |s| &mut s.subsonic.user, false);
+    let secret = field("settings/subsonic/secret", if api { "API key" } else { "Password" }, &sub.secret, secret_ph, |s| &mut s.subsonic.secret, true);
     let fields = if narrow || api {
         let mut f = col().w_full().gap(10.0).child(url);
         if !api {

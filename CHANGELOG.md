@@ -16,6 +16,7 @@ takes each release's notes from its section here.
 ### Changed
 - **Rune, which draws Uzumaki, is a month newer.** A song title in any script your system has a font for shows,
   where a few still came out as empty boxes.
+- **The text cursor blinks at the rate your system uses.**
 
 ### Fixed
 - **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
