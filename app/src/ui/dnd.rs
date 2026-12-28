@@ -577,7 +577,7 @@ mod tests {
     fn rt(scene: &str) -> Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll); // as `AppSpec::poll` in the app
         rt.frame(0.0);
         rt
@@ -640,7 +640,7 @@ mod tests {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "sidebar-pins").unwrap().1)(&mut s);
         s.settings.sidebar_collapsed = true;
-        let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 1400.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 1400.0), Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll);
         rt.frame(0.0);
         step(&mut rt);
@@ -672,7 +672,7 @@ mod tests {
         for i in 0..3 {
             s.art.test_arrive(&art(i), crate::art::SMALL_PX, 8, [200, 40 * i as u8, 40]);
         }
-        let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll);
         rt.frame(0.0);
         // Past the thumbnails' first fade-in.

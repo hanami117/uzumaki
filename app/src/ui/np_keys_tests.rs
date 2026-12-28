@@ -20,7 +20,7 @@ fn window(scene: &str, size: (f32, f32), reduced: bool, edit: impl FnOnce(&mut S
     let mut s = State::offline();
     (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
     edit(&mut s);
-    let mut rt = Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+    let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
     rt.set_system_reduced_motion(reduced);
     rt.on_key = Some(crate::ui::on_key);
     settle(&mut rt);
@@ -172,4 +172,59 @@ fn narrow_and_closed_still_opens_now_playing() {
     press(&mut rt, chord('u'));
     let (np, col, right, _) = read(&mut rt);
     assert!(np && col == Some(RightTab::Queue) && !right);
+}
+
+/// The page's top edge, frame by frame, from the frame that takes ⌘⇧F (⌃⇧F elsewhere) on.
+/// `land` runs in the frame `at` frames after the key's (negative: before).
+fn slide(rt: &mut Runtime<State>, at: i32, land: fn(&mut State, &mut rune::Tx)) -> Vec<Option<f32>> {
+    let mut ev = chord('f');
+    ev.mods.shift = true;
+    let mut ys = Vec::new();
+    for f in -1..60 {
+        if f == at {
+            rt.update(land);
+        }
+        if f == 0 {
+            rt.key(ev.clone());
+        }
+        rt.frame(1.0 / 60.0);
+        if f >= 0 {
+            ys.push(rt.presented("np").map(|r| r.0[1]));
+        }
+    }
+    ys
+}
+
+fn time_report(s: &mut State, tx: &mut rune::Tx) {
+    let current = s.playback.position + 0.25;
+    s.apply(crate::state::Msg::Bridge(crate::bridge::Event::Time { current, duration: 241.0 }), tx);
+}
+
+/// The page slides in and out, also when something lands in the frame of the key press: the
+/// player's time report (several a second) or, opening, data (live report 2026-12-28, "sometimes
+/// it jumps").
+#[test]
+fn full_screen_slides_whatever_lands_with_the_key() {
+    let (w, h) = (1360.0, 860.0);
+    let run = |open: bool, at: i32, land: fn(&mut State, &mut rune::Tx)| {
+        let mut rt = window("right-panel-lyrics", (w, h), false, |s| {
+            s.ui.now_playing = !open;
+            s.playback.state = crate::bridge::PlayState::Playing;
+        });
+        rt.poll = Some(crate::ui::poll);
+        settle(&mut rt);
+        let ys = slide(&mut rt, at, land);
+        // Closing, the page is gone once it is out of the window.
+        let ys: Vec<f32> = ys.into_iter().map(|y| y.unwrap_or(h)).collect();
+        let (from, to) = if open { (h, 0.0) } else { (0.0, h) };
+        assert!((ys[0] - from).abs() < h * 0.1, "open {open}, landing at {at}: starts at its edge, not at {}", ys[0]);
+        assert!((ys[59] - to).abs() < 12.0, "open {open}, landing at {at}: gets there, not to {}", ys[59]);
+        let most = ys.windows(2).take(30).map(|y| (y[1] - y[0]).abs()).fold(0.0, f32::max);
+        assert!(most < h * 0.12, "open {open}, landing at {at}: jumped {most} pt in a frame");
+    };
+    for at in [-1, 0, 1, 6] {
+        run(true, at, time_report);
+        run(false, at, time_report);
+        run(true, at, |s, tx| s.landing(tx));
+    }
 }

@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn the_page_shows_its_sections_and_hides_the_empty_one() {
         let s = scene("artist-full");
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 2600.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 2600.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         rt.frame(1.0 / 60.0);
         for k in ["artist-hero", "artist-latest", "artist-top", "artist-full-albums", "artist-singles", "artist-compilation-albums",
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn see_all_opens_the_shelf_grid() {
         let s = scene("artist-full");
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         rt.frame(1.0 / 60.0);
         let r = rt.presented("artist-see-all-full-albums").expect("See All").0;

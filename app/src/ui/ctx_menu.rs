@@ -717,7 +717,7 @@ mod share_tests {
     }
 
     fn run(s: State) -> Runtime<State> {
-        let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 760.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 760.0), Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);

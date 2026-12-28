@@ -186,6 +186,17 @@ pub use now_playing::{vinyl::scene_arm_held, scene_clip, scene_np_cover_only, sc
 /// Page horizontal padding.
 pub const PAGE_PX: f32 = 32.0;
 
+/// A window's `Runtime` for tests, made as the app's own window makes it. `Runtime::new` alone
+/// animates every change, while a window lands what no click or key caused (see `poll`): with it
+/// the lyrics glided in the tests and jumped in the app.
+#[cfg(test)]
+pub(crate) fn test_runtime(s: State, view: fn(&State, &mut Cx<State>) -> El, size: (f32, f32), env: rune::Env) -> rune::Runtime<State> {
+    let spec = rune::AppSpec { poll: None, on_key: None, ..rune::AppSpec::new("Uzumaki", size, State::offline, view) };
+    let mut rt = rune::App::new(spec).headless_runtime(size, env);
+    rt.state = s;
+    rt
+}
+
 /// `AppSpec::poll`: returns whether anything visible changed.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     crate::framelog::frame(t);
@@ -201,6 +212,12 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     // Data that landed since the last frame makes this frame's commit instant: the lyrics
     // views and a pin drag then hold a change back a frame so it glides (see `State::landing`).
     let landed = crate::state::take_landed();
+    // The song moves this app on by itself: the next lyrics line, the next song's cover and queue,
+    // a toast, a key on the headphones. Rune lands a change no click or key in the window caused
+    // unless it is asked to move. An `instant()` in the same frame (landed data) still wins.
+    if !landed {
+        tx.animated();
+    }
     if let Some(p) = s.pending_share.take() {
         match p.via {
             crate::share::Via::Copy => tx.copy(p.url),

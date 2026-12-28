@@ -189,7 +189,7 @@ mod tests {
     fn window(scene: &str) -> Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         settle(&mut rt);
         rt
     }

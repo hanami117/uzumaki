@@ -655,7 +655,7 @@ mod tests {
     fn album_window() -> rune::Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "album").unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         settle(&mut rt);
         rt
@@ -831,7 +831,7 @@ mod tests {
         let mut s = State::offline();
         s.navigate(Route::Search);
         super::super::search::focus(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         settle(&mut rt);
         assert_eq!(focus(&rt).map(|f| f.0).as_deref(), Some("search"));
@@ -848,7 +848,7 @@ mod tests {
         super::super::search::focus(&mut s);
         s.playback.local = true;
         s.playback.state = crate::bridge::PlayState::Playing;
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         settle(&mut rt);
         assert!(rt.has_focus(), "the search field has focus");

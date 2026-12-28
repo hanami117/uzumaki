@@ -915,7 +915,7 @@ mod hide_tests {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "sidebar-collapsed-playlists").unwrap().1)(&mut s);
         // Tall enough that the rail's playlists clear the player bar (the rail scrolls otherwise).
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 1000.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 1000.0), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
@@ -937,7 +937,7 @@ mod hide_tests {
     fn playlist_rows_keep_their_names_after_the_rail() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "sidebar-collapsed-playlists").unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
@@ -989,7 +989,7 @@ mod hide_tests {
         let items = s.library_playlists.items.clone();
         let with = items.iter().find(|c| c.artwork.is_some() && !c.favorites).expect("one with artwork");
         let without = items.iter().find(|c| c.artwork.is_none() && !c.favorites).expect("one without");
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
@@ -1032,7 +1032,8 @@ mod hide_tests {
         s.library_playlists.items = vec![a.clone(), b.clone(), c];
         let ids = ["p.a", "p.b", "p.c"];
         let px = crate::art::SMALL_PX;
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 2.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), rune::Env { system_dark: true, scale: 2.0 });
+        rt.poll = Some(crate::ui::poll); // it asks for the fades (`ui::poll`)
 
         let mut shown = [false; 3];
         let mut frames = 0;

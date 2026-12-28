@@ -2860,7 +2860,7 @@ fn the_window_shows_nothing_of_the_account_after_signing_out() {
         s.settings.onboarded = Some(crate::ui::onboarding::TOUR_VERSION);
         s.navigate(route.clone());
         let before = s.session.account;
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         let texts = |rt: &rune::Runtime<State>| -> Vec<String> {
             rt.elements().into_iter().filter(|e| !e.exiting).flat_map(|e| e.text.into_iter().chain(e.label)).collect()

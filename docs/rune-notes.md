@@ -590,6 +590,10 @@ take `.build(&k, &mut layer)` and the view root must be `rune_kit::root(body, la
    escaped); finding it by key takes the key as written.
 7. Animation: layout/colour changes animate on springs by default; the first frame never animates. Use `tx.instant()` when data lands
    (artwork, search results, ticks) so lists don't swim; drag moves are instant by default.
+   **A window lands what no click or key in it caused** (a `poll`, an `AppHandle::update`: fades, springs and `scroll_to_with`
+   glides included) unless the frame calls `tx.animated()`; `ui::poll` does, except when data landed. A bare `Runtime::new` doesn't
+   have that rule, so tests take `ui::test_runtime`, made as the window makes its own.
+   One `tx.instant()` makes the whole frame instant, a key press in it too: call it only for data that changes the page.
 8. Paint hover/press with `.hover()/.press()/hover_group`, never with state set from `on_hover_change` (re-runs the view for each row
    crossed while scrolling).
 9. `Color` is linear; use `rune::color::hex`. `text()` defaults to white. `.hover()/.press()` are overlays over the fill.

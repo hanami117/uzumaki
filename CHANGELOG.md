@@ -19,6 +19,7 @@ takes each release's notes from its section here.
 - **The text cursor blinks at the rate your system uses.**
 
 ### Fixed
+- **Full-screen Now Playing always slides in and out.** While music played, it now and then just appeared or was gone.
 - **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
   arrow key on a Mac), or uncovering the window, it stood still while the music played.
 

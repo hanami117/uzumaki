@@ -1505,7 +1505,7 @@ mod tests {
     fn window(reduced: bool) -> rune::Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "onboarding").unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.set_system_reduced_motion(reduced);
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);
@@ -2204,7 +2204,7 @@ mod tests {
     fn show_again_in_a_window() {
         let mut s = State::offline();
         s.settings.onboarded = Some(TOUR_VERSION);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);
         rt.update(|s, _| super::super::settings::open_tab(s, super::super::settings::Tab::Advanced));
@@ -2243,7 +2243,7 @@ mod tests {
         s.settings.onboarded = Some(1);
         s.playback.state = crate::bridge::PlayState::Paused;
         news(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);
         run(&mut rt, 1.5);
@@ -2383,7 +2383,7 @@ mod tests {
             s
         };
         let open_window = |s: State, settings: bool| {
-            let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+            let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
             rt.on_key = Some(crate::ui::on_key);
             rt.poll = Some(crate::ui::poll);
             if settings {
@@ -2466,7 +2466,7 @@ mod tests {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("scene {name}")).1)(&mut s);
         s.motion.reduced_motion = true; // what the view reports, through a handle there isn't here
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (800.0, 600.0), rune::Env { system_dark: false, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (800.0, 600.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.set_system_reduced_motion(true);
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);

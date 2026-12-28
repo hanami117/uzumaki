@@ -9,7 +9,7 @@ use crate::state::{LibraryTab, Route, State};
 fn window(scene: &str, size: (f32, f32)) -> Runtime<State> {
     let mut s = State::offline();
     (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap_or_else(|| panic!("{scene}")).1)(&mut s);
-    let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+    let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
     frames(&mut rt, 40);
     rt
 }

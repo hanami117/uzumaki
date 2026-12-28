@@ -625,7 +625,7 @@ mod history_view_tests {
     fn a_short_station_also_opens_with_history_above_the_viewport() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n,_)| *n == "now-playing-queue-station").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, view, (340.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 900.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..5 { rt.frame(1.0/60.0); }
         let y = rt.presented("un-now").unwrap().0[1];
         assert!(y < 90.0, "short station cannot expose history initially: {y}");
@@ -634,7 +634,7 @@ mod history_view_tests {
     fn the_history_pill_shows_while_history_is_hidden_and_leaves_once_it_is_revealed() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n,_)| *n == "up-next-long-history").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, view, (340.0, 600.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 600.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..5 { rt.frame(1.0/60.0); }
         let y = rt.presented("un-history-pill").unwrap().0[1];
         assert!((0.0..40.0).contains(&y), "pill at the top while History is hidden: {y}");
@@ -649,7 +649,7 @@ mod history_view_tests {
     fn a_star_on_an_up_next_row_toggles_the_favourite_and_nothing_else() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n,_)| *n == "up-next-stars").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, view, (340.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 900.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..5 { rt.frame(1.0/60.0); }
         let up_next = rt.state.queue.up_next_len();
         let playing = rt.state.playback.song.as_ref().map(|x| x.id.clone());
@@ -675,7 +675,7 @@ mod history_view_tests {
     fn no_history_no_pill() {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n,_)| *n == "up-next-no-history").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, view, (340.0, 600.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 600.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..4 { rt.frame(1.0/60.0); }
         assert!(rt.presented("un-history-pill").is_none());
         assert!(rt.presented("un-now").unwrap().0[1] < 60.0);
@@ -690,7 +690,7 @@ mod history_view_tests {
             song.id = format!("history-test-{i}"); song.catalog_id = None;
             s.history.heard(&song);
         }
-        let mut rt = Runtime::new(s, view, (340.0, 400.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 400.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..4 { rt.frame(1.0/60.0); }
         let current_y = rt.presented("un-now").unwrap().0[1];
         assert!(current_y < 90.0, "current starts near top: {current_y}");
@@ -719,7 +719,7 @@ mod motion_tests {
     fn open(scene: &str) -> Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, view, (340.0, 700.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, view, (340.0, 700.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..6 { rt.frame(1.0 / 60.0); }
         rt
     }

@@ -366,7 +366,7 @@ mod tests {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "local-files").unwrap().1)(&mut s);
         let (w, h) = (1180.0, 640.0);
-        let mut rt = Runtime::new(s, crate::ui::view, (w, h), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (w, h), Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.frame(0.0);
         let settle = |rt: &mut Runtime<State>| {

@@ -321,7 +321,7 @@ mod tests {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "album-motion").unwrap().1)(&mut s);
         s.settings.animated_artwork = crate::settings::AnimatedArtwork::NowPlaying;
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         let step = |rt: &mut rune::Runtime<State>| {
             rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
             rt.frame(1.0 / 60.0);
@@ -369,7 +369,7 @@ mod tests {
         let crate::state::Route::Collection { id, .. } = s.route.clone() else { panic!() };
         let clip = s.motion.clips.values().find_map(crate::state::Load::ready).unwrap().clone();
         s.motion.page = Some(crate::motion::Playback::start(id, 9, &clip, Box::new(|_, _| {}), true));
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         let step = |rt: &mut rune::Runtime<State>| {
             rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
             rt.frame(1.0 / 60.0);
@@ -396,7 +396,7 @@ mod tests {
     fn header_rects(scene: &str, size: (f32, f32)) -> ([f32; 4], [f32; 4]) {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         for _ in 0..90 {
             rt.frame(1.0 / 60.0);

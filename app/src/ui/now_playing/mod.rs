@@ -432,6 +432,7 @@ pub fn overlay(s: &State, cx: &mut Cx<State>) -> Option<El> {
     // fill up from clear, so the page underneath flashed through the sliding overlay.
     let mut root = el().key("np").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(PAL.np_base)
         .transition(Transition::move_edge(Edge::Bottom).springs(SpringPair::new(enter, exit)))
+        .enter_in_instant() // data landing in the frame that opens it doesn't cut the slide
         .on_press(|_s: &mut State| {});
     root = match bg {
         Some(bg) => root.child(bg),
@@ -704,7 +705,7 @@ mod tests {
             let mut s = State::offline();
             (crate::scenes::SCENES.iter().find(|(n, _)| *n == "now-playing").unwrap().1)(&mut s);
             setup(&mut s);
-            let mut rt = Runtime::new(s, crate::ui::view, (width, 860.0), Env { system_dark: true, scale: 1.0 });
+            let mut rt = crate::ui::test_runtime(s, crate::ui::view, (width, 860.0), Env { system_dark: true, scale: 1.0 });
             rt.frame(DT);
             let key = |k: &str| rt.presented(k).map(|(r, _)| r);
             ["np-shuffle", "np-prev", "np-play-pause", "np-next", "np-repeat", "np-autoplay"].map(key)
@@ -722,7 +723,7 @@ mod tests {
                 let mut s = State::offline();
                 (crate::scenes::SCENES.iter().find(|(n, _)| *n == "now-playing").unwrap().1)(&mut s);
                 setup(&mut s);
-                let mut rt = Runtime::new(s, crate::ui::view, (width, 860.0), Env { system_dark: true, scale: 1.0 });
+                let mut rt = crate::ui::test_runtime(s, crate::ui::view, (width, 860.0), Env { system_dark: true, scale: 1.0 });
                 rt.frame(DT);
                 rt.presented("np-seek").unwrap().0
             };
@@ -746,7 +747,7 @@ mod tests {
         let mut s = State::offline();
         super::scene_np_motion(&mut s, false);
         s.settings.animated_artwork = crate::settings::AnimatedArtwork::Off;
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
         let step = |rt: &mut Runtime<State>| {
             rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
             rt.frame(DT);
@@ -802,7 +803,7 @@ mod tests {
         crate::clock::freeze();
         let mut s = State::offline();
         super::scene_np_motion(&mut s, false);
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
         let step = |rt: &mut Runtime<State>| {
             rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
             rt.frame(DT);
@@ -864,7 +865,7 @@ mod tests {
         let p = crate::motion::Playback::start(album, 7, &clip, Box::new(|_, _| {}), true);
         assert!(!p.shown() && p.warming());
         s.motion.playback = Some(p);
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
         let step = |rt: &mut Runtime<State>| {
             rt.update_if(|s, tx| crate::ui::poll(s, 0.0, tx));
             rt.frame(DT);
@@ -892,7 +893,7 @@ mod tests {
     fn slide_scene() -> Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "np-slide").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..30 {
             rt.frame(DT);
         }

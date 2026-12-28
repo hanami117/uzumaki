@@ -41,7 +41,7 @@ mod tests {
         let mut s = State::offline();
         s.navigate(Route::Search);
         super::super::search::focus(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.window_focus(true);
         for _ in 0..60 {
             rt.frame(1.0 / 60.0);

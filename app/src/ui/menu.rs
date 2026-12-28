@@ -550,7 +550,7 @@ mod tests {
 
     /// Settled frames of the app on `s`.
     fn run(s: State) -> Runtime<State> {
-        let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 900.0), Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
         for _ in 0..60 {
             rt.frame(1.0 / 60.0);
@@ -777,7 +777,7 @@ mod tests {
             // The player bar's menu: at the very bottom, opening upwards.
             super::open_song(&mut s, song, super::MenuContext::NowPlaying, [60.0, size.1 - 30.0]);
             s.ui.menu.as_mut().unwrap().sub = true;
-            let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+            let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
             settle(&mut rt);
             let list = rt.presented("menu-playlists").unwrap().0;
             assert!(list[1] >= 8.0 && list[1] + list[3] <= size.1 - 8.0, "{n} in {size:?}: {list:?}");

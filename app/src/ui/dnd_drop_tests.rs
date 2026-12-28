@@ -78,7 +78,7 @@ fn rig(c: Case) -> (Runtime<State>, [String; 3]) {
     }
     let ids = [0, 1, 2].map(|i| s.settings.pins[i].id.clone());
     // Tall, so the rail doesn't scroll and `find`'s layout positions are where rows are drawn.
-    let mut rt = Runtime::new(s, crate::ui::view, (1180.0, 1400.0), Env { system_dark: true, scale: c.scale });
+    let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1180.0, 1400.0), Env { system_dark: true, scale: c.scale });
     rt.poll = Some(crate::ui::poll);
     rt.frame(0.0);
     for _ in 0..60 {

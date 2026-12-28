@@ -1731,7 +1731,7 @@ mod tests {
     fn window() -> Runtime<State> {
         let mut s = State::offline();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "settings-account").unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 860.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);
         settle(&mut rt, 30);
@@ -1939,7 +1939,7 @@ mod tests {
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == "settings-account").unwrap().1)(&mut s);
         set(&mut s);
         s.ui.settings.open = Some(tab);
-        let mut rt = Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.poll = Some(crate::ui::poll);
         settle(&mut rt, 30);

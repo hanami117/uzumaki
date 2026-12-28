@@ -910,7 +910,11 @@ impl State {
             // view, and while paused nothing else would draw it.
             tx.wake_after(Duration::ZERO);
         }
-        self.landing(tx); // after: signing in may have just started the sync screen
+        // Not for a time report: it comes several times a second and brings nothing to the page, and
+        // one in the same frame as a key or click made what that opened jump (⌘⇧F's slide).
+        if !time {
+            self.landing(tx); // after: signing in may have just started the sync screen
+        }
         changed
     }
 

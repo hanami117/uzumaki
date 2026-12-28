@@ -1,5 +1,5 @@
 //! Synced lyrics must glide to every new line, also when a bridge message lands in the same
-//! frame. Every bridge message calls `State::landing` (`tx.instant()`), and Rune lands every
+//! frame. A bridge message calls `State::landing` (`tx.instant()`), and Rune lands every
 //! scroll request and spring of that frame's commit at once, so a line change found in such a
 //! frame used to jump instead of glide (live report 2026-11-12, "sometimes the line snaps").
 //!
@@ -32,7 +32,7 @@ fn run(scene: &str, size: (f32, f32), content: &str, start: f64, secs: f64) -> V
         let l = l.clone();
         move |t: f64| l.line_at(t)
     };
-    let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+    let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
     rt.poll = Some(crate::ui::poll); // as `AppSpec::poll` in the app
     let set_clock = |s: &mut State, t: f64| {
         s.playback.position = t;
@@ -66,6 +66,7 @@ fn run(scene: &str, size: (f32, f32), content: &str, start: f64, secs: f64) -> V
         rt.update(|s, tx| {
             if report {
                 s.apply(Msg::Bridge(Event::Time { current: t + corr, duration: 241.0 }), tx);
+                s.landing(tx); // as any other message landing with it does
             }
             set_clock(s, t);
         });

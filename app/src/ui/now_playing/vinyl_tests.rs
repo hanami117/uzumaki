@@ -25,7 +25,7 @@ impl Deckhand {
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == scene).unwrap().1)(&mut s);
         s.playback.position_at = Some(clock::now());
         change(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll);
         let mut d = Deckhand { rt, frames: 0 };
         d.frame(false);
