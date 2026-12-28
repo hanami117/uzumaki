@@ -37,9 +37,16 @@ const MEMORY_BUDGET: usize = 64 << 20;
 const TINT_ENTRIES: usize = 400;
 /// Disk cache budget; the oldest files go first at startup.
 const DISK_BUDGET: u64 = 300 * 1024 * 1024;
-/// Largest artwork body accepted.
-const MAX_BODY: u64 = 8 * 1024 * 1024;
+/// Largest artwork body accepted. Apple's own covers are far below a megabyte, but a picture someone
+/// gave a playlist comes back as it was uploaded: one was a 2048 px uncompressed TIFF of 12.6 MB (at
+/// 16 bits with alpha that is 32 MiB and its header).
+const MAX_BODY: u64 = 40 * 1024 * 1024;
+/// How the error of a body over the limit starts (`lasting`).
+const TOO_BIG: &str = "too big";
+/// The server says nothing for this long: given up (`agent`).
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// The whole download, however slowly it comes: room for a big upload on a slow line.
+const TIMEOUT_WHOLE: Duration = Duration::from_secs(60);
 /// A cover that failed on the network is asked again after this (`Art::net_failed`).
 const NET_RETRY: Duration = Duration::from_secs(30);
 
@@ -487,7 +494,7 @@ impl Queue {
 
 fn spawn_workers(handle: Handle, dir: PathBuf) -> Arc<Queue> {
     let queue = Arc::new(Queue::new());
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().into();
+    let agent = agent();
     for i in 0..WORKERS {
         let (queue, handle, dir, agent) = (queue.clone(), handle.clone(), dir.clone(), agent.clone());
         std::thread::Builder::new()
@@ -526,19 +533,36 @@ fn show(handle: &Handle, agent: &ureq::Agent, dir: &Path, key: String, url: Stri
         Ok(cover) => handle.update(move |s: &mut State, _tx| s.art.loaded(key, url, cover)),
         Err(e) => {
             eprintln!("uzumaki: artwork {url}: {e}");
-            let lasting = e.starts_with("HTTP 4") || e.starts_with("not an");
+            let lasting = lasting(&e);
             handle.update(move |s: &mut State, _tx| s.art.failed(key, url, lasting));
         }
     }
 }
 
+/// True for a failure that asking again won't mend: Apple said no (HTTP 4xx), it isn't a picture we
+/// can decode, or it is over `MAX_BODY`. The rest is the network's doing.
+fn lasting(error: &str) -> bool {
+    error.starts_with("HTTP 4") || error.starts_with("not an") || error.starts_with(TOO_BIG)
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_resolve(Some(TIMEOUT))
+        .timeout_connect(Some(TIMEOUT))
+        .timeout_recv_response(Some(TIMEOUT))
+        .timeout_per_read(Some(TIMEOUT))
+        .timeout_global(Some(TIMEOUT_WHOLE))
+        .build()
+        .into()
+}
+
 /// `fetch`, tried again after network hiccups (a reused pooled connection can be reset), not
-/// after HTTP errors.
+/// after HTTP errors or a failure that lasts.
 fn fetch_retrying(agent: &ureq::Agent, dir: &Path, url: &str) -> Result<Vec<u8>, String> {
     let mut result = fetch(agent, dir, url);
     for delay_ms in [300, 1500] {
         match &result {
-            Err(e) if !e.starts_with("HTTP ") && !e.starts_with("not an") => {
+            Err(e) if !e.starts_with("HTTP ") && !lasting(e) => {
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                 result = fetch(agent, dir, url);
             }
@@ -591,8 +615,7 @@ fn tint_of(img: &image::RgbImage) -> [u8; 3] {
 /// The bytes of `url`: the disk cache, else downloaded (and cached); `file://` reads the file.
 /// Blocking: call it from worker threads only (`backdrop.rs`).
 pub(crate) fn bytes_blocking(url: &str) -> Result<Vec<u8>, String> {
-    static AGENT: std::sync::LazyLock<ureq::Agent> =
-        std::sync::LazyLock::new(|| ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().into());
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(agent);
     fetch(&AGENT, &cache_dir(), url)
 }
 
@@ -631,12 +654,14 @@ fn fetch(agent: &ureq::Agent, dir: &Path, url: &str) -> Result<Vec<u8>, String> 
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
-    let bytes = resp
-        .into_body()
-        .with_config()
-        .limit(MAX_BODY)
-        .read_to_vec()
-        .map_err(|e| e.to_string())?;
+    // Refused by its stated length, before any of it is downloaded.
+    if let Some(len) = resp.body().content_length().filter(|&len| len > MAX_BODY) {
+        return Err(format!("{TOO_BIG}: {len} bytes"));
+    }
+    let bytes = resp.into_body().with_config().limit(MAX_BODY).read_to_vec().map_err(|e| match e {
+        ureq::Error::BodyExceedsLimit(limit) => format!("{TOO_BIG}: over {limit} bytes"),
+        e => e.to_string(),
+    })?;
     if bytes.is_empty() {
         return Err("empty body".into());
     }
@@ -996,6 +1021,79 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp file is left");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Answers every request on 127.0.0.1 with `head` and `body`, and counts them.
+    fn serve(head: String, body: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/image", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                let (mut request, mut buf) = (Vec::new(), [0u8; 1024]);
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match c.read(&mut buf) {
+                        Ok(n) if n > 0 => request.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
+                }
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\n{head}\r\n").as_bytes());
+                let _ = c.write_all(&body); // cut short when the app hangs up
+            }
+        });
+        (url, asked)
+    }
+
+    #[test]
+    fn a_big_tiff_given_to_a_playlist_shows() {
+        // What Apple sent back for a real one: 2048 px of uncompressed TIFF, called a PNG.
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(2048, 2048, image::Rgb([200, 40, 60])).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+        let tiff = tiff.into_inner();
+        assert!(tiff.len() > 12 << 20, "{} bytes", tiff.len());
+        let (url, asked) = serve(format!("Content-Type: image/png\r\nContent-Length: {}\r\n", tiff.len()), tiff.clone());
+        let dir = std::env::temp_dir().join(format!("uzumaki-art-tiff-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bytes = fetch_retrying(&agent(), &dir, &url).unwrap();
+        assert!(bytes == tiff);
+        let d = decode(&bytes, 75).expect("a TIFF decodes");
+        assert_eq!((d.width, d.height, &d.rgba[..4]), (75, 75, &[200, 40, 60, 255][..]));
+        // The next size comes from the disk.
+        fetch_retrying(&agent(), &dir, &url).unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cover_over_the_limit_is_asked_for_once() {
+        // The bug: it counted as a network failure, so 8 MB were downloaded three times over,
+        // and again every half minute for as long as the playlist was in the sidebar.
+        let dir = std::env::temp_dir().join(format!("uzumaki-art-big-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // The length is known: refused before the body (none is sent here: reading it would fail otherwise).
+        let (url, asked) = serve(format!("Content-Length: {}\r\n", MAX_BODY + 1), Vec::new());
+        let e = fetch_retrying(&agent(), &dir, &url).unwrap_err();
+        assert!(e.starts_with(TOO_BIG) && lasting(&e), "{e}");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // The length isn't known: given up at the limit.
+        let (url, asked) = serve(String::new(), vec![7u8; MAX_BODY as usize + 1]);
+        let e = fetch_retrying(&agent(), &dir, &url).unwrap_err();
+        assert!(e.starts_with(TOO_BIG) && lasting(&e), "{e}");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(!dir.exists(), "nothing is kept");
+    }
+
+    #[test]
+    fn only_the_networks_failures_are_asked_again() {
+        for e in ["HTTP 403 Forbidden", "HTTP 404 (the server has no such cover)", "not an image we can decode", "not an http(s) URL"] {
+            assert!(lasting(e), "{e}");
+        }
+        for e in ["HTTP 503 Service Unavailable", "io: connection reset", "timeout: global", "empty body"] {
+            assert!(!lasting(e), "{e}");
+        }
     }
 
     #[test]

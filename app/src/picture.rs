@@ -1,5 +1,6 @@
 //! Decoding the pictures the user picks: playlist covers and the background. PNG, JPEG and JPEG XL
-//! (`.jxl`).
+//! (`.jxl`). Covers from the network come through here too (`art`), and those can also be TIFF: Apple
+//! hands a playlist's picture back as the app that set it sent it.
 //!
 //! Nothing is kept as JPEG XL: a playlist picture is decoded here, cropped, scaled and saved as a
 //! JPEG (`state::playlist_edit::save_picture`), and a background is decoded into pixels
@@ -8,8 +9,8 @@
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
-/// What the file pickers offer. The decoders are in the `image` crate (png, jpeg) and
-/// `jxl-oxide`.
+/// What the file pickers offer. The decoders are in the `image` crate (png, jpeg, and tiff for
+/// covers from the network) and `jxl-oxide`.
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "jxl"];
 
 /// Beyond this a JPEG XL is refused before it is decoded: the render holds several `f32`

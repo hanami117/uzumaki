@@ -25,6 +25,8 @@ takes each release's notes from its section here.
 - **The text cursor blinks at the rate your system uses.**
 
 ### Fixed
+- **A playlist picture that is a big file shows.** One over 8 MB, or a TIFF, stayed a plain tile, and Uzumaki
+  downloaded it over and over for as long as the playlist was on screen.
 - **Full-screen Now Playing always slides in and out.** While music played, it now and then just appeared or was gone.
 - **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
   arrow key on a Mac), or uncovering the window, it stood still while the music played.
