@@ -5543,7 +5543,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "apple-native-keyring-store",
  "block2 0.6.2",
@@ -5588,7 +5588,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-airplay"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "if-addrs",
  "libc",
@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-cast"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "if-addrs",
  "mdns-sd",
@@ -5610,14 +5610,14 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "uzumaki-ctl"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "image",
  "libc",
@@ -5632,7 +5632,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-fx"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "image",
  "serde",
@@ -5640,7 +5640,7 @@ dependencies = [
 
 [[package]]
 name = "uzumaki-fx-web"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "image",
  "uzumaki-fx",

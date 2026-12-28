@@ -75,7 +75,8 @@ The screenshots use made-up albums and artists.
 - **Make it yours:** dark, light or system theme, three app icons, and backgrounds (the built-in swirl, your
   own picture or the current cover) with dither, ASCII, halftone, scanline or blur effects.
 - **Desktop integration:** media keys and desktop widgets (MPRIS on Linux, Now Playing on macOS, the media overlay on Windows), a tray or
-  menu bar icon, close to tray, song notifications, and on macOS your albums, artists and playlists in Spotlight.
+  menu bar icon, close to tray, song notifications, on macOS your albums, artists and playlists in Spotlight, and a
+  [KDE Plasma widget](#kde-plasma-widget).
 - **Speakers:** AirPlay on macOS and Linux (HomePods and other AirPlay speakers, one or several in sync), and
   **Chromecast** on macOS and Linux: Google TVs and Cast speakers on your network, a couple of seconds behind for
   Apple Music; local files are played by the TV itself (Settings → Speakers → Chromecast; off by default, not on Windows). See [AirPlay on Linux](#airplay-on-linux).
@@ -103,7 +104,7 @@ The screenshots use made-up albums and artists.
 
 ## Install
 
-> **Uzumaki 0.6.1 is out for Linux, macOS and Windows**: the AUR and an AppImage on Linux; a disk image and Homebrew on macOS; an installer and a zip on Windows.
+> **Uzumaki 0.6.2 is out for Linux, macOS and Windows**: the AUR and an AppImage on Linux; a disk image and Homebrew on macOS; an installer and a zip on Windows.
 > The install pages on
 > [getuzumaki.app](https://getuzumaki.app/#download) have the same steps.
 
@@ -226,6 +227,20 @@ user, with no sudo, into `~/.local` (set `PREFIX=...` for a different place):
 - the app-menu entry and icons.
 
 The first build takes a few minutes. To remove it: `./install.sh --uninstall`.
+
+### KDE Plasma widget
+
+A widget for the Plasma 6 panel or desktop: the cover, the song and its controls, with Up Next, the lyrics and your
+playlists in its popup. It works with Uzumaki 0.6.2 or later, however you installed it. It isn't in the packages yet, so
+add it from the source:
+
+```sh
+git clone --depth 1 https://github.com/hanami117/uzumaki.git
+kpackagetool6 --type Plasma/Applet --install uzumaki/packaging/kde/io.github.hanami117.uzumaki
+```
+
+Then right-click the panel, choose to add widgets, and pick Uzumaki. After a `git pull`, use `--upgrade` instead of
+`--install`; to remove it, `kpackagetool6 --type Plasma/Applet --remove io.github.hanami117.uzumaki`.
 
 ## Updates
 

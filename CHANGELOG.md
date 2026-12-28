@@ -5,11 +5,16 @@ takes each release's notes from its section here.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-28
+
+A widget for KDE Plasma, your library in Spotlight on the Mac, and on Linux no more busy processor while Uzumaki plays out of sight. You need an Apple Music subscription to stream; local files and your Subsonic server play without one.
+
 ### Added
 - **A KDE Plasma widget** (`packaging/kde`). In the panel: the cover, the song, and Previous, Play and Next; scroll on
   it for the volume. Its popup has the seek bar, shuffle, repeat and the favourite star, Up Next (play a song or take
   it out), the lyrics following the song (with romaji and translation as set in Uzumaki), and your playlists, or your
-  albums in vinyl mode. It hides while Uzumaki is closed.
+  albums in vinyl mode. It hides while Uzumaki is closed. It isn't in the packages yet:
+  [how to add it](https://github.com/hanami117/uzumaki#kde-plasma-widget).
 - **Uzumaki on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.uzumaki` takes the requests `uzu` sends and
   signals each change. Nothing leaves your session.
 - **Your library in Spotlight** (macOS). Type an album, an artist or a playlist in Spotlight (⌘Space) and open it in
@@ -25,11 +30,15 @@ takes each release's notes from its section here.
 - **The text cursor blinks at the rate your system uses.**
 
 ### Fixed
+- **Linux: music playing out of sight no longer keeps a processor core busy.** On Wayland, with the window on another
+  workspace or otherwise hidden from view, Uzumaki used a whole core for as long as the music played
+  ([#7](https://github.com/hanami117/uzumaki/issues/7)).
 - **A playlist picture that is a big file shows.** One over 8 MB, or a TIFF, stayed a plain tile, and Uzumaki
   downloaded it over and over for as long as the playlist was on screen.
 - **Full-screen Now Playing always slides in and out.** While music played, it now and then just appeared or was gone.
 - **The record keeps turning when you come back to Uzumaki from another desktop.** After switching desktops (Ctrl and an
   arrow key on a Mac), or uncovering the window, it stood still while the music played.
+- **Windows: closing Uzumaki can't get stuck any more** when `uzu` connects to it at that very moment.
 
 ## [0.6.1] - 2026-12-27
 
