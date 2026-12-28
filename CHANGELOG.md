@@ -12,6 +12,9 @@ takes each release's notes from its section here.
   albums in vinyl mode. It hides while Uzumaki is closed.
 - **Uzumaki on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.uzumaki` takes the requests `uzu` sends and
   signals each change. Nothing leaves your session.
+- **Your library in Spotlight** (macOS). Type an album, an artist or a playlist in Spotlight (⌘Space) and open it in
+  Uzumaki, which starts if it isn't running. An album is found by its artist too. The list stays on your Mac and goes
+  when you sign out; Settings → General → Find your library in Spotlight turns it off.
 
 ### Changed
 - **Rune, which draws Uzumaki, is a month newer.** A song title in any script your system has a font for shows,

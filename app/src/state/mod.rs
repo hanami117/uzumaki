@@ -50,6 +50,7 @@ mod retry;
 mod signin;
 mod source;
 pub mod sound;
+pub mod spotlight;
 pub mod subsonic;
 pub mod tray_modes;
 mod update;
@@ -639,6 +640,8 @@ pub struct State {
     pub lib_sync: library_sync::ManualSync,
     /// Playlists found only by walking the library's playlist folders.
     folders: library_sync::FolderWalk,
+    /// The library in Spotlight (macOS): what was handed over, and to whom.
+    spotlight: spotlight::Index,
     /// Bytes on disk per cache (Settings → Advanced); None until measured.
     pub cache_sizes: Option<CacheSizes>,
     /// Last non-fatal error, shown briefly.
@@ -852,6 +855,7 @@ impl State {
             pl_sync: Default::default(),
             lib_sync: Default::default(),
             folders: Default::default(),
+            spotlight: Default::default(),
             cache_sizes: None,
             queue: PlayQueue::default(),
             history: queue::History::default(),
@@ -914,6 +918,7 @@ impl State {
         // one in the same frame as a key or click made what that opened jump (⌘⇧F's slide).
         if !time {
             self.landing(tx); // after: signing in may have just started the sync screen
+            self.spotlight_soon();
         }
         changed
     }

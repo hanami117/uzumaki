@@ -20,7 +20,7 @@ mkdir -p "$out"
 docker build -q -t uzu-linux-check "$here" >/dev/null
 docker run --rm -v "$src":/src:ro -v "$out":/out \
   -v "$vol-cargo":/cargo -v "$vol-target":/target \
-  -e STEPS="$steps" -e WGPU_BACKEND="${WGPU_BACKEND:-gl}" uzu-linux-check sh -c '
+  -e CARGO_BUILD_JOBS -e STEPS="$steps" -e WGPU_BACKEND="${WGPU_BACKEND:-gl}" uzu-linux-check sh -c '
 set -u
 fail=0
 mkdir -p /work "$HOME" && rsync -a --delete --exclude .git --exclude target --exclude node_modules /src/ /work/

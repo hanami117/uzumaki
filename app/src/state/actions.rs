@@ -3,13 +3,14 @@ use super::*;
 impl State {
     // ---------------------------------------------------------------- navigation
 
+    /// Whether the mode has this page: local only mode has no Apple pages, vinyl mode keeps the
+    /// pages with albums.
+    pub(super) fn opens(&self, route: &Route) -> bool {
+        !(self.local_only() && route.needs_apple() || self.vinyl_mode() && !route.has_records())
+    }
+
     pub fn navigate(&mut self, route: Route) {
-        // Local only mode has no Apple pages.
-        if self.local_only() && route.needs_apple() {
-            return;
-        }
-        // Vinyl mode keeps the pages with albums.
-        if self.vinyl_mode() && !route.has_records() {
+        if !self.opens(&route) {
             return;
         }
         if route != self.route {

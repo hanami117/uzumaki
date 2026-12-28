@@ -324,6 +324,8 @@ pub struct Settings {
     /// autostart entry, which is what Settings shows when there is one; macOS: decided at launch,
     /// `login::watch_launch`). Whether the app starts at login at all is the system's (`login.rs`).
     pub start_hidden: bool,
+    /// macOS: albums, artists and playlists are found in Spotlight (`state/spotlight.rs`).
+    pub spotlight: bool,
     /// Shuffle and repeat, as last set in the player bar.
     pub shuffle: bool,
     pub repeat: Repeat,
@@ -445,6 +447,7 @@ impl Default for Settings {
             tray_icon: true,
             close_to_tray: false,
             start_hidden: false,
+            spotlight: true,
             shuffle: false,
             repeat: Repeat::Off,
             music_folders: Vec::new(),

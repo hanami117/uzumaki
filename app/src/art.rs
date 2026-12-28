@@ -698,8 +698,17 @@ pub(crate) fn cached_file(art: &crate::models::Artwork) -> Option<PathBuf> {
     cached_file_in(&cache_dir(), art)
 }
 
+/// The first of these sizes of the cover `art` that is a file on disk. Never downloads.
+pub(crate) fn on_disk(art: &crate::models::Artwork, sizes: &[u32]) -> Option<PathBuf> {
+    on_disk_in(&cache_dir(), art, sizes)
+}
+
 fn cached_file_in(dir: &Path, art: &crate::models::Artwork) -> Option<PathBuf> {
-    [NOW_PLAYING_PX, SMALL_PX].into_iter().find_map(|px| {
+    on_disk_in(dir, art, &[NOW_PLAYING_PX, SMALL_PX])
+}
+
+fn on_disk_in(dir: &Path, art: &crate::models::Artwork, sizes: &[u32]) -> Option<PathBuf> {
+    sizes.iter().find_map(|&px| {
         let url = art.url(px);
         let path = match url.strip_prefix("file://") {
             Some(local) => PathBuf::from(local),

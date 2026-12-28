@@ -336,6 +336,8 @@ fn main() {
     let hidden = hidden || login_check;
     let app = if hidden { app.windowless() } else { app };
     let app = app.keep_running().on_close(on_close).on_focus(on_focus);
+    // macOS: a result of ours opened in Spotlight, also while no window shows.
+    let app = app.on_spotlight_open(|s: &mut State, id, _tx| s.spotlight_open(&id));
     // Animated artwork pauses while the window can't draw (minimised, covered).
     let frames_handle = app.handle();
     let app = app.on_frame_encoded(move |f| state::motion::frame_outcome(&frames_handle, f.outcome()));
@@ -493,6 +495,9 @@ fn main() {
             }
         }));
         media::set_fixed(s.vinyl_mode());
+        if !test_instance {
+            s.spotlight_to(state::spotlight::start());
+        }
         s.engine = Some(ui_engine);
         s.load_local();
         s.subsonic_start();

@@ -75,7 +75,7 @@ The screenshots use made-up albums and artists.
 - **Make it yours:** dark, light or system theme, three app icons, and backgrounds (the built-in swirl, your
   own picture or the current cover) with dither, ASCII, halftone, scanline or blur effects.
 - **Desktop integration:** media keys and desktop widgets (MPRIS on Linux, Now Playing on macOS, the media overlay on Windows), a tray or
-  menu bar icon, close to tray, and song notifications.
+  menu bar icon, close to tray, song notifications, and on macOS your albums, artists and playlists in Spotlight.
 - **Speakers:** AirPlay on macOS and Linux (HomePods and other AirPlay speakers, one or several in sync), and
   **Chromecast** on macOS and Linux: Google TVs and Cast speakers on your network, a couple of seconds behind for
   Apple Music; local files are played by the TV itself (Settings → Speakers → Chromecast; off by default, not on Windows). See [AirPlay on Linux](#airplay-on-linux).
@@ -372,6 +372,10 @@ For the details, see [docs/bridge-protocol.md](docs/bridge-protocol.md).
   (its title, artist, album, cover link and ids), when, and for how long it actually played, in
   `~/.local/share/uzumaki/listening/` (`%APPDATA%\Uzumaki\Data\listening` on Windows), one plain-text file a
   month. It never leaves your computer. Settings → Advanced → Listening history pauses it or clears it.
+
+- **Spotlight** (macOS; on by default): Uzumaki gives your Mac's own search index the names of your albums, artists and
+  playlists, so you can open them from there. That index is on your Mac, and Uzumaki sends the list nowhere. It is
+  emptied when you sign out of Apple Music, or in Settings → General → Find your library in Spotlight.
 
 ## Build from source and contribute
 

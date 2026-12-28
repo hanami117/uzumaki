@@ -473,6 +473,11 @@ fn on_key(s: &mut Ui, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 ---------------------------------------------------------------------------------------------------
 
+**Spotlight** (macOS, `state/spotlight.rs`): works with the ad hoc signature. The index belongs to the signature's
+identifier (`codesign -i`), not to the bundle's folder: another program in the same bundle reads an empty index and
+gets no error. `spotlight_replace_domain_then` may be called from any thread; 5000 items take under half a second. An
+identifier is unique in the whole app, not per domain.
+
 ## 10. Headless checking (no display, no network)
 
 Any app using `rune::run` or `App::run` accepts these flags automatically (parsed by `rune::tooling::Args`), and renders

@@ -265,6 +265,7 @@ impl State {
     /// `App::on_focus`: the window gained or lost focus (a hidden or minimised one lost it).
     pub fn set_window_focused(&mut self, focused: bool) {
         self.notifier.set_focused(focused);
+        self.spotlight_soon(); // what only the view's own actions changed
         // (Pages from this computer have nothing to ask Apple, and rebuild on each visit.)
         if focused && !self.route.local_library() && !self.route.uzumaki() {
             // Back at the window: lists that failed and playlists due for a check are asked again.

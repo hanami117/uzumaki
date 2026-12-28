@@ -78,6 +78,7 @@ impl State {
     /// that showed it. Local files stay.
     pub(super) fn drop_account(&mut self) {
         self.clear_personal();
+        self.spotlight_drop_account();
         self.syncing = false;
         self.forget_storefront();
         if let Some(c) = &self.cache {

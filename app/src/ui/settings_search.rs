@@ -58,6 +58,8 @@ pub enum Row {
     StartHidden,
     Tray,
     CloseToTray,
+    /// The library in Spotlight (macOS; `state/spotlight.rs`).
+    Spotlight,
     Notify,
     /// "Show on Discord" and its four choices (`discord/`).
     Discord,
@@ -155,6 +157,7 @@ impl Row {
             Row::StartHidden => "start-hidden",
             Row::Tray => "tray",
             Row::CloseToTray => "close-to-tray",
+            Row::Spotlight => "spotlight",
             Row::Notify => "notify",
             Row::Discord => "discord",
             Row::DiscordArtwork => "discord-artwork",
@@ -272,6 +275,7 @@ const SPECS: &[Spec] = &[
     only(On::Win, Row::Tray, Tab::General, "Tray icon", "Play, pause and skip from the notification area, next to the clock.", "show in system tray menu bar status icon taskbar"),
     only(On::NotMac, Row::CloseToTray, Tab::General, "Keep playing when the window closes", "Quit from the tray icon or with the Quit shortcut.", "close to tray menu bar background minimize minimise quit"),
     only(On::Mac, Row::CloseToTray, Tab::General, "Keep playing when the window closes", "The Dock icon goes too. Quit from the menu bar icon or with the Quit shortcut.", "close to the menu bar tray background minimize minimise quit dock"),
+    only(On::Mac, Row::Spotlight, Tab::General, "Find your library in Spotlight", "Type an album, artist or playlist in Spotlight (\u{2318}Space) to open it here. The list stays on this Mac.", "spotlight search index system mac finder albums artists playlists"),
     spec(Row::Sidebar, Tab::General, "Sidebar", "What the sidebar lists. You can also right-click an entry to hide it.", "navigation hide show entries menu edit sidebar"),
     // ---- Account ----
     spec(Row::MusicSource, Tab::Account, "Music source", MUSIC_SOURCE_APPLE, "offline local mode streaming"),
@@ -549,12 +553,13 @@ mod tests {
         assert!(tabs.windows(2).all(|w| order(w[0]) <= order(w[1])), "{tabs:?}");
     }
 
-    /// Every row has a title and a note on each system that has it (App icon: not Windows).
+    /// Every row has a title and a note on each system that has it (App icon: not Windows;
+    /// Spotlight: the Mac).
     #[test]
     fn every_row_has_its_text_everywhere() {
         for os in [Os::Mac, Os::Linux, Os::Other] {
             for sp in SPECS {
-                if sp.row == Row::AppIcon && os == Os::Other {
+                if sp.row == Row::AppIcon && os == Os::Other || sp.row == Row::Spotlight && os != Os::Mac {
                     assert!(spec_on(os, sp.row).is_none());
                     continue;
                 }

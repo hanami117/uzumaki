@@ -333,11 +333,12 @@ struct Rx<'a> {
 }
 
 /// Whether `row` exists in this copy and mode: local only mode has no Apple rows, App icon is on
-/// Linux and the Mac, AirPlay needs its helper, Chromecast is Unix only.
+/// Linux and the Mac, Spotlight on the Mac, AirPlay needs its helper, Chromecast is Unix only.
 fn exists(s: &State, row: Row) -> bool {
     match row {
         Row::AppleMusic | Row::ExplicitContent | Row::Quality | Row::Lyrics | Row::AutoPlay => !s.local_only(),
         Row::AppIcon => cfg!(any(target_os = "linux", target_os = "macos")),
+        Row::Spotlight => cfg!(target_os = "macos"),
         // No cliairplay helper (Linux for now): no AirPlay anywhere, the setting included.
         Row::AirPlay => s.airplay.available,
         Row::Chromecast => crate::cast::SUPPORTED,
@@ -738,6 +739,7 @@ fn row_el(r: &Rx, id: Row) -> El {
             Some(super::keys::hint(s, note.trim_end_matches('.'), super::keys::Action::Quit) + "."),
             switch("settings/close-tray", title, s.settings.close_to_tray, true, |s, on| s.set_close_to_tray(on)),
         ),
+        Row::Spotlight => setting(narrow, title, desc(), switch("settings/spotlight", title, s.settings.spotlight, true, |s, on| s.set_spotlight(on))),
         Row::Notify => setting(narrow, title, desc(), switch("settings/notify", title, s.settings.notify_song_change, true, |s, on| s.set_notify_song_change(on))),
         Row::Discord => {
             let mut note = note.to_string();
@@ -1103,7 +1105,7 @@ enum Part {
 
 use Part::{Heading as H, Row as R};
 
-const GENERAL: &[Part] = &[R(Row::OpenOn), R(Row::StartAtLogin), R(Row::StartHidden), R(Row::Tray), R(Row::CloseToTray), R(Row::Sidebar)];
+const GENERAL: &[Part] = &[R(Row::OpenOn), R(Row::StartAtLogin), R(Row::StartHidden), R(Row::Tray), R(Row::CloseToTray), R(Row::Spotlight), R(Row::Sidebar)];
 const ACCOUNT: &[Part] = &[R(Row::MusicSource), R(Row::AppleMusic), R(Row::ExplicitContent)];
 const PLAYBACK: &[Part] = &[R(Row::Quality), R(Row::AutoPlay), R(Row::Resume), R(Row::VinylMode), R(Row::VinylFlip), R(Row::NeedleSounds), R(Row::NeedleVolume), R(Row::NeedleCrackle)];
 const SPEAKERS: &[Part] = &[R(Row::AirPlay), R(Row::Chromecast)];
