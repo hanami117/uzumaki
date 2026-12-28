@@ -470,6 +470,34 @@ fn quit_fails_when_the_app_stays_up() {
     assert!(out.is_empty());
 }
 
+/// On Windows the accept thread is woken by a connection of our own, and a client that connects at
+/// that moment must not swallow it (the app would hang while closing).
+#[cfg(windows)]
+#[test]
+fn stopping_while_clients_connect_never_hangs() {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for round in 0..200u64 {
+            let path = socket(&format!("stop{round}"));
+            let server = serve(&path, autoplay_app(true)).unwrap();
+            let clients: Vec<_> = (0..3)
+                .map(|_| {
+                    let path = path.clone();
+                    std::thread::spawn(move || drop(Client::connect_to(&path)))
+                })
+                .collect();
+            // Stops at a different point of the clients' connecting each time.
+            std::thread::sleep(Duration::from_micros(round * 7 % 400));
+            drop(server);
+            for c in clients {
+                c.join().unwrap();
+            }
+        }
+        let _ = done.send(());
+    });
+    wait.recv_timeout(Duration::from_secs(90)).expect("the server stopped");
+}
+
 #[test]
 fn quit_with_nothing_running_says_so() {
     let path = socket("quitnone");

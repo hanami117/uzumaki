@@ -156,11 +156,15 @@ pub struct Listener {
 impl Listener {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        // Wake the accept thread: it sleeps in ConnectNamedPipe.
-        let _ = std::fs::OpenOptions::new().read(true).write(true).open(&self.name);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+        let Some(t) = self.thread.take() else { return };
+        // Wake the accept thread, which sleeps in ConnectNamedPipe. Once isn't always enough: when
+        // a client has just taken the only free instance the open fails (ERROR_PIPE_BUSY), and the
+        // thread, past its look at `stop`, makes the next instance and sleeps on that one.
+        while !t.is_finished() {
+            let _ = std::fs::OpenOptions::new().read(true).write(true).open(&self.name);
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        let _ = t.join();
     }
 }
 
